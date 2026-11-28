@@ -12,7 +12,7 @@
 - **Carts on a new installation play at -16 LUFS.** Yours keep their level; `weavesignal.env` gains an empty `CARTS_LOUDNESS_LUFS=` line.
 - A quieter playout log. The redeem answer no longer carries a key's label.
 - **Migration 0073** runs at the first start. No port changes.
-- **If you run picture edges**, update them to the 1.3.3 edge image: the 1.3.2 edge could not reach a station whose certificate has more than one intermediate.
+- **Only if you set up your own extra video servers** (the optional `weavesignal-edge` image, which takes viewers' load off the station; the Cloudron app does not include one): update them to 1.3.3. The 1.3.2 one could not connect to a station using some current HTTPS certificates, some from Let's Encrypt among them, and showed an error instead of video. If you never set one up, there is nothing to do.
 - **Known limit:** a stream address can stop answering (404) and stay stopped until the app is restarted, as seen with 1.3.2; the cause is not known. After an update, open each stream address once.
 - **With video on and keyed shows:** update while no keyed show is on (automatic updates included); if one was on, restart the app once after it ends.
 
