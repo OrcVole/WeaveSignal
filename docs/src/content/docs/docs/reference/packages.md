@@ -14,9 +14,9 @@ What the repository builds, where each piece lives, and where the builds are pub
 |---|---|
 | The studio app's packages, with their `.sig` files and checksums | the assets of [the releases on the Forgejo](https://forgejo.weavesignal.top/WeaveSignal/weavesignal/releases), and the updater's tree under `https://weavesignal.top/updates/` |
 | The updater's feed | `https://weavesignal.top/updates/latest.json` |
-| The server image the Compose bundle and the Quadlets run | `forgejo.weavesignal.top/weavesignal/weavesignal-server:1.3.3` |
-| The edge and relay images | `forgejo.weavesignal.top/weavesignal/weavesignal-edge:1.3.3`, `forgejo.weavesignal.top/weavesignal/weavesignal-relay:1.3.3` |
-| The Cloudron package's image | `forgejo.weavesignal.top/weavesignal/weavesignal-cloudron:1.3.3` ([Install on Cloudron](/docs/how-to/install-on-cloudron/)) |
+| The server image the Compose bundle and the Quadlets run | `forgejo.weavesignal.top/weavesignal/weavesignal-server:1.3.4` |
+| The edge and relay images | `forgejo.weavesignal.top/weavesignal/weavesignal-edge:1.3.4`, `forgejo.weavesignal.top/weavesignal/weavesignal-relay:1.3.4` |
+| The Cloudron package's image | `forgejo.weavesignal.top/weavesignal/weavesignal-cloudron:1.3.4` ([Install on Cloudron](/docs/how-to/install-on-cloudron/)) |
 
 The repository's root also holds `CHANGELOG.md`, what each release changed, and `SECURITY.md`, how to report a security fault.
 

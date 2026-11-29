@@ -61,7 +61,9 @@
   import { addInstead, cartEditor } from './lib/cartEdit.svelte.ts';
   import { checkPackNotice, dismissPackNotice, packNotice } from './lib/packNotice.svelte.ts';
   import { PACK_NOTICE } from './lib/packNotice.ts';
-  import { look, say, setCartShow, setShowAll, settleBank, studio, takeView } from './lib/studio.svelte.ts';
+  import { look, say, setCartShow, setShowAll, settleBank, studio, takeLink, takeView } from './lib/studio.svelte.ts';
+  import Connecting from './lib/Connecting.svelte';
+  import { drawnFromView } from './lib/firstView.ts';
   import { STEP_WORD, gate, offTag, stationStep, tabShown } from './lib/steps.ts';
   import { chat } from './lib/chat.svelte.ts';
   import { theme, setTheme, THEMES, THEME_WORDS } from './lib/theme.svelte.ts';
@@ -85,6 +87,11 @@
   const step = $derived(stationStep(studio.view));
   /** The tabs this window draws: the step's, or all of them while everything is shown. */
   const tabs = $derived(TABS.filter((t) => tabShown(t.tab, look()) && (t.tab !== 'keys' || keysTab)));
+
+  /** No view has come from the station yet, and the tab shown is drawn from one: the Connecting
+   *  panel stands in its place (lib/firstView.ts), so nothing of the station is drawn from
+   *  defaults. A view that has arrived stays, link or no link: this is about the first one. */
+  const awaitingView = $derived(studio.view === null && drawnFromView(studio.tab, studio.deskStudio));
 
   const keys = new KeyEngine();
 
@@ -363,10 +370,9 @@
     void stationZone()
       .then((z) => (studio.zone = z.zone))
       .catch(() => {});
-    const stop = follow(takeView, (s, why) => {
-      studio.link = s;
-      studio.linkWhy = why ?? '';
-    });
+    // The link's comings and goings are kept by the store, with what the place of the desk
+    // reads before the station's first view (lib/firstView.ts).
+    const stop = follow(takeView, (s, why) => takeLink(s, why));
     // The rehearsal studio (1.3): read once, then followed. A station older than 1.3.0 has
     // none, and the Desk tab then offers no choice of studio. The sandbox has no station.
     const stopRehearsal = sandboxed() ? () => {} : startRehearsal();
@@ -410,6 +416,9 @@
   });
 
   const linkWord = $derived(studio.link === 'connecting' ? 'connecting' : 'not connected');
+  /** Connecting with nothing gone wrong (a start, the moment before the first view): the frame
+   *  says so with a quiet glyph, not the warning it keeps for a link that has failed (1.3.4). */
+  const calmLink = $derived(studio.link === 'connecting' && studio.linkFailed === null);
 </script>
 
 <svelte:window onkeydown={onKeydown} onkeyup={onKeyup} onblur={() => void letGo()} />
@@ -444,7 +453,7 @@
             if (t.built) studio.settings = false;
             void run({ type: 'tab', tab: t.tab });
           }}
-          >{t.label}{#if !t.built}<span class="sr-only"> (not in this build)</span>{/if} <kbd>⌃{t.n}</kbd></button
+          >{t.label}{#if !t.built}<span class="sr-only">{' '}(not in this build)</span>{/if} <kbd>⌃{t.n}</kbd></button
         >
       {/each}
       <button
@@ -488,8 +497,8 @@
          the Live or Preparing control (ADR-0276) a frame at most 1,600 px wide keeps only the
          tick while the link is good: the word is still there for a screen reader. -->
     <span class="link" class:tight={canPrepare(account.me)} role="status" data-link={studio.link} title={studio.link === 'live' ? 'Control plane connected' : studio.linkWhy}>
-      <svg class={studio.link === 'live' ? 'g-good' : 'g-warning'} aria-hidden="true"
-        ><use href={studio.link === 'live' ? '#g-good' : '#g-degraded'} /></svg
+      <svg class={studio.link === 'live' ? 'g-good' : calmLink ? 'g-muted' : 'g-warning'} aria-hidden="true"
+        ><use href={studio.link === 'live' ? '#g-good' : calmLink ? '#g-standby' : '#g-degraded'} /></svg
       >{#if studio.link === 'live'}<b>Connected</b>{:else}Control plane <b>{linkWord}</b>{/if}
     </span>
     <div class="seg" role="group" aria-label="Text size">
@@ -543,6 +552,11 @@
 
   {#if studio.settings}
     <Settings />
+  {:else if awaitingView}
+    <!-- Before the station's first view (1.3.4): the surfaces drawn from it are not drawn from
+         defaults, which read as faults (the lamp, the stage and the playout panel each said
+         one). One panel says the app is connecting, or at once that it is not, and why. -->
+    <Connecting />
   {:else if studio.tab === 'desk'}
     {#if studio.deskStudio === 'rehearsal'}<RehearsalDesk />{:else}<DeskB />{/if}
   {:else if studio.tab === 'carts'}

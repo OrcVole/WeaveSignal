@@ -216,9 +216,9 @@
     {:else if phase === 'closed'}
       <p class="src-note plain" data-testid="access-read">{listed?.now === 'key' ? 'People with a key. A producer or an admin sets this, and makes the keys.' : listed ? 'Kept for people with a key until it opened to everyone.' : 'Everyone. A producer or an admin can keep a show for people with a key.'}</p>
     {:else if phase === 'not-set-up'}
-      <p class="src-note plain" data-testid="access-unset">Keys are not set up at this station, so every show is open to everyone.{#if said} <span class="mono">{said}</span>{/if}</p>
+      <p class="src-note plain" data-testid="access-unset">Keys are not set up at this station, so every show is open to everyone.{#if said}{' '}<span class="mono">{said}</span>{/if}</p>
     {:else}
-      <p class="err" role="alert">Who can listen could not be read.{#if said} {said}{/if}</p>
+      <p class="err" role="alert">Who can listen could not be read.{#if said}{' '}{said}{/if}</p>
     {/if}
   </fieldset>
 {/if}

@@ -18,9 +18,10 @@ Your station is installed. The guide is at https://weavesignal.top/docs/how-to/i
    cannot play a stream that has a password.
 4. **Open the public ports** (below) in the server's firewall and any cloud firewall.
 5. **Hosts in their own studios.** If hosts will send their shows from their own
-   software, turn on the two source ports, Icecast (TCP) and SRT (UDP), in this app's
-   **Location** settings. They are off until you do, and the station listens on them only once
-   a show has a key. Open them in the firewall too.
+   software, turn on the source ports you need in this app's **Location** settings: Icecast
+   (TCP), SRT (UDP) and WHIP for OBS's sound (UDP; it also needs the public domain). All three
+   are off until you turn them on, and the station listens on them only once a show has a key.
+   Open the ones you turned on in the firewall too.
 
 * The station's settings are in `/app/data/weavesignal.env`, and its generated secrets (the
   station identifier, LiveKit's key, the control plane's admin token, the listener password,
@@ -37,7 +38,7 @@ Your station is installed. The guide is at https://weavesignal.top/docs/how-to/i
   through Cloudron's mail (`MAIL_MODE` in `weavesignal.env`).
 * Room tokens: `POST /api/v1/room/tokens` with a staff sign-in or `CONTROL_ADMIN_TOKEN` as the bearer.
 * The public ports (room media over UDP, TURN over TLS, the optional TURN over UDP and ICE
-  over TCP, and the two ports for hosts' own studios if you turned them on) must be open in the server's firewall and any cloud firewall.
+  over TCP, and any ports for hosts' own studios you turned on) must be open in the server's firewall and any cloud firewall.
 <sso>
 * The station's own domain is behind Cloudron's login; the listener, room and public domains
   are not, and are protected by the listener password, by room tokens, and by serving only

@@ -114,7 +114,7 @@ A station refuses, in its own words, anything it does not understand.
 
 | What you see | What to do |
 |---|---|
-| *Control plane not connected* after a switch | The station does not answer. Press the station's name and go back, or wait. |
+| *Control plane not connected* after a switch | The station does not answer. Press the station's name and go back, or wait. From 1.3.4 the Desk says so too, in a panel of its own with the reason ([`studio.connecting`](/docs/reference/surfaces/studio/#studioconnecting)). |
 | *Your sign-in has ended* | Press **Sign in again**. The sign-in screen for that station opens, with your other stations listed under it. |
 | The app opens signed out, with the address filled in, after you went back to a version older than 1.0.5 | Those versions do not read the list of stations. Sign in again; nothing on the station changed ([Roll back](/docs/how-to/update-studio-app/#roll-back)). |
 | The wrong station opened | Press the station's name and pick the other. The badge and the address on each row tell two stations with one name apart. |

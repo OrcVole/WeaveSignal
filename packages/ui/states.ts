@@ -47,6 +47,10 @@ export const CHIP = {
   // STANDBY's lamp, dashed: the show is due and its host has not connected.
   linkLost: { cls: 'hollow hollow-serious', glyph: 'g-link-degraded', glyphCls: 'g-serious', word: 'Link lost' },
   notConnected: { cls: 'hollow hollow-standby dashed', glyph: 'g-standby', glyphCls: '', word: 'Not connected' },
+  // The studio app's own link to the station, before the station's first answer (1.3.4): a
+  // third surface word on NOT CONNECTED's borrowed shape, STANDBY's lamp, dashed. Nothing is
+  // known yet, so it takes no state's colour: not a fault's, and nothing that reads as well.
+  connecting: { cls: 'hollow hollow-standby dashed', glyph: 'g-standby', glyphCls: '', word: 'Connecting' },
 } as const satisfies Record<string, Chip>;
 
 /** The one plain sentence under each state word (design system section 3, "The tooltip on each

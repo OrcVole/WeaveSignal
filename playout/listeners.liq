@@ -67,7 +67,17 @@ let json.parse (data :
         bitrate : int?,
         compat : {enabled : bool, mount : string?, bitrate : int?}?,
         compat_high : {enabled : bool, mount : string?, bitrate : int?}?,
-        keyed : {enabled : bool, mount : string?, compat_mount : string?}?
+        keyed : {enabled : bool, mount : string?, compat_mount : string?}?,
+        watchdog :
+          {
+            enabled : bool?,
+            stuck_s : float?,
+            grace_s : float?,
+            gap_s : float?,
+            per_day : int?,
+            keyed_wait_s : float?,
+            deadline_s : float?
+          }?
       },
     fallback : {dir : string, default_file : string?}?,
     logger : {dir : string, bitrate : int?}?,
@@ -98,6 +108,12 @@ then
   shutdown(code=2)
 end
 
+# A mount as the listener server knows it: Cry puts a "/" in front of one that has none, so
+# "programme.mp3" and "/programme.mp3" are the same mount, and every comparison uses this form.
+def mount_key(mount) =
+  if string.contains(prefix="/", mount) then mount else "/#{mount}" end
+end
+
 # The MP3 mounts (ADR-0002, ADR-0232): each one's mount and rate, and no two streams on one mount.
 compat = data.listeners.compat ?? {enabled = false, mount = null, bitrate = null}
 compat_mount = compat.mount ?? "programme.mp3"
@@ -124,6 +140,37 @@ then
     "weavesignal: listeners.compat_high.mount (COMPAT_HIGH_MOUNT) is another stream's mount, #{compat_high_mount}"
   )
   shutdown(code=2)
+end
+
+# The same mount written with and without its "/" (1.3.4): the checks above stop only an exact
+# repeat, as they always have; this one ran in 1.3.3, the two streams in each other's way, and a
+# patch release must not stop it. So it is said loudly at every start, and the watchdog ignores
+# the mount (it would otherwise take the refusals for the dead-mount fault).
+mount_clashes = ref([])
+if
+  compat.enabled and mount_key(compat_mount) == mount_key(data.listeners.mount)
+then
+  mount_clashes := [mount_key(compat_mount)]
+end
+if
+  compat_high.enabled
+  and
+    (
+      mount_key(compat_high_mount) == mount_key(data.listeners.mount)
+    or
+      (compat.enabled and mount_key(compat_high_mount) == mount_key(compat_mount))
+    )
+then
+  mount_clashes := [...mount_clashes(), mount_key(compat_high_mount)]
+end
+if
+  list.length(mount_clashes()) > 0
+then
+  clash_list = string.concat(separator=", ", mount_clashes())
+  log.critical(
+    label="watchdog",
+    "MOUNT CLASH: #{clash_list} is used by two streams (a mount with and without its leading /, which the listener server takes as one), so they get in each other's way for as long as this process runs: one is refused, or every stream can drop for about half a minute, again and again. The watchdog does not restart for it. Give the streams different mounts (LISTENERS_MOUNT, COMPAT_MOUNT, COMPAT_HIGH_MOUNT)."
+  )
 end
 
 # The control plane turns the legal logger on and off here, over a Unix socket.
@@ -153,12 +200,170 @@ def anonymous_status(mounts) =
   end
   json.stringify(compact=true, {mounts=list.map(mount, mounts)})
 end
-icecast.server(
-  port=data.listeners.port,
-  password=password,
-  dedicated_encoder=true,
-  serve_json=anonymous_status
+listener_server =
+  icecast.server(
+    port=data.listeners.port,
+    password=password,
+    dedicated_encoder=true,
+    serve_json=anonymous_status
+  )
+
+# ---- The watchdog (1.3.4; ADR-0296 point 3) ----
+# On published 1.3.2 stations a mount of this process stayed dead for hours: icecast.server kept
+# the mount as taken with nothing connected to it, refused this process's own output every 4 s
+# ("403, Mountpoint already taken") and answered listeners 404, until the process was restarted
+# (tools/1.3.3/dead-mounts/note.md in the project folder; cause unknown, likely icecast.server
+# 2.5.0-rc1 registering a source's disconnect handler only after the mount is marked taken).
+# The watchdog restarts this process when one of its own outputs is refused that way again and
+# again. It watches only the outputs to this process's own server (the Opus, MP3 and keyed
+# mounts): the outgoing source to another Icecast server (`to-icecast-out`) has its own
+# handler and is never watched.
+#
+# A mount is dead when its output has been refused as taken at least 10 times in a row, over at
+# least `stuck_s` (90 s), with no connection and no stop or start between, and the server still
+# holds a source for that mount. icecast.server drops a source that sends nothing for 30 s
+# (`source-timeout`), so a mount left taken for a moment by a stop and start (`keyed.stop`,
+# `keyed.start`) or a dropped connection frees itself well before 90 s. Errors other than "already
+# taken" (a server not yet answering at start-up) end a run of refusals.
+#
+# The restart is Liquidsoap's own `restart()`: a clean shutdown (the outputs and the legal logger
+# closed), then the same program executed again in the same process, so it needs nothing from
+# supervisord, Compose or systemd, and a Compose station's socket volume is never remounted.
+# Every listener, on every mount, is disconnected; players reconnect once the mounts answer again
+# (14 to over 60 s after a start). So it is held back:
+#   - never in the first `grace_s` (120 s) of the process's life;
+#   - at most once every `gap_s` (30 min) and `per_day` (3) times in 24 hours, counted across
+#     its own restarts (the times travel in the environment and in a file beside the control
+#     socket, below): a fault that comes straight back is not cured by restarting, and every
+#     restart costs every listener;
+#   - when only a keyed mount is dead (on a station with no keyed show nobody may be on it), until
+#     nobody listens to any mount: the keyed MP3 mount without limit; the keyed Opus mount, which
+#     the player uses, for at most `keyed_wait_s` (30 min), as a keyed show may be due and this
+#     process cannot see the schedule.
+# While it holds back it says so in the log every 5 minutes. `listeners.watchdog.enabled` false
+# (LISTENERS_WATCHDOG=false) keeps the log lines and never restarts. `watchdog.status` on the
+# control socket gives its state as JSON.
+wd = data.listeners.watchdog
+wd_enabled = null.case(wd, fun () -> true, fun (w) -> w.enabled ?? true)
+wd_stuck_s = null.case(wd, fun () -> 90., fun (w) -> w.stuck_s ?? 90.)
+wd_grace_s = null.case(wd, fun () -> 120., fun (w) -> w.grace_s ?? 120.)
+wd_gap_s = null.case(wd, fun () -> 1800., fun (w) -> w.gap_s ?? 1800.)
+wd_per_day = null.case(wd, fun () -> 3, fun (w) -> w.per_day ?? 3)
+wd_keyed_wait_s = null.case(wd, fun () -> 1800., fun (w) -> w.keyed_wait_s ?? 1800.)
+wd_deadline_s = null.case(wd, fun () -> 300., fun (w) -> w.deadline_s ?? 300.)
+wd_min_refusals = 10
+# Seconds on a clock that a change of the wall clock (an NTP step, a resumed VM) does not move:
+# the kernel's /proc/uptime. Runs of refusals and the grace period are timed with it; only the
+# 24-hour history, which crosses the restart, is in wall time. Liquidsoap's own `time.up()` is
+# wall time too, so it is only the fallback should /proc/uptime be unreadable.
+def wd_clock() =
+  t =
+    try
+      float_of_string(
+        default=-1.,
+        list.hd(default="", string.split(separator=" ", file.contents("/proc/uptime")))
+      )
+    catch _ do
+      -1.
+    end
+  if t >= 0. then t else time.up() end
+end
+wd_started = wd_clock()
+
+# The watchdog's own restarts in the last 24 hours, as whole Unix seconds, kept in two places:
+# the environment, which `restart()` passes to the program it executes again, and a file beside
+# the control socket (`watchdog-restarts`), which also outlives a restart that did not go through
+# `restart()` (the process exiting and supervisord, Compose or systemd starting it again with a
+# fresh environment). Either is enough; a time in both counts once. On Cloudron the file is on
+# /run, which an app restart clears; on Compose it is on the socket's volume.
+wd_history_var = "WEAVESIGNAL_LISTENERS_WATCHDOG_RESTARTS"
+wd_dir =
+  null.case(data.listeners.control_socket, fun () -> "", fun (p) -> path.dirname(p))
+wd_history_file = if wd_dir == "" then "" else path.concat(wd_dir, "watchdog-restarts") end
+def wd_history_parse(s) =
+  times =
+    list.map(
+      fun (x) -> float_of_int(int_of_float(float_of_string(default=0., string.trim(x)))),
+      string.split(separator=",", s)
+    )
+  list.filter(fun (t) -> t > 0. and time() - t < 86400., times)
+end
+wd_from_file =
+  if
+    wd_history_file != "" and file.exists(wd_history_file)
+  then
+    try
+      wd_history_parse(file.contents(wd_history_file))
+    catch _ do
+      []
+    end
+  else
+    []
+  end
+wd_restarts = ref([])
+list.iter(
+  fun (t) -> if not list.mem(t, wd_restarts()) then wd_restarts := [...wd_restarts(), t] end,
+  [...wd_history_parse(environment.get(wd_history_var)), ...wd_from_file]
 )
+
+# Each watched output: whether it is connected or stopped, and its run of "already taken"
+# refusals (when the run began, how many).
+wd_outputs = ref([])
+# Mounts the watchdog never acts on: a keyed mount that repeats another (below).
+wd_ignored = ref(mount_clashes())
+def wd_watch(~id, ~mount, ~public, ~wait_s=0.) =
+  st =
+    {
+      id = id,
+      mount = mount_key(mount),
+      public = public,
+      # For a keyed mount dead alone: how long it may wait for nobody listening (-1: no limit).
+      wait_s = wait_s,
+      connected = ref(false),
+      stopped = ref(false),
+      since = ref(0.),
+      refusals = ref(0)
+    }
+  wd_outputs := [...wd_outputs(), st]
+  def clear() =
+    st.since := 0.
+    st.refusals := 0
+  end
+  def connected() =
+    st.connected := true
+    clear()
+  end
+  def disconnected() =
+    st.connected := false
+  end
+  def started() =
+    st.stopped := false
+    clear()
+  end
+  def stopped() =
+    st.stopped := true
+    st.connected := false
+    clear()
+  end
+  # The output's error, as the server's words ("403, Mountpoint already taken (HTTP/1.0)").
+  def refused(message) =
+    if
+      string.contains(substring="Mountpoint already taken", message)
+    then
+      if st.refusals() == 0 then st.since := wd_clock() end
+      st.refusals := st.refusals() + 1
+    else
+      clear()
+    end
+  end
+  {
+    connected = connected,
+    disconnected = disconnected,
+    started = started,
+    stopped = stopped,
+    refused = refused
+  }
+end
 
 # Playout's programme. Half a second of pre-buffer on loopback by default (ADR-0182 step one: 2 h
 # behind the real desk on 2026-11-03, the buffer read 0.36-0.66 s, no underrun; it was 1 s
@@ -255,17 +460,35 @@ programme = source.drop.metadata_track_marks(programme)
 # frame, which a player that buffers by bytes waits on for minutes (the staging run,
 # 2026-10-25). 96 kbit/s, the default, is what the audience sizing budgets (0005); the station
 # sets its own with `listeners.bitrate` (OPUS_BITRATE, ADR-0233), still constant.
-output.icecast(
-  id="to-listeners",
-  %ogg(%opus(bitrate = opus_bitrate, channels = 2, vbr = "none")),
-  host=data.listeners.host,
-  port=data.listeners.port,
-  password=password,
-  mount=data.listeners.mount,
-  # Whether the stream asks internet radio directories to list it (ADR-0129). Off unless the
-  # station's data says `"directory": true`; the engine's own default would ask to be listed.
-  public=(data.listeners.directory ?? false),
-  programme
+listeners_opus =
+  output.icecast(
+    id="to-listeners",
+    %ogg(%opus(bitrate = opus_bitrate, channels = 2, vbr = "none")),
+    host=data.listeners.host,
+    port=data.listeners.port,
+    password=password,
+    mount=data.listeners.mount,
+    # Whether the stream asks internet radio directories to list it (ADR-0129). Off unless the
+    # station's data says `"directory": true`; the engine's own default would ask to be listed.
+    public=(data.listeners.directory ?? false),
+    programme
+  )
+# The watchdog's eyes on it (above). Each output is wired the same way, by hand: the handlers
+# keep the engine's own pause of 3 s between tries.
+w_opus = wd_watch(id="to-listeners", mount=data.listeners.mount, public=true)
+ignore(listeners_opus.on_connect(synchronous=true, w_opus.connected))
+ignore(listeners_opus.on_disconnect(synchronous=true, w_opus.disconnected))
+ignore(listeners_opus.on_start(synchronous=true, w_opus.started))
+ignore(listeners_opus.on_stop(synchronous=true, w_opus.stopped))
+ignore(
+  listeners_opus.on_error(
+    synchronous=true,
+    fun (~restart_in, err) ->
+      begin
+        w_opus.refused(error.message(err))
+        restart_in(3.)
+      end
+  )
 )
 
 # `fallback.status`: what is on air in this process, as JSON. `default` is true while the
@@ -287,7 +510,7 @@ server.register(namespace="fallback", usage="status", description="What is on ai
 # anyone. Directory listing (ADR-0129) applies to them as to the Opus mount. Each has its own
 # encoder (dedicated_encoder above) on this process's one clock, with the Opus one.
 def mp3_mount(id, mount, bitrate) =
-  ignore(
+  o =
     output.icecast(
       id=id,
       %mp3(bitrate = bitrate, samplerate = 44100, stereo = true),
@@ -297,6 +520,20 @@ def mp3_mount(id, mount, bitrate) =
       mount=mount,
       public=(data.listeners.directory ?? false),
       programme
+    )
+  w = wd_watch(id=id, mount=mount, public=true)
+  ignore(o.on_connect(synchronous=true, w.connected))
+  ignore(o.on_disconnect(synchronous=true, w.disconnected))
+  ignore(o.on_start(synchronous=true, w.started))
+  ignore(o.on_stop(synchronous=true, w.stopped))
+  ignore(
+    o.on_error(
+      synchronous=true,
+      fun (~restart_in, err) ->
+        begin
+          w.refused(error.message(err))
+          restart_in(3.)
+        end
     )
   )
 end
@@ -327,6 +564,48 @@ if
   keyed_cfg.enabled
 then
   keyed_mount = keyed_cfg.mount ?? "programme-keyed.opus"
+  keyed_compat_mount = keyed_cfg.compat_mount ?? "programme-keyed.mp3"
+  # A keyed mount that repeats another mount (1.3.4): one of the two outputs is refused as taken
+  # for as long as the process runs, which the watchdog would take for the dead-mount fault. As in
+  # 1.3.3 the process still starts and runs both (a patch release must not stop a station that
+  # ran); it says so loudly at every start, and the watchdog ignores the mounts concerned.
+  public_mounts =
+    list.flatten(
+      [
+        [mount_key(data.listeners.mount)],
+        (if compat.enabled then [mount_key(compat_mount)] else [] end),
+        (if compat_high.enabled then [mount_key(compat_high_mount)] else [] end)
+      ]
+    )
+  keyed_key = mount_key(keyed_mount)
+  keyed_compat_key = mount_key(keyed_compat_mount)
+  clashing =
+    list.flatten(
+      [
+        (if list.mem(keyed_key, public_mounts) then [keyed_key] else [] end),
+        (
+          if
+            compat.enabled
+            and list.mem(keyed_compat_key, [keyed_key, ...public_mounts])
+          then
+            [keyed_compat_key]
+          else
+            []
+          end
+        )
+      ]
+    )
+  if
+    list.length(clashing) > 0
+  then
+    public_list = string.concat(separator=", ", public_mounts)
+    clash_list = string.concat(separator=", ", clashing)
+    wd_ignored := [...wd_ignored(), ...clashing]
+    log.critical(
+      label="watchdog",
+      "MOUNT CLASH: the keyed mounts (#{keyed_mount}, #{keyed_compat_mount}) must differ from each other and from the public streams' mounts (#{public_list}). #{clash_list} is used by two streams, so they get in each other's way for as long as this process runs: one is refused, or every stream can drop for about half a minute, again and again. The watchdog does not restart for #{clash_list}. Give the keyed or MP3 mounts other names (COMPAT_MOUNT, COMPAT_HIGH_MOUNT, or listeners.keyed in the playout data)."
+    )
+  end
   feed_keyed =
     input.harbor(
       id="feed_keyed",
@@ -359,6 +638,24 @@ then
       public=false,
       keyed_source
     )
+  # Not a public mount for the watchdog: dead alone, it waits for a moment nobody listens.
+  # The keyed Opus mount is what the player uses: dead alone it waits for nobody listening, 30 min
+  # at most (a keyed show may be due).
+  w_keyed = wd_watch(id="to-keyed", mount=keyed_mount, public=false, wait_s=wd_keyed_wait_s)
+  ignore(keyed_opus.on_connect(synchronous=true, w_keyed.connected))
+  ignore(keyed_opus.on_disconnect(synchronous=true, w_keyed.disconnected))
+  ignore(keyed_opus.on_start(synchronous=true, w_keyed.started))
+  ignore(keyed_opus.on_stop(synchronous=true, w_keyed.stopped))
+  ignore(
+    keyed_opus.on_error(
+      synchronous=true,
+      fun (~restart_in, err) ->
+        begin
+          w_keyed.refused(error.message(err))
+          restart_in(3.)
+        end
+    )
+  )
   keyed_stops = ref([fun () -> keyed_opus.stop()])
   keyed_starts = ref([fun () -> keyed_opus.start()])
   if
@@ -371,10 +668,28 @@ then
         host=data.listeners.host,
         port=data.listeners.port,
         password=password,
-        mount=(keyed_cfg.compat_mount ?? "programme-keyed.mp3"),
+        mount=keyed_compat_mount,
         public=false,
         keyed_source
       )
+    # The keyed MP3 mount: dead alone it waits for nobody listening, without a limit (the demo's
+    # dead mount was this one, on a station with no keyed show).
+    w_keyed_mp3 =
+      wd_watch(id="to-keyed-compat", mount=keyed_compat_mount, public=false, wait_s=-1.)
+    ignore(keyed_mp3.on_connect(synchronous=true, w_keyed_mp3.connected))
+    ignore(keyed_mp3.on_disconnect(synchronous=true, w_keyed_mp3.disconnected))
+    ignore(keyed_mp3.on_start(synchronous=true, w_keyed_mp3.started))
+    ignore(keyed_mp3.on_stop(synchronous=true, w_keyed_mp3.stopped))
+    ignore(
+      keyed_mp3.on_error(
+        synchronous=true,
+        fun (~restart_in, err) ->
+          begin
+            w_keyed_mp3.refused(error.message(err))
+            restart_in(3.)
+          end
+      )
+    )
     keyed_stops := [...keyed_stops(), fun () -> keyed_mp3.stop()]
     keyed_starts := [...keyed_starts(), fun () -> keyed_mp3.start()]
   end
@@ -454,7 +769,18 @@ then
       keyed_heard()
     )
   logger_command(logger)
+  # Back on at once after the watchdog's restart (below) if it was on before, so the legal record
+  # misses only the restart itself, not also the control plane's next look (every 15 s). The new
+  # file is named by the second it opens, so it never replaces the one the restart closed.
+  if
+    environment.get("WEAVESIGNAL_LISTENERS_LOGGER_WAS_ON") == "1"
+  then
+    logger.start()
+    logger_on := true
+    log.important(label="watchdog", "the legal logger records again, as it did before the restart")
+  end
 end
+environment.set("WEAVESIGNAL_LISTENERS_LOGGER_WAS_ON", "0")
 
 # ---- The outgoing Icecast source (ADR-0226; branch icecast-out) ----
 # The programme sent to another Icecast server as a source, for a DJ's AzuraCast (a streamer
@@ -702,3 +1028,345 @@ then
       end
   )
 end
+
+# ---- The watchdog's check (see "The watchdog" near the top) ----
+# Every 5 s: which watched outputs have a dead mount, and whether to restart for them now.
+wd_restarting = ref(false)
+wd_held = ref("")
+wd_held_kind = ref("")
+wd_held_said = ref(0.)
+
+# People connected to any mount of this process now (key holders included).
+def wd_listening() =
+  n = ref(0)
+  list.iter(
+    fun (m) ->
+      begin
+        let (_, st) = m
+        n := n() + list.length(st.listeners)
+      end,
+    listener_server.stats()
+  )
+  n()
+end
+
+# The watched outputs whose mount is dead: not stopped, not connected, refused as taken at least
+# 10 times in a row over `stuck_s`, and the server still holding a source on that mount.
+# The watched outputs past the threshold (`mono` is wd_clock()): not stopped, not connected,
+# refused as taken at least 10 times in a row over `stuck_s`, and not a clashing mount.
+def wd_ripe(mono) =
+  list.filter(
+    fun (st) ->
+      not st.stopped()
+      and not st.connected()
+      and st.refusals() >= wd_min_refusals
+      and mono - st.since() >= wd_stuck_s
+      and not list.mem(st.mount, wd_ignored()),
+    wd_outputs()
+  )
+end
+
+# Of those, the dead ones: the server still holds a source on the mount (the fault's state). One
+# refused while the server holds none is a different fault (the harbor's own slot still taken):
+# the watchdog says so, at the held-back line's pace, and does not restart for it.
+def wd_dead(ripe) =
+  list.filter(fun (st) -> null.defined(listener_server.get_source(st.mount)), ripe)
+end
+
+def wd_describe(mono, dead) =
+  def one(st) =
+    kind = if st.public then "public" else "keyed" end
+    secs = int_of_float(mono - st.since())
+    "#{st.mount} (#{kind}, output #{st.id}) refused as already taken #{st.refusals()} times in a row over #{secs} s"
+  end
+  string.concat(separator="; ", list.map(one, dead))
+end
+
+# The last resort: a restart that never finishes. `restart()` shuts down cleanly and only then
+# executes the program again; if the shutdown hangs (never seen, but the real fault's state is not
+# reproduced anywhere), every mount would be dead with nobody to notice. So just before it, a
+# detached helper is started that waits `deadline_s` (300 s) and then kills this process
+# (SIGKILL) only if all of these hold:
+#   - the process with this PID is still the same one: the start time in /proc/PID/stat is
+#     unchanged (execv keeps it; a process started again by a supervisor has another);
+#   - it still runs listeners.liq;
+#   - it has NOT executed the program again: /proc/PID/environ (the environment the running
+#     program was started with, which putenv does not change) does not yet list this restart's
+#     time in WEAVESIGNAL_LISTENERS_WATCHDOG_RESTARTS. The new run's environment does from the
+#     moment execv happens, before Liquidsoap has even read the script: a slow start-up is never
+#     taken for a hung shutdown.
+# Anything it cannot read means no kill. It runs from this script's own text (never from a file
+# another process could have written), closes every file it inherited (so no listener's
+# connection is held open by it), detaches, and is reparented to the process's parent's init.
+# Only where this process is not its container's PID 1: a PID 1 cannot be killed from inside its
+# own container, so there (the Compose bundle and the Quadlets, which run Liquidsoap as the
+# container's first process) no helper is set and the log says so. On Cloudron supervisord is the
+# parent and starts the process again after the kill; the restart count is in its file, so the
+# limit still holds. A copy of the helper is written to this container's own /tmp for a person or
+# a test to read; it is never executed from there.
+wd_deadline_script =
+  string.concat(
+    separator="\n",
+    [
+      "pid=$1; stamp=$2; secs=$3",
+      "for f in /proc/$BASHPID/fd/*; do n=${f##*/}; if [ \"$n\" -gt 2 ] 2>/dev/null; then eval \"exec $n>&-\" 2>/dev/null; fi; done",
+      "stat=$(cat /proc/$pid/stat 2>/dev/null) || exit 0",
+      "rest=${stat##*\") \"}; set -- $rest; start=${20}",
+      "[ -n \"$start\" ] || exit 0",
+      "(",
+      "  sleep \"$secs\"",
+      "  now=$(cat /proc/$pid/stat 2>/dev/null) || exit 0",
+      "  rest=${now##*\") \"}; set -- $rest",
+      "  [ \"${20}\" = \"$start\" ] || exit 0",
+      "  grep -qa listeners.liq /proc/$pid/cmdline 2>/dev/null || exit 0",
+      "  cat /proc/$pid/environ >/dev/null 2>&1 || exit 0",
+      "  grep -qzE \"^WEAVESIGNAL_LISTENERS_WATCHDOG_RESTARTS=([0-9]+,)*$stamp(,[0-9]+)*$\" /proc/$pid/environ && exit 0",
+      "  echo \"[watchdog] DEADLINE: the listener process (pid $pid) did not run again within $secs s of its watchdog restart; killing it (SIGKILL) for its supervisor to start it again\" > /proc/$pid/fd/2 2>/dev/null",
+      "  kill -KILL \"$pid\"",
+      ") </dev/null >/dev/null 2>&1 &",
+      ""
+    ]
+  )
+
+def wd_deadline(now) =
+  pid = process.pid()
+  if
+    wd_deadline_s <= 0.
+  then
+    log.important(label="watchdog", "no deadline for this restart (deadline_s is 0)")
+  elsif
+    pid == 1
+  then
+    log.important(
+      label="watchdog",
+      "no deadline for this restart: this process is its container's PID 1, which nothing inside the container can kill; if the restart hangs, restart the container by hand"
+    )
+  else
+    try
+      file.write(data=wd_deadline_script, perms=0o600, "/tmp/weavesignal-watchdog-deadline.sh")
+    catch _ do
+      ()
+    end
+    try
+      r =
+        process.run(
+          timeout=10.,
+          "/bin/bash -c #{process.quote(wd_deadline_script)} watchdog-deadline #{pid} #{int_of_float(now)} #{int_of_float(wd_deadline_s)}"
+        )
+      ended = (r.status : string)
+      if
+        ended == "exit" and r.status.code == 0
+      then
+        log.important(
+          label="watchdog",
+          "deadline set: if the restart has not run the program again in #{int_of_float(wd_deadline_s)} s, the process is killed"
+        )
+      else
+        log.severe(
+          label="watchdog",
+          "no deadline for this restart: its helper ended #{ended} #{r.status.code} (#{r.stderr})"
+        )
+      end
+    catch err do
+      log.severe(
+        label="watchdog",
+        "no deadline for this restart: its helper could not be started (#{error.message(err)})"
+      )
+    end
+  end
+end
+
+def wd_restart(now, recent, what, listening) =
+  wd_restarting := true
+  history = [...recent, now]
+  wd_restarts := history
+  history_text = string.concat(separator=",", list.map(fun (t) -> "#{int_of_float(t)}", history))
+  environment.set(wd_history_var, history_text)
+  if
+    wd_history_file != ""
+  then
+    try
+      file.write(data=history_text, wd_history_file)
+    catch err do
+      log.severe(
+        label="watchdog",
+        "cannot keep the restart's time in #{wd_history_file} (#{error.message(err)}); the environment still has it"
+      )
+    end
+  end
+  was_on = if logger_on() then "1" else "0" end
+  environment.set("WEAVESIGNAL_LISTENERS_LOGGER_WAS_ON", was_on)
+  log.critical(
+    label="watchdog",
+    "RESTARTING THE LISTENER PROCESS: a stream mount is dead: #{what}. The server holds the mount as taken while nothing of this process is connected to it, so listeners get 404 there until the process restarts (the dead-mount fault of 1.3.2 and 1.3.3)."
+  )
+  log.critical(
+    label="watchdog",
+    "Every listener on every mount (#{listening} now) is disconnected; the mounts answer again about 15 to 60 s from now. Watchdog restarts in the last 24 hours, this one included: #{list.length(history)} of at most #{wd_per_day}."
+  )
+  wd_deadline(now)
+  restart()
+end
+
+def wd_check_now() =
+  now = time()
+  mono = wd_clock()
+  ripe = wd_ripe(mono)
+  dead = wd_dead(ripe)
+  unexplained = list.filter(fun (st) -> not list.mem(st.mount, list.map(fun (d) -> d.mount, dead)), ripe)
+  if
+    list.length(dead) == 0
+  then
+    if
+      list.length(unexplained) > 0
+    then
+      changed = wd_held_kind() != "no_source"
+      wd_held_kind := "no_source"
+      wd_held := "refused as taken, but the server holds no source on the mount"
+      if
+        changed or mono - wd_held_said() >= 300.
+      then
+        wd_held_said := mono
+        log.critical(
+          label="watchdog",
+          "A STREAM MOUNT IS REFUSED and the watchdog does not restart for it, because the listener server holds no source on it (not the known fault): #{wd_describe(mono, unexplained)}. If it lasts, restart the listener process by hand and report it with this log."
+        )
+      end
+    else
+      wd_held := ""
+      wd_held_kind := ""
+    end
+  elsif
+    not wd_restarting()
+  then
+    recent = list.filter(fun (t) -> now - t < 86400., wd_restarts())
+    last = ref(0.)
+    list.iter(fun (t) -> if t > last() then last := t end, recent)
+    public_dead = list.length(list.filter(fun (st) -> st.public, dead)) > 0
+    # A dead keyed mount whose wait for nobody listening is over (to-keyed: 30 min; to-keyed-compat
+    # waits without limit).
+    keyed_due =
+      list.length(
+        list.filter(
+          fun (st) -> not st.public and st.wait_s >= 0. and mono - st.since() >= st.wait_s,
+          dead
+        )
+      )
+      > 0
+    listening = wd_listening()
+    what = wd_describe(mono, dead)
+    # Why it holds back, if it does: a fixed kind (the log says it again when the kind changes)
+    # and the words.
+    let (kind, reason) =
+      if
+        not wd_enabled
+      then
+        ("off", "it is turned off (listeners.watchdog.enabled, LISTENERS_WATCHDOG)")
+      elsif
+        mono - wd_started < wd_grace_s
+      then
+        ("grace", "the process started only #{int_of_float(mono - wd_started)} s ago")
+      elsif
+        list.length(recent) >= wd_per_day
+      then
+        (
+          "per_day",
+          "it has restarted the process #{list.length(recent)} times in 24 hours, the most it may"
+        )
+      elsif
+        last() > 0. and now - last() < wd_gap_s
+      then
+        (
+          "gap",
+          "it restarted the process #{int_of_float((now - last()) / 60.)} min ago, and waits #{int_of_float(wd_gap_s / 60.)} min between restarts"
+        )
+      elsif
+        not public_dead and listening > 0 and not keyed_due
+      then
+        (
+          "keyed",
+          "only a keyed mount is dead and #{listening} listeners are connected: it waits until nobody listens (the keyed Opus mount #{int_of_float(wd_keyed_wait_s / 60.)} min at most, the keyed MP3 mount without limit)"
+        )
+      else
+        ("", "")
+      end
+    if
+      kind == ""
+    then
+      wd_restart(now, recent, what, listening)
+    else
+      # Said when the kind changes, and every 5 minutes while it lasts.
+      changed = kind != wd_held_kind()
+      wd_held_kind := kind
+      wd_held := reason
+      if
+        changed or mono - wd_held_said() >= 300.
+      then
+        wd_held_said := mono
+        log.critical(
+          label="watchdog",
+          "A STREAM MOUNT IS DEAD and the watchdog does not restart the listener process yet, because #{reason}. Dead: #{what}. If it lasts, restart the listener process by hand (Cloudron: restart the app; Compose: podman compose restart listeners) and report it with this log."
+        )
+      end
+    end
+  end
+end
+
+# An error in the check must not end the process (a thread that raises takes Liquidsoap down,
+# outside every limit above): it is logged and the next check runs 5 s later.
+def wd_check() =
+  try
+    wd_check_now()
+  catch err do
+    log.severe(label="watchdog", "the check failed: #{error.message(err)}")
+  end
+end
+
+# `watchdog.status`: the watchdog's state, as JSON.
+def wd_status(_) =
+  now = time()
+  mono = wd_clock()
+  def one(st) =
+    {
+      output=st.id,
+      mount=st.mount,
+      public=st.public,
+      connected=st.connected(),
+      stopped=st.stopped(),
+      refused=st.refusals(),
+      refused_for_s=(if st.refusals() > 0 then int_of_float(mono - st.since()) else 0 end)
+    }
+  end
+  json.stringify(
+    compact=true,
+    {
+      enabled=wd_enabled,
+      up_s=int_of_float(mono - wd_started),
+      restarts=
+        list.map(
+          fun (t) -> int_of_float(t),
+          list.filter(fun (t) -> now - t < 86400., wd_restarts())
+        ),
+      held=wd_held(),
+      ignored=wd_ignored(),
+      outputs=list.map(one, wd_outputs())
+    }
+  )
+end
+server.register(
+  namespace="watchdog",
+  usage="status",
+  description="The stream watchdog's state, as JSON.",
+  "status",
+  wd_status
+)
+
+if
+  list.length(wd_restarts()) > 0
+then
+  log.important(
+    label="watchdog",
+    "started again by the watchdog: #{list.length(wd_restarts())} of its restarts in the last 24 hours"
+  )
+end
+thread.run(every=5., wd_check)

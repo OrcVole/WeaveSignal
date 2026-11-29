@@ -534,7 +534,7 @@
                   <span class="num tail">···{b.tail}</span>
                   <span class="why">{b.reason}</span>
                   <span class="when">banned {b.date} · {banUntil(b)}</span>
-                  <button type="button" class="btn sm quiet" onclick={() => lift(b)}>Lift<span class="sr-only"> the ban on ···{b.tail}</span></button>
+                  <button type="button" class="btn sm quiet" onclick={() => lift(b)}>Lift<span class="sr-only">{' '}the ban on ···{b.tail}</span></button>
                 </li>
               {/each}
             </ul>

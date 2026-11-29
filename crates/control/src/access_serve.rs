@@ -20,6 +20,13 @@
 //! for `keys.hls_lag_s` after it (its playlists answer 403 with `code: keyed`, so the player
 //! shows the lock and plays the public sound, the slate), and never serves a segment that may
 //! hold a keyed moment, whatever a playlist says.
+//!
+//! **What is judged by its write time** (both routes): every file but the desk's start-up files
+//! (`live.m3u8`, `audio.m3u8` and each rendition's `init00000.mp4`; the exact list is
+//! [`weavesignal_keyed::hls_start_up`]), which carry no programme and are written once as the
+//! desk's HLS starts. Since 1.3.4 a desk started inside a keyed window no longer leaves them
+//! that show's: the public gets them again after the window, and another show's key holders
+//! during theirs. On the public route they are still held back with the playlists.
 
 // The `Err` of these helpers is the response to send, built once per refused request.
 #![allow(clippy::result_large_err)]
@@ -146,10 +153,14 @@ async fn keyed_hls(
     let Some((bytes, written)) = crate::public::read_hls(&state, &path).await else {
         return problem(StatusCode::NOT_FOUND, "no such file");
     };
-    match rt.live.classify(written) {
-        Segment::Public => {}
-        Segment::Keyed(s) if s == show => {}
-        _ => return refused("other_show"),
+    // The desk's start-up files carry no programme and are written once, as its HLS starts: not
+    // judged by when (1.3.4; `weavesignal_keyed::hls_start_up`). Everything else is.
+    if !weavesignal_keyed::hls_start_up(&path) {
+        match rt.live.classify(written) {
+            Segment::Public => {}
+            Segment::Keyed(s) if s == show => {}
+            _ => return refused("other_show"),
+        }
     }
     let cache = if mime.ends_with("mpegurl") {
         "private, no-cache"

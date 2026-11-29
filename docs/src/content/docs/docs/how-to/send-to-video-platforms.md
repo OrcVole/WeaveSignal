@@ -86,7 +86,7 @@ On 2026-11-12 the test station went live on **YouTube** (`rtmps://a.rtmps.youtub
 
 - **YouTube** takes AV1 video over Enhanced RTMP, but its sound must be AAC or MP3, not Opus (YouTube's live encoder settings, read 2026-11-12), so it refuses **AV1 and Opus**; keep **Compatible**. YouTube re-encodes every stream, and gives viewers its VP9 or AV1 copies mostly from 1440p up. It warns when the bitrate is under 1,000 kbit/s, which a still slate can be.
 - **X** needs X Premium. X ends a stream after 24 hours (reported, 2026-11-12), so a station on all day needs a new broadcast on X each day; leave X's **Use authentication** off.
-- **Gab** is not offered: its live streaming is not open to streamers yet (2026-11-12, its **Go Live Now** failed), and Gab says it is working on it.
+- **Gab** is not offered: on 2026-11-12 its **Go Live Now** failed on our test station, and Gab said it was working on it. Looked at again on 2026-11-28: Gab's help centre has an article on posting videos and none on going live. We have not tried it again.
 
 Not tried yet (check again before each release):
 

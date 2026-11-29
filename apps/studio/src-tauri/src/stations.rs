@@ -808,4 +808,120 @@ mod tests {
         let book = shelf(dir.path(), &keys).load();
         assert_eq!(book.here().unwrap().url, ROSS);
     }
+
+    // ---- the Windows uninstaller's hook (ADR-0301) ----
+    // `windows/installer-hooks.nsh` is NSIS: nothing here runs it (that is the run on Windows,
+    // tools/1.3.4/windows.md). These hold what a change in this crate, or a careless edit of
+    // the hook, could break without anyone noticing: that the installer is built with it, that
+    // it removes sign-ins only where the app's data goes, and that it knows every name this
+    // crate gives a keychain entry.
+
+    fn crate_file(rel: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
+    }
+
+    /// The hook as the installer compiles it: without its comment lines.
+    fn hook_code() -> String {
+        let path = crate_file("windows/installer-hooks.nsh");
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.starts_with(';'))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn the_windows_installer_is_built_with_the_uninstall_hook() {
+        let text = std::fs::read_to_string(crate_file("tauri.conf.json")).unwrap();
+        let conf: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let nsis = &conf["bundle"]["windows"]["nsis"];
+        // Without it an uninstall leaves every saved sign-in, as it did until 1.3.3.
+        let named = nsis["installerHooks"]
+            .as_str()
+            .expect("tauri.conf.json names no installer hooks");
+        assert_eq!(named, "windows/installer-hooks.nsh");
+        assert!(crate_file(named).is_file(), "{named} is not a file");
+        // The hook reads the credentials of whoever runs the uninstaller. Installed for the
+        // current user, that is the person who signed in; installed for the machine it could
+        // be an administrator's account, and the hook would have to be thought through again.
+        assert_eq!(nsis["installMode"], "currentUser");
+    }
+
+    #[test]
+    fn the_uninstall_hook_removes_sign_ins_only_where_the_apps_data_goes() {
+        let code = hook_code();
+        // One hook, and it is the one after the uninstall: nothing is removed at an install,
+        // nor before the uninstall's "the app is running" question, which can still cancel it.
+        assert!(code.contains("!macro NSIS_HOOK_POSTUNINSTALL"));
+        for other in [
+            "NSIS_HOOK_PREINSTALL",
+            "NSIS_HOOK_POSTINSTALL",
+            "NSIS_HOOK_PREUNINSTALL",
+        ] {
+            assert!(!code.contains(other), "{other} is defined");
+        }
+        // The same two conditions on which the installer's own script deletes the app's
+        // data: the box ticked, and not the updater's run. An unticked box, a passive or a
+        // silent uninstall (the box never shown) and an update all leave the sign-ins.
+        let body: Vec<&str> = code
+            .split("!macro NSIS_HOOK_POSTUNINSTALL")
+            .nth(1)
+            .and_then(|rest| rest.split("!macroend").next())
+            .unwrap()
+            .lines()
+            .filter(|l| !l.is_empty())
+            .collect();
+        assert_eq!(
+            body,
+            [
+                "${If} $DeleteAppDataCheckboxState = 1",
+                "${AndIf} $UpdateMode <> 1",
+                "!insertmacro WeaveSignalForgetSignIns",
+                "${EndIf}",
+            ]
+        );
+        // And nothing reaches the removal by another way.
+        assert_eq!(
+            code.matches("!insertmacro WeaveSignalForgetSignIns")
+                .count(),
+            1
+        );
+        assert_eq!(code.matches("CredDeleteW").count(), 1);
+    }
+
+    #[test]
+    fn the_uninstall_hook_knows_every_name_a_keychain_entry_has() {
+        let code = hook_code();
+        // The keyring crate names a Windows credential `<account>.<service>` (keyring 3.6.3,
+        // windows.rs), so every entry this app makes ends with a full stop and the service:
+        // each station's key under its address, and the bridge's two under their accounts.
+        let ending = |service: &str| format!("WeaveSignalForgetIfEndsWith \".{service}\"");
+        assert!(
+            code.contains(&ending(SERVICE)),
+            "the hook does not remove entries of the service {SERVICE}"
+        );
+        // The service before the app was renamed (ADR-0206): a name once used is kept here.
+        assert!(code.contains(&ending("radstudio-studio")));
+
+        // Every keychain entry in this crate is made by `Keychain` above, under SERVICE. One
+        // made elsewhere, or under another service, would be left by the uninstaller. (The
+        // words are put together here so that this test does not count itself.)
+        let made = ["Entry", "::new("].concat();
+        let ours = format!("keyring::{made}SERVICE, account)");
+        for file in std::fs::read_dir(crate_file("src")).unwrap() {
+            let path = file.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(
+                text.matches(&made).count(),
+                text.matches(&ours).count(),
+                "{}: a keychain entry is made under a name the uninstaller does not know",
+                path.display()
+            );
+            if path.file_name().is_some_and(|n| n != "stations.rs") {
+                assert_eq!(text.matches(&made).count(), 0, "{}", path.display());
+            }
+        }
+    }
 }

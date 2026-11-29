@@ -2004,6 +2004,29 @@ pub fn encoder_chain(
     Ok(v)
 }
 
+/// Clear the HLS directory before a start: its own files, and those of every rendition's
+/// directory (`audio` and `v<N>`), the ones this start does not use included. A rung the
+/// station no longer has would otherwise keep its last segments on disk, and a keyed show's
+/// would be served to the public once the shut times are forgotten (a day).
+fn clear_hls(dir: &Path) -> Result<()> {
+    clear_dir(dir)?;
+    if !dir.exists() {
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(dir)? {
+        let p = entry?.path();
+        let rendition = p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+            n == "audio"
+                || n.strip_prefix('v')
+                    .is_some_and(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit()))
+        });
+        if rendition && p.is_dir() {
+            clear_dir(&p)?;
+        }
+    }
+    Ok(())
+}
+
 /// The HLS pipeline: the canvas's frames into a tee, one encode and writer per rung; the
 /// programme's sound (pushed by the mixing pass, after the delay) into Opus and its writer.
 #[allow(clippy::type_complexity)]
@@ -2015,7 +2038,7 @@ fn build_hls(
 ) -> Result<(gst::Pipeline, gst_app::AppSrc, gst::Pad)> {
     let dir: PathBuf = settings.hls.dir.clone();
     std::fs::create_dir_all(&dir).with_context(|| format!("cannot make {}", dir.display()))?;
-    clear_dir(&dir)?;
+    clear_hls(&dir)?;
     let p = gst::Pipeline::with_name("video-hls");
     let src = gst_app::AppSrc::builder()
         .name("hls-picture")
@@ -2160,6 +2183,35 @@ mod tests {
         assert!(load_still(&dir.join("none.png")).is_err());
         std::fs::write(dir.join("junk.png"), b"not a picture").unwrap();
         assert!(load_still(&dir.join("junk.png")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_start_clears_the_renditions_it_no_longer_uses() {
+        let dir = scratch("clear-hls");
+        let old = [
+            "live.m3u8",
+            "v0/seg00001.m4s",
+            "v1/index.m3u8",
+            "v1/seg00001.m4s",
+            "v1/init00000.mp4",
+            "v12/seg00001.m4s",
+            "audio/seg00001.m4s",
+        ];
+        // Not a rendition's directory, or not one of the writer's files: left alone.
+        let kept = ["other/seg00001.m4s", "vx/seg00001.m4s", "v1/notes.txt"];
+        for f in old.iter().chain(kept.iter()) {
+            let p = dir.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"x").unwrap();
+        }
+        clear_hls(&dir).unwrap();
+        for f in old {
+            assert!(!dir.join(f).exists(), "left behind: {f}");
+        }
+        for f in kept {
+            assert!(dir.join(f).exists(), "removed: {f}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

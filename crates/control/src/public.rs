@@ -634,15 +634,25 @@ pub async fn hls_file(
     // for the HLS lag after (its playlists say so, and the player shows the lock and plays the
     // public sound), and no segment that may hold a keyed moment is served, whatever a playlist
     // says.
+    //
+    // The desk's start-up files (the two multivariant playlists and each rendition's init
+    // segment, `weavesignal_keyed::hls_start_up`) carry no programme: they are held back with
+    // the playlists, but not judged by when they were written, since the desk writes them once
+    // as its HLS starts and a start inside a keyed window would otherwise leave the public
+    // picture refused until the desk started again (1.3.4).
     let live = &state.staff.api.access.live;
     if let Some(pool) = state.db.as_ref() {
         live.refresh(pool, state.station.id).await;
     }
-    if mime.ends_with("mpegurl") && live.public_hls_held(crate::hub::now_ms() as i64) {
+    let start_up = weavesignal_keyed::hls_start_up(&path);
+    let held = live.public_hls_held(crate::hub::now_ms() as i64);
+    if held && (mime.ends_with("mpegurl") || start_up) {
         return keyed_now();
     }
     match read_hls(&state, &path).await {
-        Some((_, written)) if live.classify(written) != weavesignal_keyed::Segment::Public => {
+        Some((_, written))
+            if !start_up && live.classify(written) != weavesignal_keyed::Segment::Public =>
+        {
             keyed_now()
         }
         Some((bytes, _)) => {

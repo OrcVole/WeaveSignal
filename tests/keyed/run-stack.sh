@@ -22,6 +22,13 @@
 # NEGATIVE=1 plays 1000 Hz outside any keyed window too; the run must then find it on the public
 # mount (it fails if it does not), so the test is shown to see what it is there to catch.
 #
+# Then (1.3.4) crates/control/tests/keyed_hls_stack.rs, with a control plane of its own: a stand-in
+# desk (files written by hand, as the desk's HLS writer names them) starts its HLS inside one keyed
+# show's window, and the public must get the picture's start-up files back after it, and another
+# keyed show's key holders during theirs, while every segment of a window stays refused. It runs
+# after the edge's check, which needs the first test's token within its time. ONLY=hls runs only
+# that (no sound test, no edge check); it takes about two minutes.
+#
 # Ports below 32768: 26410 control, 26412 listeners (and 26413), 26415 feed, 26414/udp desk,
 # 26433 PostgreSQL, 26490 the edge. Run it inside the stack lock:
 #   flock ~/Code/WeaveSignal/tools/1.1.1/stack.lock tests/keyed/run-stack.sh
@@ -116,7 +123,7 @@ done
 echo "stack up: listener process :$LISTENERS_PORT (feed :$FEED_PORT), PostgreSQL :$PG_PORT, desk SRT :$SRT_PORT"
 
 status=0
-env "${browser_env[@]}" \
+[ "${ONLY:-}" = hls ] || env "${browser_env[@]}" \
 WEAVESIGNAL_KEYED_STACK=1 \
 WEAVESIGNAL_KEYED_NEGATIVE="$NEGATIVE" \
 WEAVESIGNAL_CONTROL_BIN="$root/target/release/weavesignal-control" \
@@ -131,10 +138,9 @@ grep -o '"message":"keyed shows[^"]*"[^}]*' "$run/control.log" | head -20 || tru
 [ "$NEGATIVE" = 0 ] || exit 0
 
 # ---- The edge's njs against the control plane's real token ----
-if [ -z "$EDGE_IMAGE" ]; then
-  echo "EDGE_IMAGE not set: the edge's check of the real token was not tried"
-  exit 0
-fi
+# First, while the token is within its time (the main test's HLS lag, 120 s, from its window's end).
+fail=0
+edge_check() {
 token=$(cat "$run/token.txt"); show=$(cat "$run/show.txt"); public_key=$(cat "$run/public_key.txt")
 # The address the redeem handed the sound key (`urls.hls`, /hls/k/<show>/<token>/audio.m3u8).
 hls=$(cat "$run/hls.txt")
@@ -147,7 +153,6 @@ podman run -d --name "$prefix-edge" --network host \
   --tmpfs /var/cache/weavesignal-edge "$EDGE_IMAGE" >/dev/null
 for i in $(seq 1 50); do curl -s -o /dev/null "http://127.0.0.1:$EDGE_PORT/hls/k/x/y/z" && break; sleep 0.2; done
 code() { curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$EDGE_PORT$1"; }
-fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok    $1 ($2)"; else echo "FAIL  $1: $2, wanted $3"; fail=1; fi; }
 check "the redeem's own HLS address for the sound key passes the edge's njs check" "$(code "$hls")" 502
 check "the same token for the picture (a sound key)" "$(code "${hls%/audio.m3u8}/live.m3u8")" 403
@@ -164,4 +169,22 @@ b64=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_
 last=${token: -1}; at=${b64%%"$last"*}; at=${#at}
 respelt="${token:0:${#token}-1}${b64:$(( (at & ~15) | ((at & 15) ^ 1) )):1}"
 check "the signature's last character respelt in its unused bits passes the edge" "$(code "/hls/k/$show/$respelt/audio.m3u8")" 502
+}
+if [ "${ONLY:-}" = hls ]; then
+  :
+elif [ -z "$EDGE_IMAGE" ]; then
+  echo "EDGE_IMAGE not set: the edge's check of the real token was not tried"
+else
+  edge_check
+fi
+
+# ---- The public picture after a desk that started inside a keyed window (1.3.4) ----
+# After the edge's check, which needs the main test's token still within its time.
+env WEAVESIGNAL_KEYED_STACK=1 \
+WEAVESIGNAL_CONTROL_BIN="$root/target/release/weavesignal-control" \
+WEAVESIGNAL_TEST_DATABASE_URL="postgres://postgres:test-only@127.0.0.1:$PG_PORT/weavesignal" \
+WEAVESIGNAL_KEYED_RUN="$run" \
+WEAVESIGNAL_KEYED_CONTROL_PORT="$CONTROL_PORT" \
+WEAVESIGNAL_KEYED_LISTENERS_PORT="$LISTENERS_PORT" \
+  nice -n 19 cargo test -p weavesignal-control --test keyed_hls_stack -- --ignored --nocapture --test-threads=1 || fail=1
 exit "$fail"

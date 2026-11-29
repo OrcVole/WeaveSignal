@@ -2,6 +2,17 @@
 <!-- SPDX-FileCopyrightText: 2026 The WeaveSignal contributors -->
 # Changelog
 
+[1.3.4]
+
+- **A stream address that stops answering is meant to mend itself.** For every station. Since 1.3.2 an address people listen on could stop answering ("404") until the app was restarted. The app now notices this after about 90 seconds and restarts its listening part: every listener is disconnected for up to about a minute. At most once every 30 minutes and three times a day. The cause is not known and the fault itself has not been reproduced, so this is not proved to cure it. Nothing to do. If the log says `RESTARTING THE LISTENER PROCESS`, please report it.
+- **With video on, the public picture comes back after a restart during a keyed show** (a show only people with a key can watch), an update included. Before, it stayed refused until the next restart. Video is off as installed: if you never turned it on, ignore this. Updating still interrupts a show that is on.
+- **Studio app on Windows: removing it with *Delete the application data* ticked now removes the saved sign-ins too.** This matters on a shared computer or one you give away. It works once the studio app is 1.3.4: update it first, because an older version's uninstaller leaves them. Linux users can ignore it.
+- **Studio app:** no more false fault warnings in the first seconds after it starts (it says *Connecting*), and missing spaces are back.
+- If only a keyed show's stream stops answering, the restart waits until nobody is listening: at most 30 minutes for the one the player uses, and as long as it takes for the keyed MP3.
+- The first-run text now counts all three ports for hosts who send from their own software. Only needed if you use that.
+- To turn the restart off (the log line stays), set `LISTENERS_WATCHDOG=false` in `/app/data/weavesignal.env` and restart the app. The update adds that line, set to `true`.
+- No database change, no port changes. Update the studio app too; it offers the update itself.
+
 [1.3.3]
 
 - **Fixed: a keyed show's episode files could be fetched without a key.** In 1.3.2 the podcast feed, the public episode list and `/media/episodes/` did not look at a show's key rule. While a show is kept for people with a key, its feed now lists no episode and its files answer 404. What was downloaded before cannot be called back.

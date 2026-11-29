@@ -291,7 +291,7 @@
         {#if orig}
           <p class="has" data-testid="ce-has">
             {#if missing}<span class="state hollow hollow-critical sm"><svg class="g-critical" aria-hidden="true"><use href="#g-fault" /></svg>File missing</span>{/if}
-            <span class="num">{soundLine(orig, limits.loudnessLufs)}</span>{#if orig.origin}<span class="from"> · from {orig.origin}</span>{/if}
+            <span class="num">{soundLine(orig, limits.loudnessLufs)}</span>{#if orig.origin}<span class="from">{' '}· from {orig.origin}</span>{/if}
           </p>
           {#if missing && !file}<p class="hint ink">Its sound is gone from the station, so its key does nothing. Choose the sound again to put it back.</p>{/if}
         {/if}
@@ -299,7 +299,7 @@
           {#if file}
             <svg class="g" aria-hidden="true"><use href="#g-tick" /></svg>
             <span class="picked" data-testid="ce-file"
-              ><b>{file.name}</b><span class="num"> · {sizeWords(file.size)}</span>{#if orig}<span class="swap"> · replaces the sound when you save</span>{/if}</span
+              ><b>{file.name}</b><span class="num">{' '}· {sizeWords(file.size)}</span>{#if orig}<span class="swap">{' '}· replaces the sound when you save</span>{/if}</span
             >
             <button id="ce-choose" type="button" class="btn sm" disabled={busy} onclick={() => input?.click()}>Choose another…</button>
             {#if orig}<button type="button" class="btn quiet sm" disabled={busy} onclick={() => (file = null)}>Keep the old sound</button>{/if}

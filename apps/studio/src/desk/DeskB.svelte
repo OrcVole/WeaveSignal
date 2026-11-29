@@ -487,7 +487,7 @@
       <div class="stripe"></div>
       <div class="body">
         <svg aria-hidden="true"><use href="#{toast.glyph}" /></svg><span class="title" data-panel-title
-          >{#if toast.count}{toast.count.lead} <span aria-hidden="true">{toast.count.tick}</span><span class="sr-only">{toast.count.said}</span>{#if th}<span class="sr-only"> {th.word}.</span>{/if}{:else}{toast.title}{/if}</span
+          >{#if toast.count}{toast.count.lead} <span aria-hidden="true">{toast.count.tick}</span><span class="sr-only">{toast.count.said}</span>{#if th}<span class="sr-only">{' '}{th.word}.</span>{/if}{:else}{toast.title}{/if}</span
         >
         <!-- In a short slot the message is held to fewer lines (styles/desk-b.css); its title has it whole. -->
         <span class="msg" title={toast.msg}>{toast.msg}</span>
@@ -520,7 +520,7 @@
                as every count on the desk is (14a), with the count's mark before a heavier figure. -->
           {@const h = hurry(count.left)}
           <div class="post" class:grace={count.is === 'grace'} data-post={count.is}>
-            <span class="name">{count.name}</span><span class="left num" data-hurry={h?.level}><Hurry {h} />−{dur(count.left)}{#if h}<span class="sr-only"> {h.word}.</span>{/if}</span>
+            <span class="name">{count.name}</span><span class="left num" data-hurry={h?.level}><Hurry {h} />−{dur(count.left)}{#if h}<span class="sr-only">{' '}{h.word}.</span>{/if}</span>
             <div class="bar"><i style:width="{count.pct}%"></i></div>
             <span class="why">{count.by}</span>
             {#if count.is === 'grace' && canHold}
@@ -541,7 +541,7 @@
           {@const left = Math.max(0, line.at_ms - now)}
           {@const h = hurry(left)}
           <div class="post" data-post="post">
-            <span class="name">{line.name} · the post {hms(line.at_ms)}</span><span class="left num" data-hurry={h?.level}><Hurry {h} />−{dur(left)}{#if h}<span class="sr-only"> {h.word}.</span>{/if}</span>
+            <span class="name">{line.name} · the post {hms(line.at_ms)}</span><span class="left num" data-hurry={h?.level}><Hurry {h} />−{dur(left)}{#if h}<span class="sr-only">{' '}{h.word}.</span>{/if}</span>
             <div class="bar"><i style:width="{Math.min(100, Math.max(0, 100 - (left / (10 * 60_000)) * 100))}%"></i></div>
           </div>
         {:else if post}
@@ -549,7 +549,7 @@
           <div class="post">
             <span class="name">{post.title} · hard post {post.at.length === 5 ? `${post.at}:00` : post.at}</span><span
               class="left num"
-              data-hurry={h?.level}><Hurry {h} />−{dur(left)}{#if h}<span class="sr-only"> {h.word}.</span>{/if}</span
+              data-hurry={h?.level}><Hurry {h} />−{dur(left)}{#if h}<span class="sr-only">{' '}{h.word}.</span>{/if}</span
             >
             <div class="bar"><i style:width="{Math.min(100, ((now - postFrom) / (post.ms - postFrom)) * 100)}%"></i></div>
           </div>
@@ -897,7 +897,7 @@
             {#if next.count}
               <!-- The late count (design section 3.5): Not yet stops it, a button and no key. -->
               {@const nh = hurry(next.count.at_ms - now)}
-              <span class="when" data-testid="next-when" data-hurry={nh?.level}>On air in <Hurry h={nh} /><b class="num">{dur(next.count.at_ms - now)}</b> · {next.words}{#if nh}<span class="sr-only"> {nh.word}.</span>{/if}</span>
+              <span class="when" data-testid="next-when" data-hurry={nh?.level}>On air in <Hurry h={nh} /><b class="num">{dur(next.count.at_ms - now)}</b> · {next.words}{#if nh}<span class="sr-only">{' '}{nh.word}.</span>{/if}</span>
             {:else}
               <span class="when" data-testid="next-when">{next.words}</span>
             {/if}

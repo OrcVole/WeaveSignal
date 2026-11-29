@@ -109,6 +109,73 @@ fn viewer(room: &Room) -> (gst::Pipeline, Arc<Mutex<Option<Frame>>>) {
     (p, last)
 }
 
+/// Every file the desk's HLS writer made has a name the station knows (1.3.4): the control
+/// plane serves the start-up files (`live.m3u8`, `audio.m3u8`, each rendition's
+/// `init00000.mp4`; `weavesignal_keyed::hls_start_up`) without judging them by their write
+/// time, so no other init file, no init segment holding samples, and no other file the station
+/// would serve. Hidden files (the writer's temporary ones) are never served, and `last.mp4` is
+/// this test's own ([`hls_pictures`]). Returns the start-up files' write times, to check that
+/// they are not written again.
+fn hls_names(dir: &std::path::Path) -> Vec<(String, std::time::SystemTime)> {
+    let mut start_up = Vec::new();
+    let mut renditions = 0;
+    for e in std::fs::read_dir(dir).unwrap() {
+        let e = e.unwrap();
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name == "last.mp4" {
+            continue;
+        }
+        if e.file_type().unwrap().is_dir() {
+            let rendition = name == "audio"
+                || (name.len() == 2
+                    && name.starts_with('v')
+                    && name.as_bytes()[1].is_ascii_digit());
+            assert!(rendition, "a directory the station does not know: {name}");
+            renditions += 1;
+            for f in std::fs::read_dir(e.path()).unwrap() {
+                let f = f.unwrap();
+                let file = f.file_name().to_string_lossy().into_owned();
+                if file.starts_with('.') {
+                    continue;
+                }
+                let segment = file.len() == "seg00000.m4s".len()
+                    && file.starts_with("seg")
+                    && file.ends_with(".m4s")
+                    && file[3..8].bytes().all(|b| b.is_ascii_digit());
+                if file == "init00000.mp4" {
+                    // ftyp and moov: the codec's configuration and no sample.
+                    let bytes = std::fs::read(f.path()).unwrap();
+                    assert_eq!(&bytes[4..8], b"ftyp", "{name}/{file}");
+                    for b in [b"moof", b"mdat"] {
+                        assert!(
+                            !bytes.windows(4).any(|w| w == b),
+                            "{name}/{file} holds a {}",
+                            String::from_utf8_lossy(b)
+                        );
+                    }
+                    let at = f.metadata().unwrap().modified().unwrap();
+                    start_up.push((format!("{name}/{file}"), at));
+                } else {
+                    assert!(
+                        file == "index.m3u8" || segment,
+                        "a file the station does not know: {name}/{file}"
+                    );
+                }
+            }
+        } else {
+            assert!(
+                name == "live.m3u8" || name == "audio.m3u8",
+                "a file the station does not know: {name}"
+            );
+            start_up.push((name, e.metadata().unwrap().modified().unwrap()));
+        }
+    }
+    start_up.sort();
+    // The two multivariant playlists and an init segment for each rendition.
+    assert_eq!(start_up.len(), 2 + renditions, "{start_up:?}");
+    start_up
+}
+
 /// The last pictures of the HLS's first rendition, decoded to raw frames.
 fn hls_pictures(dir: &std::path::Path) -> Vec<Frame> {
     let d = dir.join("v0");
@@ -193,6 +260,7 @@ fn cameras_through_the_room_reach_the_hls_and_the_guests_see_the_desks_picture()
             identity: "gregor".into()
         }
     );
+    let start_up = hls_names(&dir);
     let pics = hls_pictures(&dir);
     assert!(!pics.is_empty(), "no pictures in the HLS");
     let m = middle(pics.last().unwrap());
@@ -225,6 +293,13 @@ fn cameras_through_the_room_reach_the_hls_and_the_guests_see_the_desks_picture()
     v.set_mode(PictureMode::Auto);
     run_for(&desk, Duration::from_secs(2));
     assert!(matches!(v.status().shot, Shot::Person { .. }));
+    // The start-up files were not written again while the HLS ran (the station does not judge
+    // them by their write time; 1.3.4).
+    assert_eq!(
+        hls_names(&dir),
+        start_up,
+        "a start-up file was written again"
+    );
     let report = serde_json::json!({
         "cameras_linked_s": both.as_secs_f64(),
         "hls_middle": format!("{m:?}"),

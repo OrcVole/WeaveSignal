@@ -43,9 +43,9 @@
         {/if}
       </svg>
       {#if act}
-        <button type="button" class="what go" onclick={act}><span class="sr-only">Step {s.n}: </span><span class="lab">{s.label}</span><span class="where">{s.where}</span></button>
+        <button type="button" class="what go" onclick={act}><span class="sr-only">Step {s.n}:{' '}</span><span class="lab">{s.label}</span><span class="where">{s.where}</span></button>
       {:else}
-        <span class="what" title={here ? undefined : waits[s.n]}><span class="sr-only">Step {s.n}{here ? ', where you are' : ''}: </span><span class="lab">{s.label}</span><span class="where">{here ? 'You are here' : s.where}</span>{#if !here && waits[s.n]}<span class="sr-only"> {waits[s.n]}</span>{/if}</span>
+        <span class="what" title={here ? undefined : waits[s.n]}><span class="sr-only">Step {s.n}{here ? ', where you are' : ''}:{' '}</span><span class="lab">{s.label}</span><span class="where">{here ? 'You are here' : s.where}</span>{#if !here && waits[s.n]}<span class="sr-only">{' '}{waits[s.n]}</span>{/if}</span>
       {/if}
     </li>
   {/each}

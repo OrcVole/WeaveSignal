@@ -51,11 +51,16 @@ const mountName = (m: string) => m.replace(/^\/+/, '') || m;
  * The panel's words. A count is the listeners on the station's own listener process, by mount
  * (`scope` is `origin`: what the figure covers, issue 17); with no count the reason is said
  * plainly: the listener process did not answer (`error`), it has not answered yet, or this
- * control plane is too old to count at all. Edges and a CDN carry listeners the origin does not
- * see, so with `edges` the figure says it is the station's own stream only.
+ * control plane is too old to count at all (a view that carries no `audience`). With no view
+ * yet, the station has said nothing, and the words say only that. Edges and a CDN carry
+ * listeners the origin does not see, so with `edges` the figure says it is the station's own
+ * stream only.
  */
 export function audienceWords(v: View | null | undefined): AudienceWords {
-  const a = v?.audience;
+  // No view at all (1.3.4): nothing is known of the station yet, least of all that it is too
+  // old. Until 1.3.3 a start said "too old to count listeners. Update it." for a second or two.
+  if (!v) return { count: null, detail: 'Waiting for the station’s first answer.', edges: '' };
+  const a = v.audience;
   if (!a) {
     return {
       count: null,

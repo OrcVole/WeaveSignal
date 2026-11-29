@@ -29,6 +29,17 @@ const fresh = () => ({
   view: null as View | null,
   link: 'connecting' as LinkState,
   linkWhy: '' as string,
+  /** Why the last try to follow the station failed, kept until a view arrives. The loop that
+   *  follows the station goes back to `connecting` a second after every failure; without this
+   *  the place of the desk would change its mind every second while the station is away. Null
+   *  when no try has failed since the last view. Read by the place of the desk while there is
+   *  no view (lib/firstView.ts), and by the frame's link glyph, which is quiet only while
+   *  nothing has failed. */
+  linkFailed: null as string | null,
+  /** When this window began waiting for the station's answer, by this machine's clock: set
+   *  when it first asks and again when the station takes the request. Null before it has asked
+   *  at all. Read only while there is no view (lib/firstView.ts). */
+  askedAt: null as number | null,
   /** The control plane's clock minus this machine's, from the last view. */
   skew: 0,
   /** This machine's clock, ticking every 100 ms for the studio clock's tenths. */
@@ -180,7 +191,29 @@ export function stationNow(): number {
   return studio.now + studio.skew;
 }
 
+/**
+ * The link to the station came or went (the loop in `follow`, lib/api.ts). Besides the frame's
+ * word, this keeps what the place of the desk reads before the first view (lib/firstView.ts):
+ * a failure stays said until the station answers, and the wait is timed from when the window
+ * first asked, or from when the station last took the request.
+ */
+export function takeLink(s: LinkState, why?: string, now = Date.now()): void {
+  studio.link = s;
+  studio.linkWhy = why ?? '';
+  if (s === 'lost') {
+    studio.linkFailed = why ?? '';
+  } else if (s === 'live') {
+    // The station took the request: its view is due within a moment, and the wait for it is
+    // timed from here. An earlier failure stays said until the view itself arrives.
+    studio.askedAt = now;
+  } else if (studio.askedAt === null) {
+    studio.askedAt = now;
+  }
+}
+
 export function takeView(seen: View): void {
+  // The station has answered: nothing of the wait for it is left to say.
+  studio.linkFailed = null;
   // After Off air the station's view may carry the place for a moment more: it is read without it.
   const v = withoutLetGo(seen, studio.letGo);
   const still = seen.post?.link_lost ? lostId(seen.post.link_lost) : null;

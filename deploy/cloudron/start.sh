@@ -94,6 +94,8 @@ setting OPUS_BITRATE 96 "The Opus stream's constant bit rate in kbit/s (ADR-0233
 setting COMPAT_HIGH_STREAM false "A second MP3 stream (ADR-0232), at a higher rate for music, beside the first on the listener domain; the player offers each stream that is on: true or false."
 setting COMPAT_HIGH_MOUNT programme-high.mp3 "The second MP3 stream's mount."
 setting COMPAT_HIGH_BITRATE 320 "The second MP3 stream's bitrate in kbit/s (up to 2.5 times the bandwidth of 128 for each listener on it)."
+# --- 1.3.4: the stream watchdog (ADR-0296 point 3) ---
+setting LISTENERS_WATCHDOG true "Whether the listener process restarts itself when one of its own stream mounts is refused as already taken again and again (the dead-mount fault of 1.3.2 and 1.3.3): true or false. At most once every 30 minutes and three times a day; false only logs it."
 # --- 1.0.1: the chat's hours (ADR-0234) ---
 setting CHAT_HOURS always "When listeners may post in the chat (ADR-0234): always, or shows (while a scheduled episode is on air by the schedule, and the station's staff at any time; between shows the chat is read-only and the player says when the next show starts)."
 setting PROCESSING true "Playout's slow gain control towards a loudness target, before the limiter (ADR-0044): true or false (the limiter stays)."
@@ -159,7 +161,7 @@ MAIL_MODE=${MAIL_MODE:-cloudron}
 # a restart loop, so it stops the start here instead, with the setting named.
 is_bool() { [[ ${!1} == true || ${!1} == false ]] || { log "$1=${!1} in weavesignal.env is not true or false"; exit 1; }; }
 is_number() { [[ ${!1} =~ ^-?[0-9]+(\.[0-9]+)?$ ]] || { log "$1=${!1} in weavesignal.env is not a number"; exit 1; }; }
-for b in SEARCH_LISTING DIRECTORY_LISTING COMPAT_STREAM COMPAT_HIGH_STREAM PROCESSING VIDEO REHEARSAL; do is_bool "$b"; done
+for b in SEARCH_LISTING DIRECTORY_LISTING COMPAT_STREAM COMPAT_HIGH_STREAM LISTENERS_WATCHDOG PROCESSING VIDEO REHEARSAL; do is_bool "$b"; done
 for n in COMPAT_BITRATE PROCESSING_TARGET_LUFS PROCESSING_MAX_GAIN_DB DESK_FEED_PORT DESK_SOURCES_PORT FEED_BUFFER_S; do is_number "$n"; done
 # rtmp-out
 is_number RTMP_VIDEO_KBPS
@@ -478,7 +480,7 @@ cat > "$run/playout.json" <<JSON
 {
   "station_id": "$STATION_ID",
   "srt": { "host": "127.0.0.1", "port": $SRT_INGEST_PORT },
-  "listeners": { "bind": "127.0.0.1", "host": "127.0.0.1", "port": $LISTENERS_PORT, "mount": "$LISTENERS_MOUNT", "feed_port": $PLAYOUT_FEED_PORT, "feed_buffer_s": $FEED_BUFFER_S, "directory": $DIRECTORY_LISTING, "bitrate": $OPUS_BITRATE, "compat": { "enabled": $COMPAT_STREAM, "mount": "$COMPAT_MOUNT", "bitrate": $COMPAT_BITRATE }, "compat_high": { "enabled": $COMPAT_HIGH_STREAM, "mount": "$COMPAT_HIGH_MOUNT", "bitrate": $COMPAT_HIGH_BITRATE }, "keyed": { "enabled": true, "mount": "programme-keyed.opus", "compat_mount": "programme-keyed.mp3" }, "control_socket": "$run/listeners.sock" },
+  "listeners": { "bind": "127.0.0.1", "host": "127.0.0.1", "port": $LISTENERS_PORT, "mount": "$LISTENERS_MOUNT", "feed_port": $PLAYOUT_FEED_PORT, "feed_buffer_s": $FEED_BUFFER_S, "directory": $DIRECTORY_LISTING, "bitrate": $OPUS_BITRATE, "compat": { "enabled": $COMPAT_STREAM, "mount": "$COMPAT_MOUNT", "bitrate": $COMPAT_BITRATE }, "compat_high": { "enabled": $COMPAT_HIGH_STREAM, "mount": "$COMPAT_HIGH_MOUNT", "bitrate": $COMPAT_HIGH_BITRATE }, "keyed": { "enabled": true, "mount": "programme-keyed.opus", "compat_mount": "programme-keyed.mp3" }, "watchdog": { "enabled": $LISTENERS_WATCHDOG }, "control_socket": "$run/listeners.sock" },
   "desk_feed": { "host": "127.0.0.1", "port": $DESK_FEED_PORT, "enabled": $VIDEO },
   "control_socket": "$run/playout.sock",
   "carts": { "dir": "$data/carts" },

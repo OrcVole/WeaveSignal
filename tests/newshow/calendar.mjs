@@ -75,7 +75,7 @@ function kettle(o = {}) {
 }
 
 /** A window on a station, on the Schedule tab. */
-async function open(station, { width = SIZE.width, height = SIZE.height, theme = 'dark', text = SIZE.text, query = '' } = {}) {
+async function open(station, { width = SIZE.width, height = SIZE.height, theme = 'dark', text = SIZE.text, query = '', view = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, timezoneId: 'Europe/London', acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'] });
   await ctx.addInitScript(([t, z]) => {
     try {
@@ -89,6 +89,9 @@ async function open(station, { width = SIZE.width, height = SIZE.height, theme =
   await page.route(/\/(api\/|health)/, async (route) => {
     const req = route.request();
     const url = new URL(req.url());
+    // `view`: the station's view, once; without it no view ever comes, and from 1.3.4 the Desk,
+    // Screener and Carts tabs then draw the Connecting panel in their place.
+    if (view && url.pathname === '/api/v1/studio/events') return route.fulfill({ status: 200, contentType: 'text/event-stream', body: `data: ${JSON.stringify(station.studioView())}\n\n` });
     if (url.pathname === '/api/v1/studio/events' || url.pathname.startsWith('/api/v1/carts') || url.pathname.startsWith('/api/v1/chat')) return route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"not in the stand-in"}' });
     const body = req.postData() ? JSON.parse(req.postData()) : undefined;
     if (typeof body?.ics === 'string' && body.ics.includes(BARE_413)) {
@@ -625,7 +628,7 @@ if (run('themes')) {
 
 // ---- The step button's name plate with every plate pinned (issue 27) ----
 if (run('plates')) {
-  const { ctx, page } = await open(kettle(), { query: '?audit=1' });
+  const { ctx, page } = await open(kettle(), { query: '?audit=1', view: true });
   const audit = async () => (await page.locator('#pn-audit').innerText()).split('\n');
   const stepLine = async () => (await audit()).find((l) => l.startsWith('studio.step ')) ?? 'no studio.step plate';
   await sleep(600);
@@ -652,7 +655,7 @@ if (run('plates')) {
   await ctx.close();
 
   // Without the plates pinned: pointing at the step button shows its plate clear of the button.
-  const w = await open(kettle());
+  const w = await open(kettle(), { view: true });
   await w.page.keyboard.press('Control+3');
   await w.page.locator('[data-panel="carts.wall"]').waitFor({ timeout: 10000 });
   await sleep(600);

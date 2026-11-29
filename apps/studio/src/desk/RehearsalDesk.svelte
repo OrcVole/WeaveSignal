@@ -297,8 +297,10 @@
   </div>
 
   <footer class="statusbar" data-panel="rehearsal.status" aria-label="Rehearsal studio status">
+    <!-- With nothing read from the station yet, or no rehearsal studio there at all, the desk is
+         not said to be "not answering" with a fault's glyph (1.3.4): nothing is known of it. -->
     <span class="item" data-panel-title
-      ><svg class={v?.desk.linked ? 'g-good' : 'g-serious'} aria-hidden="true"><use href={v?.desk.linked ? '#g-good' : '#g-fault'} /></svg>Rehearsal desk <b>{phase === 'off' ? 'off' : v?.desk.linked ? 'answering' : 'not answering'}</b></span
+      >{#if !v}<svg aria-hidden="true"><use href="#g-standby" /></svg>Rehearsal desk <b>{phase === 'absent' ? 'none at this station' : 'not read yet'}</b>{:else}<svg class={v.desk.linked ? 'g-good' : 'g-serious'} aria-hidden="true"><use href={v.desk.linked ? '#g-good' : '#g-fault'} /></svg>Rehearsal desk <b>{phase === 'off' ? 'off' : v.desk.linked ? 'answering' : 'not answering'}</b>{/if}</span
     >
     {#if session}<span class="item"><svg aria-hidden="true"><use href="#g-crowd" /></svg>Rehearsal room <b>{here.length} of {v?.max_people ?? 6}</b></span>{/if}
     {#if rehearsal.link !== 'live' && phase !== 'absent'}<span class="item"><svg class="g-warning" aria-hidden="true"><use href="#g-link-degraded" /></svg>Not following the station{rehearsal.linkWhy ? `: ${rehearsal.linkWhy}` : ''} · what shows may be out of date</span>{/if}

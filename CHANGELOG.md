@@ -2,6 +2,91 @@
 <!-- SPDX-FileCopyrightText: 2026 The WeaveSignal contributors -->
 # Changelog
 
+## 1.3.4 (2026-11-29)
+
+- **A stream address that stops answering is meant to mend itself.** Since 1.3.2 a station's
+  stream (or one of its MP3 or keyed streams) could answer 404 and stay that way until the
+  station was restarted. The listener process now notices when its own stream is refused like
+  this for 90 seconds and restarts itself. Every listener is disconnected for about a minute
+  at most, and players reconnect. It restarts at most once every 30 minutes and three times a
+  day. If only a keyed stream stops answering, it waits until nobody is listening: for the one
+  the player uses 30 minutes at most, for the keyed MP3 as long as it takes. The cause is
+  not known. Our test causes the same refusal by other means; on 29 November the watchdog also met
+  the real fault once, on our test station, restarted by itself, and the streams answered again
+  within seconds. The log says `RESTARTING THE LISTENER PROCESS`; please report it if you see it.
+  `LISTENERS_WATCHDOG=false` turns the restart off and keeps the log line. If a restart hangs,
+  a Cloudron station stops the process after 5 minutes and starts it again; on Compose and
+  Quadlets, restart the listener container yourself.
+- **With video on, the public picture comes back after a restart during a keyed show.** Before,
+  a station that started while a keyed show was on, an update included, went on refusing the
+  public picture after the show ended, until the next restart, and refused it to other shows'
+  key holders. The show's own picture is still kept from everyone without its key. A station
+  with video off, as installed, was never affected.
+- **Removing a video quality no longer leaves its last files behind.** This affects Compose and
+  Quadlets stations with video on, in 1.3.2 and 1.3.3: after a quality was taken out of the
+  settings, its last video files stayed on disk, and any recorded during a keyed show could be
+  fetched, by someone who knew the address, once the show was more than a day old. 1.3.4 removes
+  them when the video starts; there is nothing to do. Cloudron stations empty that folder at each
+  restart of the app. We found this by reading the code and have not seen it happen.
+- **Windows: removing the studio app with Delete the application data ticked now removes the
+  saved sign-ins** too (each station's, and the bridge's two). It applies once 1.3.4 is
+  installed: an older version's own uninstaller still leaves them, so update first, or remove
+  them by hand as the install page says. With the box not ticked you stay signed in.
+- **The studio app no longer shows a false fault while it starts.** For a second or two it read
+  FAULT, "No desk" and PLAYOUT DOWN. It now says Connecting until the station answers, and Not
+  connected, with the reason, if it does not.
+- **Missing spaces** in Settings, Updates, in the frame's account words and in about twenty
+  places a screen reader reads.
+- Cloudron's first-run text counts all three ports for hosts' own studios (Icecast, SRT and
+  WHIP), and the page on video platforms says what was seen of Gab, with dates.
+
+### Upgrading from 1.3.3
+
+- No database change and no port changes. Back up first, as for every release.
+- **Cloudron:** nothing to set. `weavesignal.env` gains a `LISTENERS_WATCHDOG=true` line.
+- **Compose and `weavesignal.sh`:** run it again with the 1.3.4 image.
+- **Quadlets:** stop the station (`systemctl --user stop weavesignal.target`). From the new
+  checkout set the new image in your settings file: `deploy/compose/weavesignal.sh --no-start
+  --env-file <your settings file> --image
+  forgejo.weavesignal.top/weavesignal/weavesignal-server:1.3.4`. Without `--image` the file
+  keeps your old image, and while the station runs the script refuses because its ports are in
+  use. Then generate the units again, as for every release, copy them, run
+  `systemctl --user daemon-reload` and `systemctl --user start weavesignal.target`.
+- **Two streams given the same mount** (only if you set `COMPAT_MOUNT` or `COMPAT_HIGH_MOUNT`
+  to a keyed stream's name, or to another's name with or without a leading `/`): they get in
+  each other's way, and every stream can drop for about half a minute, again and again (in 1.3.3
+  too). The log now says `MOUNT CLASH` at each start. Choose another name.
+- **The studio app:** update it (it offers the update itself).
+- **Edges:** nothing changed in them.
+
+### Known limits of 1.3.4
+
+- **The listener process's memory grows, and the cause is not known.** In a 4-hour test it grew
+  from 227 to 306 MiB; a 12-hour test of 1.3.3 grew from 222 to 364 MiB and was still rising
+  slowly at the end. If your station runs short of memory, restart it, and please report it.
+- **On stations with keyed shows: when a keyed show ends, every stream can stall or drop for up
+  to about half a minute, and a keyed stream address can stop answering.** 1.3.3 does the same.
+  The watchdog restarts the listener process for a stuck keyed address once nobody is listening
+  (for the keyed stream the player uses, after 30 minutes at most). Seen once on our test station
+  and in a repeated test of both versions; a fix is planned for the next release.
+- **The stream watchdog has met the real fault only once.** Why a stream address stops answering
+  is not known. After a restart or an update, and from time to time, open each of your stream
+  addresses; if one does not answer and does not come back, restart the station.
+- **A watchdog restart disconnects every listener on every address**, edges' relays included. A
+  radio app or smart speaker may not reconnect by itself (not tried).
+- **On Compose and Quadlets a restart that hangs is not ended for you:** restart the listener
+  container by hand. On Cloudron it is ended after 5 minutes.
+- A stop or an update that arrives while the watchdog is restarting takes longer than usual.
+- **Windows: the uninstaller of 1.3.3 and older still leaves the saved sign-ins.** That includes
+  *Uninstall before installing* in a newer installer, which runs the older uninstaller. Update to
+  1.3.4 first, or remove them by hand as the install page says.
+- **Key holders hear a keyed show about 13 seconds after playout plays it**, and are dropped
+  about 14 seconds after the slot ends. A keyed show stays keyed until its slot ends: an overrun
+  is public.
+- Radio apps and smart speakers cannot take a key yet. Edges' relays do not carry keyed sound.
+  Every keyed show plays the station's one slate.
+- A key does not stop a determined listener from recording what they hear.
+
 ## 1.3.3 (2026-11-28)
 
 - **A keyed show's episode files are held back**, which 1.3.2 did not do: its podcast feed,

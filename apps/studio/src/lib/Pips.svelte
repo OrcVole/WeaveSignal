@@ -6,8 +6,9 @@
   import type { ShowStep } from './api.ts';
   import { rank } from './steps.ts';
 
-  let { step }: { step: ShowStep } = $props();
-  const n = $derived(rank(step) + 1);
+  /** `none`: no step is known yet, so no pip is filled (the frame, before the station's first view). */
+  let { step, none = false }: { step: ShowStep; none?: boolean } = $props();
+  const n = $derived(none ? 0 : rank(step) + 1);
 </script>
 
 <svg class="pips" viewBox="0 0 23 10" aria-hidden="true">

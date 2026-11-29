@@ -252,6 +252,16 @@ describe('the panel', () => {
     expect(html).toContain('Roll back to 0.1.0');
   });
 
+  it('says when the feed was last asked as a sentence of its own, with a space before it', async () => {
+    // The same module graph the panel is drawn from (modules are reset before each test).
+    const { updates } = await load();
+    updates.checkedAt = new Date(2026, 10, 28, 10, 41, 25).getTime();
+    const text = (await panel({ ...OFFER, available: null })).replace(/<!--.*?-->/g, '');
+    // 1.3.2 and 1.3.3 drew "You have the latest version.Checked 10:41:25."
+    expect(text).toMatch(/You have the latest version\. Checked [^<]+\./);
+    expect(text).not.toContain('version.Checked');
+  });
+
   it('is not drawn in a browser build', async () => {
     vi.stubGlobal('location', { protocol: 'http:', hostname: '127.0.0.1', search: '' });
     vi.resetModules();

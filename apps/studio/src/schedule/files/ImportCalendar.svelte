@@ -423,7 +423,7 @@
                 {#if item.words.last && item.rule?.repeat.kind !== 'once'}<p class="last">{item.words.last}</p>{/if}
               </div>
             {/if}
-            {#if item.reason}<p class="reason"><span class="sr-only">{m.title} </span>{item.reason}</p>{/if}
+            {#if item.reason}<p class="reason"><span class="sr-only">{m.title}{' '}</span>{item.reason}</p>{/if}
             {#if ruleErr}<p class="err" role="alert">{ruleErr}</p>{/if}
             {#if item.already}
               <p class="flagline there" data-there><span class="flag there"><svg aria-hidden="true"><use href="#g-good" /></svg>Already on the station</span><span>{alreadyWords(item, c)}</span></p>

@@ -125,7 +125,7 @@
     {#if form.opens === 'some'}
       <div class="shows">
         {#each shows as s (s.id)}
-          <label class="opt-row"><input type="checkbox" checked={form.shows.includes(s.id)} onchange={(e) => toggleShow(s.id, e.currentTarget.checked)} /><span>{s.name}{#if s.now === 'public'} <span class="hint">open to everyone now</span>{/if}</span></label>
+          <label class="opt-row"><input type="checkbox" checked={form.shows.includes(s.id)} onchange={(e) => toggleShow(s.id, e.currentTarget.checked)} /><span>{s.name}{#if s.now === 'public'}{' '}<span class="hint">open to everyone now</span>{/if}</span></label>
         {/each}
         {#each strays as s (s)}
           <label class="opt-row"><input type="checkbox" checked onchange={(e) => toggleShow(s, e.currentTarget.checked)} /><span>A show that is not keyed now <span class="hint">untick to drop it</span></span></label>

@@ -24,7 +24,7 @@
     ><span data-panel-title>Live studio</span></button
   >
   <button type="button" aria-pressed={studio.deskStudio === 'rehearsal'} aria-disabled={choice.can ? undefined : 'true'} title={choice.why} onclick={() => choice.can && switchDeskStudio('rehearsal')}
-    ><span>Rehearsal studio</span>{#if choice.mark === 'off'}<span class="mark">off</span>{:else if choice.mark === 'not answering'}<svg class="g-serious" aria-hidden="true"><use href="#g-fault" /></svg><span class="sr-only"> (its desk is not answering)</span>{:else if choice.mark}<svg class="g-accent" aria-hidden="true"><use href="#g-loop" /></svg><span class="sr-only"> (open for {choice.mark})</span>{/if}</button
+    ><span>Rehearsal studio</span>{#if choice.mark === 'off'}<span class="mark">off</span>{:else if choice.mark === 'not answering'}<svg class="g-serious" aria-hidden="true"><use href="#g-fault" /></svg><span class="sr-only">{' '}(its desk is not answering)</span>{:else if choice.mark}<svg class="g-accent" aria-hidden="true"><use href="#g-loop" /></svg><span class="sr-only">{' '}(open for {choice.mark})</span>{/if}</button
   >
 </div>
 

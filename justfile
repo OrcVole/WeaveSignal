@@ -225,6 +225,15 @@ test-keyed-switch:
 test-icecast-out: relay-image
     RELAY_IMAGE={{relay_image}} {{root}}/tests/playout/run-icecast-out.sh
 
+# The stream watchdog (1.3.4, ADR-0296 point 3): the listener process alone (real listeners.liq, a
+# stand-in playout) with squatters that make icecast.server refuse its own outputs "403, Mountpoint
+# already taken", as on the published stations whose mounts answered 404 for hours. No restart in a
+# healthy start (keyed stops, a playout restart, the outgoing source refused); a dead keyed mount
+# waits for nobody listening; a dead public mount restarts the process in place; the rate limit
+# holds the third back. Ports 256xx; about 15 minutes. `PLAYOUT_DIR=...` runs it on another script.
+test-watchdog:
+    {{root}}/tests/playout/run-watchdog.sh
+
 # Carts fired over HTTP heard in the listener stream (Liquidsoap and PostgreSQL on 31xxx ports,
 # the demo pack loaded through the media worker); FILE MISSING; a bed ducked by a sweeper
 test-carts:
@@ -376,6 +385,8 @@ compose-check:
     # The carts' loudness (1.3.3): unset, nothing reaches the control plane (the station's own default, -23 for a station from before 1.3.3); set, it does
     cd {{root}}/deploy/compose && LIVEKIT_API_SECRET=check-only-check-only-check-only-0 CHAT_EMAIL_KEY=check-only-check-only-check-only-0 LISTENERS_SOURCE_PASSWORD=check-only POSTGRES_PASSWORD=check-only podman compose --env-file .env.example config --format json | python3 -I -c 'import json,sys,tomllib; c=json.load(sys.stdin); e=c["services"]["control"]["environment"]; t=tomllib.loads(c["configs"]["control"]["content"]); assert e.get("WEAVESIGNAL_CARTS_LOUDNESS_LUFS") in (None, ""), e.get("WEAVESIGNAL_CARTS_LOUDNESS_LUFS"); assert "loudness_lufs" not in t.get("carts", {}), t["carts"]; print("compose-check: an unset CARTS_LOUDNESS_LUFS sets no cart level")'
     cd {{root}}/deploy/compose && CARTS_LOUDNESS_LUFS=-16 LIVEKIT_API_SECRET=check-only-check-only-check-only-0 CHAT_EMAIL_KEY=check-only-check-only-check-only-0 LISTENERS_SOURCE_PASSWORD=check-only POSTGRES_PASSWORD=check-only podman compose --env-file .env.example config --format json | python3 -I -c 'import json,sys; e=json.load(sys.stdin)["services"]["control"]["environment"]; assert e.get("WEAVESIGNAL_CARTS_LOUDNESS_LUFS") == "-16", e.get("WEAVESIGNAL_CARTS_LOUDNESS_LUFS"); print("compose-check: CARTS_LOUDNESS_LUFS reaches the control plane")'
+    # The stream watchdog (1.3.4): on unless LISTENERS_WATCHDOG=false, and the setting reaches the listener process's data
+    cd {{root}}/deploy/compose && LISTENERS_WATCHDOG=false LIVEKIT_API_SECRET=check-only-check-only-check-only-0 CHAT_EMAIL_KEY=check-only-check-only-check-only-0 LISTENERS_SOURCE_PASSWORD=check-only POSTGRES_PASSWORD=check-only podman compose --env-file .env.example config --format json | python3 -I -c 'import json,sys; c=json.load(sys.stdin); d=json.loads(c["configs"]["playout"]["content"]); assert d["listeners"]["watchdog"] == {"enabled": False}, d["listeners"].get("watchdog"); print("compose-check: LISTENERS_WATCHDOG reaches the listener process")'
 
 # The server image the Compose bundle runs (the desk, the control plane and the chat)
 server-image:
@@ -549,7 +560,7 @@ test-db:
 # Needs Podman, cargo-deny, pnpm 10, WebKitGTK 4.1, ffmpeg, tcpdump, jq, and the images (`just desk-image server-image`).
 # The desk image first, under this worktree's tag (ADR-0243): a gate that ran a stale image
 # (the default :m5, older than RTMP out) failed desk-check, or passed what it should not.
-ci: desk-image check openapi-check licences reuse-check desk-check liq-check test-db docs-build studio-check feed-test web-check wizard-check compose-check boot-check public-check lan-check tools-check quadlet-check test-room test-rehearsal test-contain test-churn test-empty test-quiet test-dump test-sources-probe test-playout test-feed test-onair test-keyed test-keyed-switch test-icecast-out test-carts test-edges test-relay-tls test-bundle test-no-stun test-install
+ci: desk-image check openapi-check licences reuse-check desk-check liq-check test-db docs-build studio-check feed-test web-check wizard-check compose-check boot-check public-check lan-check tools-check quadlet-check test-room test-rehearsal test-contain test-churn test-empty test-quiet test-dump test-sources-probe test-playout test-feed test-onair test-keyed test-keyed-switch test-icecast-out test-watchdog test-carts test-edges test-relay-tls test-bundle test-no-stun test-install
 
 # --- rtmp-out (ADR-0230) -------------------------------------------------------------------
 

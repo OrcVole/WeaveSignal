@@ -280,7 +280,7 @@
                 <select aria-label="Right channel" value={r.channels[1]} onchange={(e) => (r.channels = [r.channels[0], Number(e.currentTarget.value)])}>{#each [1, 2, 3, 4, 5, 6, 7, 8] as n (n)}<option value={n}>{n}</option>{/each}</select>
               </span>
             </div>
-            <button type="button" class="btn sm quiet rm" onclick={() => kit!.vban_in.splice(i, 1)}>Remove<span class="sr-only"> VBAN in {i + 1}</span></button>
+            <button type="button" class="btn sm quiet rm" onclick={() => kit!.vban_in.splice(i, 1)}>Remove<span class="sr-only">{' '}VBAN in {i + 1}</span></button>
           </fieldset>
         {:else}
           <p class="none">No VBAN in. A studio PC’s Voicemeeter or VBAN sender is bound here.</p>
@@ -326,7 +326,7 @@
               </select>
             </div>
             <label class="check on"><input type="checkbox" bind:checked={o.enabled} /> On</label>
-            <button type="button" class="btn sm quiet rm" onclick={() => kit!.vban_out.splice(i, 1)}>Remove<span class="sr-only"> VBAN out {i + 1}</span></button>
+            <button type="button" class="btn sm quiet rm" onclick={() => kit!.vban_out.splice(i, 1)}>Remove<span class="sr-only">{' '}VBAN out {i + 1}</span></button>
             {#if now}
               <p class="now" class:bad={!!now.problem} role="status">
                 {#if now.problem}<svg class="g-warning" aria-hidden="true"><use href="#g-degraded" /></svg>Not sending: {now.problem}.{:else}Sending: {now.packets.toLocaleString('en-GB')} packets{now.dropped ? `, ${now.dropped.toLocaleString('en-GB')} blocks dropped` : ''}.{/if}

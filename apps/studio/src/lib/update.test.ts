@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 The WeaveSignal contributors
 // The update screen's rule: nothing starts while a strip is open or a talk key is held.
 import { describe, expect, it } from 'vitest';
-import { dateWords, megabytes, progressWords, updateGate } from './update.ts';
+import { dateWords, latestWords, megabytes, progressWords, updateGate } from './update.ts';
 import type { Source, View } from './api.ts';
 
 function source(over: Partial<Source>): Source {
@@ -72,5 +72,11 @@ describe('the words', () => {
   it('gives a release date, or nothing', () => {
     expect(dateWords(null)).toBe('');
     expect(dateWords(Date.UTC(2026, 10, 2, 12) / 1000, 'en-GB')).toBe('2 November 2026');
+  });
+
+  it('says nothing newer is out, and when the feed was asked, as two sentences with a space between', () => {
+    expect(latestWords(null)).toBe('You have the latest version.');
+    // 1.3.2 and 1.3.3 read "You have the latest version.Checked 10:41:25." (this computer's time).
+    expect(latestWords(new Date(2026, 10, 28, 10, 41, 25).getTime(), 'en-GB')).toBe('You have the latest version. Checked 10:41:25.');
   });
 });

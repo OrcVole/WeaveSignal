@@ -223,6 +223,40 @@ pub fn hls_media(rest: &str) -> Media {
     }
 }
 
+/// Whether `path` (under `/hls/`, or under a keyed `/hls/k/<show>/<token>/`) names one of the
+/// desk's HLS **start-up files**, which carry no programme and are therefore not judged by when
+/// they were written (1.3.4):
+///
+/// - `live.m3u8` and `audio.m3u8`, the two multivariant playlists, written once when the desk's
+///   HLS starts from the station's settings (`video::multivariant` in the desk): the renditions'
+///   names, bandwidths, codecs and sizes, the same text for every show;
+/// - `v<N>/init00000.mp4` (`N` a single digit) and `audio/init00000.mp4`, each rendition's
+///   initialisation segment, written once when its writer starts: `ftyp` and `moov` with the
+///   codec's configuration (AV1's sequence header, Opus's `dOps`) and no sample.
+///
+/// Everything else (the media playlists, which name the segments, and the segments) is still
+/// judged by its write time. An exact list, not a rule about names: a name the desk does not
+/// write this way (another init index, a rendition `v10`, any other case or spelling) is not on
+/// it, and is judged as before, so a mistake here refuses, never serves.
+///
+/// Why only index 00000: `hlscmafsink` (gst-plugins-rs 0.15.4) writes a new init file, with the
+/// next index, only when `cmafmux` sends new headers, which it does at its start, on `send-headers`
+/// (a change of location, which the desk never makes) and on a change of caps or language only
+/// with `header-update-mode=caps` (the desk leaves it at `none`). Every start of the desk's HLS
+/// clears the directory, so a new writer starts again at 00000.
+pub fn hls_start_up(path: &str) -> bool {
+    match path {
+        "live.m3u8" | "audio.m3u8" | "audio/init00000.mp4" => true,
+        _ => match path.strip_suffix("/init00000.mp4") {
+            Some(dir) => {
+                let d = dir.as_bytes();
+                d.len() == 2 && d[0] == b'v' && d[1].is_ascii_digit()
+            }
+            None => false,
+        },
+    }
+}
+
 /// A time the public gate was shut for a keyed show, in milliseconds since the Unix epoch:
 /// from playout's `keyed` events (shut, open) and the show whose window the control plane had
 /// open. `end` is `None` while the gate is still shut.
@@ -554,5 +588,60 @@ mod tests {
         assert_eq!(hls_media("live.m3u8"), Media::Video);
         assert_eq!(hls_media("v0/index.m3u8"), Media::Video);
         assert_eq!(hls_media("v1/seg00012.m4s"), Media::Video);
+    }
+
+    #[test]
+    fn only_the_desks_start_up_files_are_exempt_from_their_write_time() {
+        for yes in [
+            "live.m3u8",
+            "audio.m3u8",
+            "audio/init00000.mp4",
+            "v0/init00000.mp4",
+            "v1/init00000.mp4",
+            "v9/init00000.mp4",
+        ] {
+            assert!(hls_start_up(yes), "{yes}");
+        }
+        for no in [
+            // What carries programme: media playlists and segments.
+            "v0/index.m3u8",
+            "audio/index.m3u8",
+            "v0/seg00000.m4s",
+            "audio/seg00000.m4s",
+            // Near misses: case, place, index, extension, rendition.
+            "Live.m3u8",
+            "LIVE.M3U8",
+            "v0/live.m3u8",
+            "audio/audio.m3u8",
+            "init00000.mp4",
+            "v0/init0000.mp4",
+            "v0/init000000.mp4",
+            "v0/init00001.mp4",
+            "audio/init00001.mp4",
+            "v0/init00000.m4s",
+            "v0/INIT00000.mp4",
+            "V0/init00000.mp4",
+            "v00/init00000.mp4",
+            "v10/init00000.mp4",
+            "va/init00000.mp4",
+            "v/init00000.mp4",
+            "x/init00000.mp4",
+            "Audio/init00000.mp4",
+            "audio0/init00000.mp4",
+            // Path tricks: these never reach a file here, and are not on the list either.
+            "./live.m3u8",
+            "/live.m3u8",
+            "live.m3u8/",
+            "live.m3u8.m4s",
+            "v0/../live.m3u8",
+            "v0//init00000.mp4",
+            "a/v0/init00000.mp4",
+            "audio/init00000.mp4/",
+            "v0/init00000.mp4\0",
+            "v٠/init00000.mp4",
+            "",
+        ] {
+            assert!(!hls_start_up(no), "{no:?}");
+        }
     }
 }

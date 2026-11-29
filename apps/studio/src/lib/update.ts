@@ -86,3 +86,14 @@ export function dateWords(seconds: number | null, locale?: string): string {
   if (seconds === null) return '';
   return new Date(seconds * 1000).toLocaleDateString(locale, { year: 'numeric', month: 'long', day: 'numeric' });
 }
+
+/**
+ * What the screen says when nothing newer is out: the sentence, and when the feed was last
+ * asked (epoch ms; null before the first answer). One string, so the space between the two
+ * sentences cannot be lost: written in the screen as text and then a block, Svelte drops a
+ * space that begins a block's content, and 1.3.2 and 1.3.3 read "version.Checked".
+ */
+export function latestWords(checkedAt: number | null, locale?: string): string {
+  const said = 'You have the latest version.';
+  return checkedAt ? `${said} Checked ${new Date(checkedAt).toLocaleTimeString(locale)}.` : said;
+}

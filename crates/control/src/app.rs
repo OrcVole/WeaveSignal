@@ -3361,6 +3361,194 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// 1.3.4 (`tools/1.3.3/hls-fault`): a desk whose HLS started inside a keyed show's window
+    /// wrote its start-up files (the multivariant playlists and the init segments) then, once.
+    /// After the window they are the public's again, and during another keyed show's window
+    /// that show's key holders get them; what the window's segments and media playlists hold
+    /// stays refused to both. Fails on 1.3.3 (`d990cacc`): the four answered 403.
+    #[tokio::test]
+    async fn the_desks_start_up_files_written_in_a_keyed_window_are_served_after_it() {
+        use crate::access_token::{Claims, TokenMedia};
+        let dir = std::env::temp_dir().join(format!("weavesignal-hls-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("v0")).unwrap();
+        std::fs::create_dir_all(dir.join("audio")).unwrap();
+        let now = crate::hub::now_ms() as i64;
+        // Show A's window was an hour and a half to an hour ago; the desk started half-way in.
+        let (a_start, a_end) = (now - 5_400_000, now - 3_600_000);
+        let in_a = now - 4_500_000;
+        let (live, audio) = (
+            "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n\
+             #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Programme\",LANGUAGE=\"und\",DEFAULT=YES,AUTOSELECT=YES,CHANNELS=\"2\",URI=\"audio/index.m3u8\"\n\
+             #EXT-X-STREAM-INF:BANDWIDTH=825600,AVERAGE-BANDWIDTH=696000,CODECS=\"av01.0.04M.08,opus\",RESOLUTION=854x480,FRAME-RATE=20.000,AUDIO=\"aud\"\nv0/index.m3u8\n",
+            "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n\
+             #EXT-X-STREAM-INF:BANDWIDTH=105600,CODECS=\"opus\"\naudio/index.m3u8\n",
+        );
+        let written_in_a = [
+            ("live.m3u8", live.as_bytes()),
+            ("audio.m3u8", audio.as_bytes()),
+            ("v0/init00000.mp4", b"ftyp".as_slice()),
+            ("audio/init00000.mp4", b"ftyp".as_slice()),
+            // Not on the list: a name the desk does not write is judged by its write time.
+            ("v0/init00001.mp4", b"ftyp".as_slice()),
+            ("v0/index.m3u8", b"#EXTM3U\n".as_slice()),
+            ("v0/seg00000.m4s", b"moof".as_slice()),
+            ("audio/seg00000.m4s", b"moof".as_slice()),
+        ];
+        for (f, bytes) in written_in_a {
+            std::fs::write(dir.join(f), bytes).unwrap();
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(dir.join(f))
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + Duration::from_millis(in_a as u64))
+                .unwrap();
+        }
+        // Written now: the media playlist and segments of today.
+        std::fs::write(dir.join("audio/index.m3u8"), "#EXTM3U\n").unwrap();
+        std::fs::write(dir.join("v0/seg00900.m4s"), b"moof").unwrap();
+        std::fs::write(dir.join("audio/seg00900.m4s"), b"moof").unwrap();
+        let (_, base) = join_app(
+            JoinConfig {
+                hls_dir: dir.clone(),
+                ..JoinConfig::default()
+            },
+            false,
+        )
+        .await;
+        let key = crate::apikey::ApiKey::parse("keyed-hls-test-keyed-hls-test-keyed-hls").unwrap();
+        let api = Arc::new(
+            crate::api::Api::new(
+                None,
+                base.station.id,
+                Some(key.clone()),
+                crate::api::ApiConfig::default(),
+                false,
+            )
+            .with_keys(crate::config::KeysConfig::default()),
+        );
+        let state = Arc::new(AppState {
+            station: base.station.clone(),
+            db: None,
+            room: None,
+            admin_token: Some(ADMIN.into()),
+            staff: Arc::new(crate::staff::Staff::new(None).with_api(api)),
+            hub: base.hub.clone(),
+            join: base.join.clone(),
+            video: Default::default(),
+            joins: Default::default(),
+            turn_tls_port: 5349,
+            steering: Default::default(),
+        });
+        let app = router(state.clone());
+        let rt = &state.staff.api.access;
+        let (a, b) = (uuid::Uuid::from_u128(0xa), uuid::Uuid::from_u128(0xb));
+        let window = |show, start_ms, end_ms| crate::keyed::Window {
+            show,
+            start_ms,
+            end_ms,
+        };
+        let mint = |show: uuid::Uuid, key_id: &str| {
+            rt.signer(&key).mint(&Claims {
+                key: key_id.into(),
+                show: show.to_string(),
+                media: TokenMedia::Both,
+                nbf: now / 1000 - 20,
+                exp: now / 1000 + 600,
+                device: None,
+            })
+        };
+        // The status and, when refused, the refusal's code.
+        let get = |uri: String| {
+            let app = app.clone();
+            async move {
+                let res = app
+                    .oneshot(Request::get(&uri).body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                let status = res.status();
+                let body = axum::body::to_bytes(res.into_body(), 1 << 20)
+                    .await
+                    .unwrap();
+                let code = serde_json::from_slice::<serde_json::Value>(&body)
+                    .ok()
+                    .and_then(|v| v["code"].as_str().map(str::to_owned));
+                (status, code)
+            }
+        };
+        let start_up = [
+            "live.m3u8",
+            "audio.m3u8",
+            "v0/init00000.mp4",
+            "audio/init00000.mp4",
+        ];
+        let of_a = [
+            "v0/init00001.mp4",
+            "v0/index.m3u8",
+            "v0/seg00000.m4s",
+            "audio/seg00000.m4s",
+        ];
+        let ok = (StatusCode::OK, None);
+        let keyed = (StatusCode::FORBIDDEN, Some("keyed".to_owned()));
+        let other_show = (StatusCode::FORBIDDEN, Some("other_show".to_owned()));
+
+        // Show B's window is open now: the public is held back, the start-up files included.
+        rt.live.set_windows(
+            vec![
+                window(a, a_start, a_end),
+                window(b, now - 10_000, now + 60_000),
+            ],
+            now,
+        );
+        for f in start_up {
+            assert_eq!(get(format!("/hls/{f}")).await, keyed, "public, held: {f}");
+        }
+        // B's key holders: the start-up files (A's by their write time), never A's programme.
+        let both_b = mint(b, "k-b");
+        for f in start_up
+            .iter()
+            .chain(["audio/index.m3u8", "v0/seg00900.m4s"].iter())
+        {
+            assert_eq!(
+                get(format!("/hls/k/{b}/{both_b}/{f}")).await,
+                ok,
+                "B's key: {f}"
+            );
+        }
+        for f in of_a {
+            assert_eq!(
+                get(format!("/hls/k/{b}/{both_b}/{f}")).await,
+                other_show,
+                "B's key, A's file: {f}"
+            );
+        }
+        // A's key holders are served A's files as before, and the start-up files.
+        let both_a = mint(a, "k-a");
+        for f in start_up.iter().chain(of_a.iter()) {
+            assert_eq!(
+                get(format!("/hls/k/{a}/{both_a}/{f}")).await,
+                ok,
+                "A's key: {f}"
+            );
+        }
+
+        // No window now: the public gets the start-up files and today's, never A's.
+        rt.live.set_windows(vec![window(a, a_start, a_end)], now);
+        for f in start_up
+            .iter()
+            .chain(["audio/index.m3u8", "v0/seg00900.m4s", "audio/seg00900.m4s"].iter())
+        {
+            assert_eq!(get(format!("/hls/{f}")).await, ok, "public: {f}");
+        }
+        for f in of_a {
+            assert_eq!(
+                get(format!("/hls/{f}")).await,
+                keyed,
+                "public, A's file: {f}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn the_multivariant_playlists_name_the_steering_route_while_it_has_edges() {
         let dir = std::env::temp_dir().join(format!("weavesignal-hls-{}", uuid::Uuid::new_v4()));

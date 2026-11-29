@@ -80,7 +80,7 @@
 <span class="account" class:with-prepare={canPrepare(account.me)} data-panel="studio.account">
 {#if account.loaded}
   <button type="button" class="who" onclick={open} aria-haspopup="dialog" data-panel-title title={`${who.name} · ${who.role}`}>
-    <span class="sr-only">Signed in as </span><b>{who.name}</b><span class="role"> · {who.role}</span>
+    <span class="sr-only">Signed in as{' '}</span><b>{who.name}</b><span class="role">{' '}· {who.role}</span>
   </button>
 {/if}
 

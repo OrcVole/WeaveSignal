@@ -212,10 +212,8 @@
     <div>
       <div class="name" data-panel-title>{name}</div>
       <div class="role" title={ownRole && own ? `${ownRole.long} · ${own.format}` : undefined}>
-        <svg aria-hidden="true"><use href="#{role[0]}" /></svg>{roleLine}{#if ownRole}<span class="lg-only">
-            · {ownRole.long}</span
-          >{:else if source && !isSource}<span class="lg-only">
-            · {source.identity}</span
+        <svg aria-hidden="true"><use href="#{role[0]}" /></svg>{roleLine}{#if ownRole}<span class="lg-only">{' '}· {ownRole.long}</span
+          >{:else if source && !isSource}<span class="lg-only">{' '}· {source.identity}</span
           >{/if}
       </div>
     </div>
@@ -429,7 +427,7 @@
            place is kept; once its software is back, that it returns by itself. In its last
            seconds it counts what is left, with the mark directly before that figure, as on
            every count on the desk. -->
-      <span class="kept" data-testid="source-kept" data-hurry={keptHurry?.level}><svg class="g-serious" aria-hidden="true"><use href="#g-hold" /></svg><span class="num">{keptWords}{#if keptLeftFig}{' · '}<span class="left"><Hurry h={keptHurry} /><b>{keptLeftFig}</b> left</span>{/if}</span>{#if keptHurry}<span class="sr-only"> {keptHurry.word}.</span>{/if}</span>
+      <span class="kept" data-testid="source-kept" data-hurry={keptHurry?.level}><svg class="g-serious" aria-hidden="true"><use href="#g-hold" /></svg><span class="num">{keptWords}{#if keptLeftFig}{' · '}<span class="left"><Hurry h={keptHurry} /><b>{keptLeftFig}</b> left</span>{/if}</span>{#if keptHurry}<span class="sr-only">{' '}{keptHurry.word}.</span>{/if}</span>
     {:else if degraded}
       <span class="st"
         ><StateChip chip={CHIP.linkDegraded} /><span class="lg-only"
@@ -457,7 +455,7 @@
            when it ends. Not yet stops it; a button and no key, as Hold has none. The sentence is
            the next show's card's, mark and all: in its last seconds the mark stands before the figure. -->
       <div class="count" data-testid="late-count" data-hurry={countHurry?.level}>
-        <span>On air in <Hurry h={countHurry} /><b class="num">{dur(count.at_ms - now)}</b> <span class="by">· by the schedule</span>{#if countHurry}<span class="sr-only"> {countHurry.word}.</span>{/if}</span>
+        <span>On air in <Hurry h={countHurry} /><b class="num">{dur(count.at_ms - now)}</b> <span class="by">· by the schedule</span>{#if countHurry}<span class="sr-only">{' '}{countHurry.word}.</span>{/if}</span>
         <button
           type="button"
           class="btn sm"

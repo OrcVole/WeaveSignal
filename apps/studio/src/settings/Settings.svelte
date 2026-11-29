@@ -579,7 +579,7 @@
                 <li class="callout {w.level}" id={w.kind ? `w-${w.kind}` : undefined}>
                   <svg class={g.cls} aria-hidden="true"><use href="#{g.id}" /></svg>
                   <div>
-                    <p><strong><span class="sr-only">{g.word}: </span>{w.title}</strong></p>
+                    <p><strong><span class="sr-only">{g.word}:{' '}</span>{w.title}</strong></p>
                     <p>{w.message}</p>
                     <p class="src">Source: {w.source}</p>
                   </div>

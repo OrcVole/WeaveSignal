@@ -60,6 +60,14 @@ export function stepLabel(step: ShowStep): string {
   return `Step: ${STEP_WORD[step]}, ${rank(step) + 1} of 4. Change the step`;
 }
 
+/** The frame's step control before the station's first view (1.3.4): it claims no step, where
+ *  the default would have read "Full". The word keeps the control's place in the frame. */
+export const STEP_UNKNOWN = {
+  word: 'Step',
+  label: 'Step: not known yet, the station has not answered',
+  title: 'The station has not said its step yet.',
+} as const;
+
 /** The frame button's tooltip: whose step it is. */
 export function stepTitle(s: StepView | null | undefined): string {
   if (!s?.show) return 'No show has been on air yet: the studio shows everything';

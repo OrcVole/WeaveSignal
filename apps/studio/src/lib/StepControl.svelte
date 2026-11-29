@@ -22,7 +22,7 @@
   import { setShowAll, studio } from './studio.svelte.ts';
   import { openSetup } from './wizard.svelte.ts';
   import { run } from './actions.ts';
-  import { STEP_WORD, menuKey, stationStep, stepChanges, stepHeading, stepLabel, stepLede, stepTitle } from './steps.ts';
+  import { STEP_UNKNOWN, STEP_WORD, menuKey, stationStep, stepChanges, stepHeading, stepLabel, stepLede, stepTitle } from './steps.ts';
 
   let dialogEl = $state<HTMLDialogElement | null>(null);
   /** The step picked in the list: the one in force until another is chosen. */
@@ -36,6 +36,9 @@
   const sv = $derived(studio.view?.step ?? null);
   const step = $derived(stationStep(studio.view));
   const word = $derived(STEP_WORD[step]);
+  /** The station has not said its step yet (no view has arrived): the control claims none.
+   *  Until 1.3.3 it read "Full", the default, for the second or two a start takes. */
+  const unknown = $derived(studio.view === null);
   /** Between shows the step is kept from the show last on air: the dashed edge. */
   const away = $derived(!!sv?.show && !sv.on_air);
   /** Nothing to change: no show has ever been on air, or this account may not. */
@@ -129,11 +132,12 @@
     aria-haspopup="dialog"
     aria-expanded={studio.stepMenu}
     data-panel-title
-    data-step={step}
-    aria-label={stepLabel(step)}
-    title={stepTitle(sv)}
+    data-step={unknown ? undefined : step}
+    aria-label={unknown ? STEP_UNKNOWN.label : stepLabel(step)}
+    title={unknown ? STEP_UNKNOWN.title : stepTitle(sv)}
+    disabled={unknown}
     onclick={() => (studio.stepMenu = true)}
-    ><Pips {step} /><span class="word">{word}</span><svg class="caret" viewBox="0 0 10 10" aria-hidden="true"
+    ><Pips {step} none={unknown} /><span class="word">{unknown ? STEP_UNKNOWN.word : word}</span><svg class="caret" viewBox="0 0 10 10" aria-hidden="true"
       ><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg
     ></button
   >

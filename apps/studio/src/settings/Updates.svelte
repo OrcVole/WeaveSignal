@@ -10,7 +10,7 @@
   import { onMount } from 'svelte';
   import { packaged } from '../lib/api.ts';
   import { checkNow, gate, installNow, rollbackNow, updates } from '../lib/update.svelte.ts';
-  import { dateWords, progressWords } from '../lib/update.ts';
+  import { dateWords, latestWords, progressWords } from '../lib/update.ts';
 
   const here = packaged();
   const g = $derived(gate());
@@ -88,9 +88,7 @@
         </p>
       {/if}
     {:else}
-      <p class="help" role="status">
-        You have the latest version.{#if updates.checkedAt} Checked {new Date(updates.checkedAt).toLocaleTimeString()}.{/if}
-      </p>
+      <p class="help" role="status">{latestWords(updates.checkedAt)}</p>
       <div class="acts">
         <button type="button" class="btn" disabled={busy} onclick={checkNow}>
           {updates.phase === 'checking' ? 'Checking…' : 'Check now'}

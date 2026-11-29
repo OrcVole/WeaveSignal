@@ -46,6 +46,29 @@ The station's name, the show's step, the tabs with their keys, Settings, the app
 The desktop app signs in as a member of staff, or with the station key, and keeps either in the keychain ([Add staff and sign in](/docs/how-to/add-staff/)).
 The browser build is still given the station key once (as `?token=` in its address, kept for that session) or served behind a proxy that adds it.
 
+## `studio.connecting`
+
+From 1.3.4. What the Desk, the Screener and the Carts tabs show until the station has sent the app its first answer: at every start, after a switch of station and after signing in.
+Those three tabs are drawn from what the station says, so until it has said anything the app draws none of them: no lamp, no stage, no listener count.
+One panel stands in their place, and says one of three things.
+
+| The panel says | When | What to do |
+|---|---|---|
+| **CONNECTING**, *Connecting to* the station's name | The app has asked and is waiting. A start usually takes a second or two. | Nothing. The desk is drawn as soon as the station answers. |
+| **NOT CONNECTED**, *Not connected to* the station's name, with *The last try failed:* and the reason | A try failed: the station refused it, nothing answered at the address, or the connection closed. Said at once, with no wait. | Read the reason. The app tries again every second by itself. Check this computer's network and the station's address, which the panel shows in the desktop app; to go to another station, press the station's name in the top bar. |
+| **NOT CONNECTED**, *No answer from* the station's name *yet* | Nothing has failed, but the station has sent nothing for more than 5 seconds. | The same. The app keeps waiting. |
+
+The state word is drawn as an empty lamp with a dashed outline, in no state's colour: the app does not know the station's state, so it does not borrow one.
+The panel never says the station is well or on air, and it never says **FAULT**: an empty place means only that the station has not answered this app, not that anything is wrong with what listeners hear.
+Whatever the station's first answer says is drawn the moment it arrives, a fault included.
+
+Until then the top bar's step control reads **Step**, with no pip filled and no choice to make; the tabs, Settings, the station's name and who is signed in work as usual.
+The Schedule and the Keys tabs, Settings and the rehearsal studio read what they show themselves, and are not replaced.
+
+Once the desk has been drawn it stays drawn if the link is lost later: the top bar then says *Control plane not connected*, and what the desk shows may be out of date until it says **Connected** again.
+
+Before 1.3.4 the desk was drawn at once from nothing, and for a second or two at every start it read **FAULT**, *No desk*, **PLAYOUT DOWN** and *This station's control plane is too old to count listeners. Update it.* None of it was true, and it cleared by itself.
+
 ## `studio.show-setup`
 
 The presenter's show setup (ADR-0218, ADR-0219), a dialog over the surface, in four parts: **About you** (the on-air name and the takedown contact), **Your show** (its name, links to the presenter's channels, whether it plays commercial music, how much of the studio to start with), **When it is on** (`calendar.rule`, the same questions and preview as New show) and **Done**.

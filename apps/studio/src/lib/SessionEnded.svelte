@@ -35,7 +35,7 @@
   >
     <h2 id="se-h" data-panel-title>Your sign-in has ended</h2>
     <p id="se-d">
-      {#if staff}{account.ended} {/if}Sign in again to carry on. Nothing here is lost, and the station’s address is kept.
+      {#if staff}{account.ended}{' '}{/if}Sign in again to carry on. Nothing here is lost, and the station’s address is kept.
     </p>
     <div class="acts">
       <button type="button" class="btn primary" onclick={again} disabled={busy} aria-busy={busy || undefined}>{busy ? 'One moment…' : 'Sign in again'}</button>

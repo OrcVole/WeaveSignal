@@ -252,7 +252,7 @@
     </div>
     <button type="button" class="btn sm quiet" onclick={closeKey} aria-label="Close the key’s page">Close</button>
   </div>
-  <p class="standline">{STANDING[stand].line}{#if key.state_reason && key.state_reason !== 'replaced'} <span class="why">“{key.state_reason}”</span>{/if}</p>
+  <p class="standline">{STANDING[stand].line}{#if key.state_reason && key.state_reason !== 'replaced'}{' '}<span class="why">“{key.state_reason}”</span>{/if}</p>
 
   <div class="actions" role="group" aria-label="What to do with this key">
     {#if live}
@@ -354,7 +354,7 @@
           <li class:over={d.ended_ms != null}>
             <span class="dn"><b>{d.label || 'A browser'}</b><span class="small">{s.word} · first seen {timeWords(d.first_seen_ms, zone)}</span></span>
             {#if s.live}<span class="state sm hollow hollow-good">Now</span>{/if}
-            {#if d.ended_ms == null && live}<button type="button" class="btn sm" disabled={!!working} aria-busy={working === `dev:${d.id}` || undefined} onclick={() => signOut(d.id, d.label || 'The device')}>Sign out<span class="sr-only"> {d.label}</span></button>{/if}
+            {#if d.ended_ms == null && live}<button type="button" class="btn sm" disabled={!!working} aria-busy={working === `dev:${d.id}` || undefined} onclick={() => signOut(d.id, d.label || 'The device')}>Sign out<span class="sr-only">{' '}{d.label}</span></button>{/if}
           </li>
         {/each}
       </ul>

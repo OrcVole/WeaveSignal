@@ -126,6 +126,13 @@ if [ "$platform" = linux ]; then
 else
   files=("$bundle"/nsis/*"_${version}_"*-setup.exe*)
   sums=SHA256SUMS-$version-windows
+  # The uninstaller removes the saved sign-ins with the app's data (ADR-0301) only if the
+  # bundler compiled the hooks in (apps/studio/src-tauri/windows/installer-hooks.nsh). The
+  # bundler leaves the script it gave makensis beside the build: it must be this build's (an
+  # older one would be another build's) and must include the hooks' file.
+  script="$target/$triple/release/nsis/x64/installer.nsi"
+  { [ -f "$script" ] && [ "$script" -nt "$overlay" ] && grep -q '^!include ".*installer-hooks\.nsh"' "$script"; } \
+    || { echo "build.sh: the installer was built without the uninstall hooks (looked in $script)" >&2; exit 1; }
 fi
 [ ${#files[@]} -gt 0 ] || { echo "build.sh: the bundler left no packages in $bundle" >&2; exit 1; }
 names=()

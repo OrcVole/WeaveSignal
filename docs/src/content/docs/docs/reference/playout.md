@@ -79,6 +79,50 @@ The Compose bundle's public route and the Cloudron package publish each MP3 moun
 A local edge relays only the mounts named in its `RELAY_MOUNTS` (`/programme.opus` by default), so add `/programme.mp3` and `/programme-high.mp3` there if the edge should serve them.
 Listeners on every mount count in the audience figures.
 
+## The stream watchdog
+
+From 1.3.4 the listener process restarts itself when one of its own stream mounts is dead (ADR-0296).
+On stations running 1.3.2 and 1.3.3 a mount sometimes stayed dead for hours: listeners got 404 there while the other mounts played, and the log showed the listener process's own stream refused every few seconds with `Connection failed: 403, Mountpoint already taken`.
+The listener server (`icecast.server` in Liquidsoap 2.5.0-rc1) kept the mount as taken with nothing connected to it, and only a restart of the process cleared it.
+The cause is not known; the watchdog is the remedy until a later Liquidsoap fixes it.
+
+**What counts as dead.** The listener process's own output to a mount (the Opus stream, each MP3 stream, each keyed stream) has been refused as already taken at least 10 times in a row over at least 90 seconds, with no connection, stop or start between, and the server still holds a source on that mount. The time is measured on the kernel's uptime clock, which a change of the wall clock does not move. If the output is refused that way while the server holds no source on the mount (a different fault), the watchdog does not restart: it says so in the log (`A STREAM MOUNT IS REFUSED`) as often as the held-back line below.
+A mount left taken for a moment, by the keyed mounts going down and up at the end of a keyed show or by a dropped connection, frees itself within the server's 30-second source timeout, so it never counts.
+Other errors, such as the server not answering yet at start-up, end a run of refusals.
+The outgoing source to another Icecast server is never watched: a refusal from that server is its own business (see the next section).
+
+**What a restart does.** The process shuts down cleanly and runs again in place (Liquidsoap's own restart), so it needs nothing from supervisord, Compose or systemd and keeps its container.
+**Every listener on every mount is disconnected**, not only those of the dead mount, and the mounts answer again 15 to 60 seconds later; players and relays reconnect by themselves.
+The legal logger closes its file and, if it was recording, records again at once into a new file named by the second it opens, so the earlier file is kept and only the restart itself is missing from the record.
+The outgoing source to another Icecast server resumes at the control plane's next request (every 2 seconds).
+
+**When it holds back.** Because a restart costs every listener:
+
+| Rule | Default |
+|---|---|
+| no restart in the process's first two minutes | 120 s |
+| at most one restart in this many minutes | 30 |
+| at most this many restarts in 24 hours | 3 |
+| the keyed Opus mount (the one the player uses) dead alone waits until nobody listens to any mount, for at most | 30 min |
+| the keyed MP3 mount dead alone waits until nobody listens to any mount | without limit |
+
+The count of restarts is kept in the process's environment and in a file beside its control socket (`watchdog-restarts`), so it carries across the watchdog's own restarts and across the process being started again by supervisord, Compose or systemd. On Cloudron the file is on `/run`, which restarting or updating the app clears; on Compose it is on the control socket's volume, so it lasts its 24 hours through a restart by hand.
+The keyed Opus mount does not wait for ever, because the listener process cannot see the schedule and a keyed show may be due; the keyed MP3 mount does, so a mount nobody uses (a station with no keyed show) never costs the public listeners a restart.
+While it holds back, the log says so when the reason changes and every five minutes, naming the mount, beginning `A STREAM MOUNT IS DEAD`.
+If that lasts, restart the listener process by hand (Cloudron: restart the app; Compose: `podman compose restart listeners`) and report it with the log.
+
+**The log.** A restart is logged at level 1 under `watchdog`, beginning `RESTARTING THE LISTENER PROCESS`, with the mount, how many refusals over how long, the listeners connected, and the restarts in the last 24 hours; the new run then logs `started again by the watchdog`.
+`watchdog.status` on the listener process's control socket gives the state as JSON: each watched output with whether it is connected and its refusals, the restarts in the last 24 hours, and why it holds back, if it does.
+
+| Playout data | Compose and Cloudron | Default | Does |
+|---|---|---|---|
+| `listeners.watchdog.enabled` | `LISTENERS_WATCHDOG` | `true` | `false` keeps the log lines and never restarts |
+| `listeners.watchdog.stuck_s`, `grace_s`, `gap_s`, `per_day`, `keyed_wait_s`, `deadline_s` | none | 90, 120, 1800, 3, 1800, 300 | the rules above, in seconds and a count; for tests |
+
+**A restart that never finishes.** If the clean shutdown before a restart ever hung, every mount would be dead with nothing to notice it. Where the listener process is not its container's first process (PID 1), which is the case on Cloudron, where supervisord starts it, it starts a small helper just before it restarts. The helper runs from the process's own text (a copy is left in the container's `/tmp`, never run from there), waits 5 minutes (`deadline_s`), and then kills the process only if it is still the same process and has not yet run the program again; a slow start-up of the new run never counts. supervisord then starts it again. The log says `DEADLINE` when that happens. Where the listener process is PID 1 (the Compose bundle and the Quadlets), nothing inside the container can kill it, so no helper is set and the log says so at each restart: if a restart there ever hangs, restart the listener container by hand. If the helper cannot be started, there is no deadline and the log says so.
+
+**A keyed mount that repeats another mount** (the Opus or an MP3 mount, or the keyed Opus and MP3 mounts each other; `programme.mp3` and `/programme.mp3` are the same mount) is used by two streams at once, and they get in each other's way for as long as the process runs: one of them is refused, or both are let in and then every stream on the station can drop for about half a minute, again and again (seen with 1.3.3's script and with this one). From 1.3.4 the listener process says so at every start (`MOUNT CLASH`, naming the mounts) and the watchdog ignores that mount, so the clash never causes a restart; otherwise it runs as in 1.3.3. Give the mounts different names. Two public streams whose mounts differ only by the leading `/` share a mount too: from 1.3.4 that is logged the same way and ignored by the watchdog, and the station runs as before; an exact repeat of a public mount still stops the listener process at start, as it always has.
+
 ## The outgoing Icecast source
 
 The listener process can send the programme to another Icecast server as a source, for a DJ's AzuraCast (ADR-0226).

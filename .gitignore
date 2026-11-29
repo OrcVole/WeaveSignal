@@ -24,6 +24,7 @@ spike/talkshow/voices/
 /tests/edges/run-tls/
 /tests/chat/run/
 /tests/playout/run/
+/tests/playout/run-watchdog/
 # Packages built by `just package-desktop`
 /dist/
 /tests/install/run/
