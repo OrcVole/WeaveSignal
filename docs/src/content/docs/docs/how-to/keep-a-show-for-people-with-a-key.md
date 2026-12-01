@@ -60,9 +60,10 @@ A keyed show's row in the list has its tick ticked, and its blocks in the week c
 
 From its next episode's start (a few seconds before) to its end (a few seconds after, and the profanity delay), the public stream plays the slate, the public picture and RTMP out are held back, and only a key opens the show.
 The episodes' times are the schedule's: a keyed show needs its episodes on the schedule, and **it stays keyed until its slot ends** (or it opens to everyone, if that is sooner), even if the presenter finishes early or carries on: end on time, or lengthen the episode.
-A key holder hears the show about 13 seconds after it is played, and is dropped about 14 seconds after the slot's end, when they have heard it out; the next keyed show's stream starts after that.
+A key holder hears the show about 11 to 13 seconds after it is played, and is dropped about 14 seconds after the slot's end, when they have heard it out; the next keyed show's stream starts after that, and if that show starts within those 14 seconds its first seconds are silent on the keyed stream.
 While it is on, what the station tells listeners is playing is only the show's name, never its tracks.
 While a keyed show is on, the desk's Playout panel says what the public hears and whether the station is keeping the show from them.
+From 1.4 it counts down the slot's last two minutes, and the desk warns you if the slot runs out while the studio is still on air ([what the warning covers](/docs/reference/keyed-shows/#the-warning-when-a-slot-runs-out)).
 If playout stops answering the station, the panel says **not confirmed** until it answers again: what should be so (the listeners' stream playing the station's own fallback, not the show), and to restart playout if it stays.
 
 ![The desk's Playout panel with a keyed show on air and playout not answering: the Keyed chip drawn dashed, What the public hears now · not confirmed, and a sentence that says playout is not answering, what the listeners' stream should be playing, and to restart playout if it stays.](../../../../assets/screens/how-to-keys-desk-not-confirmed.png)

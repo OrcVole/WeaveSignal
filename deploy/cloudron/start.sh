@@ -72,6 +72,7 @@ setting CHAT_PORT 7311 "The chat's port, on loopback (ADR-0075)."
 setting PLAYOUT_FEED_PORT 7315 "Playout's programme to the listener process, on loopback (it also takes the next port)."
 setting STUN_SERVERS "" "STUN servers the station may ask (ADR-0290), host:port each, comma-separated, at most four; LiveKit, the desk and the join pages all use them. Empty, the default: no STUN server is contacted. A list of servers that answered is in the packages reference (STUN servers)."
 setting CONGESTION_CONTROL gcc "How the desk's senders (each return, the programme picture) control congestion: gcc (the default; GStreamer's free implementation of Google's published algorithm), homegrown (GStreamer's own simple heuristic) or disabled. It looks only at the desk-to-room hop on this server. See the settings reference."
+setting DESK_BUFFER_S 1.0 "Playout's cushion of the desk's sound, in seconds (1.4). Too little on a busy server and the desk drops from the air for an instant, which ends the live show and skips automation's next item; each second is a second more delay from the desk to listeners."
 setting FEED_BUFFER_S 1.5 "The listener process's cushion of playout's feed, in seconds (ADR-0182). Each second is a second more listener delay; too little on a busy server and listeners hear the fallback for moments."
 setting MAIL_MODE cloudron "The chat's sign-in codes: cloudron (Cloudron's mail, else the outbox), outbox (files in /app/data/chat-outbox), or off."
 setting AVATAR_UPLOADS true "Chat avatars (ADR-0235): true lets a signed-in chatter upload a picture, held until staff approve it on the Screener tab; false leaves the shipped avatars only. It is the default until an admin uses the switch in Settings > Chat pictures, which then decides (ADR-0259)."
@@ -162,7 +163,7 @@ MAIL_MODE=${MAIL_MODE:-cloudron}
 is_bool() { [[ ${!1} == true || ${!1} == false ]] || { log "$1=${!1} in weavesignal.env is not true or false"; exit 1; }; }
 is_number() { [[ ${!1} =~ ^-?[0-9]+(\.[0-9]+)?$ ]] || { log "$1=${!1} in weavesignal.env is not a number"; exit 1; }; }
 for b in SEARCH_LISTING DIRECTORY_LISTING COMPAT_STREAM COMPAT_HIGH_STREAM LISTENERS_WATCHDOG PROCESSING VIDEO REHEARSAL; do is_bool "$b"; done
-for n in COMPAT_BITRATE PROCESSING_TARGET_LUFS PROCESSING_MAX_GAIN_DB DESK_FEED_PORT DESK_SOURCES_PORT FEED_BUFFER_S; do is_number "$n"; done
+for n in COMPAT_BITRATE PROCESSING_TARGET_LUFS PROCESSING_MAX_GAIN_DB DESK_FEED_PORT DESK_SOURCES_PORT FEED_BUFFER_S DESK_BUFFER_S; do is_number "$n"; done
 # rtmp-out
 is_number RTMP_VIDEO_KBPS
 [[ $RTMP_H264 == openh264 || $RTMP_H264 == auto || $RTMP_H264 == nvenc ]] || { log "RTMP_H264=$RTMP_H264 in weavesignal.env is not openh264, auto or nvenc"; exit 1; }
@@ -479,7 +480,7 @@ log "LiveKit's public address is $node_ip ($node_from); STUN servers: ${stun_ser
 cat > "$run/playout.json" <<JSON
 {
   "station_id": "$STATION_ID",
-  "srt": { "host": "127.0.0.1", "port": $SRT_INGEST_PORT },
+  "srt": { "host": "127.0.0.1", "port": $SRT_INGEST_PORT, "buffer_s": $(float "$DESK_BUFFER_S") },
   "listeners": { "bind": "127.0.0.1", "host": "127.0.0.1", "port": $LISTENERS_PORT, "mount": "$LISTENERS_MOUNT", "feed_port": $PLAYOUT_FEED_PORT, "feed_buffer_s": $FEED_BUFFER_S, "directory": $DIRECTORY_LISTING, "bitrate": $OPUS_BITRATE, "compat": { "enabled": $COMPAT_STREAM, "mount": "$COMPAT_MOUNT", "bitrate": $COMPAT_BITRATE }, "compat_high": { "enabled": $COMPAT_HIGH_STREAM, "mount": "$COMPAT_HIGH_MOUNT", "bitrate": $COMPAT_HIGH_BITRATE }, "keyed": { "enabled": true, "mount": "programme-keyed.opus", "compat_mount": "programme-keyed.mp3" }, "watchdog": { "enabled": $LISTENERS_WATCHDOG }, "control_socket": "$run/listeners.sock" },
   "desk_feed": { "host": "127.0.0.1", "port": $DESK_FEED_PORT, "enabled": $VIDEO },
   "control_socket": "$run/playout.sock",

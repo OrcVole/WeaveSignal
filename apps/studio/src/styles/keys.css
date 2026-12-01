@@ -4,7 +4,11 @@
    key's own page beside them, and the dialogs that make, change and send a key. Built on the
    design system's tokens and state chips; nothing here is a lamp and nothing is red or filled:
    a key is never on air. The dialogs (.kdialog) are also the show editor's access dialog's. */
-.keys { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--plane); container-type: inline-size; container-name: keys; }
+/* The Keys tab's root, by its surface: the bare class is also the cart wall's line of key
+   hints and a list in Settings, and from 1.3.2 to 1.3.4 this rule reached both. As a container
+   the hints had no width of their own, so they stood one under another off the window's right
+   edge and the Carts tab's foot was seven lines tall, with the wall squeezed above it. */
+.keys[data-surface='keys'] { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--plane); container-type: inline-size; container-name: keys; }
 .keys .center { grid-row: 1 / -1; display: grid; place-items: center; padding: var(--s-5); }
 
 /* the whole screen refused, in words */

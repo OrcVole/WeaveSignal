@@ -4371,3 +4371,381 @@ async fn a_settings_document_that_leaves_out_the_switches_and_the_viewer_keeps_t
     let (_, after) = s.get("/api/v1/chat/admin/settings", Some(ADMIN)).await;
     assert_eq!(after["evidence_viewer"], Value::Null);
 }
+
+// ---- the blocked words (the studio's editor, 1.4; ADR-0304 point 8) ----
+
+const WORDS: &str = "/api/v1/chat/blocked-words";
+
+impl Server {
+    /// Send what an editor changed since it read the list.
+    async fn change_words(&self, bearer: &str, add: &[&str], remove: &[&str]) -> (u16, Value) {
+        self.post(WORDS, Some(bearer), json!({"add": add, "remove": remove}))
+            .await
+    }
+
+    async fn put_settings(&self, bearer: &str, doc: Value) -> (u16, Value) {
+        http(
+            "PUT",
+            format!("{}/api/v1/chat/admin/settings", self.base),
+            Some(bearer.to_owned()),
+            Some(doc),
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: just test-chat-db"]
+async fn an_admin_a_producer_and_a_presenter_change_the_blocked_words_and_nothing_else() {
+    use weavesignal_model::staff::Role;
+    let s = server().await;
+    let (_, admin) = staff_signed_in(&s, "morag", "Morag Campbell", Role::Admin).await;
+    let (_, producer) = staff_signed_in(&s, "calum", "Calum Reid", Role::Producer).await;
+    let (_, presenter) = staff_signed_in(&s, "rory", "Rory Bruce", Role::Presenter).await;
+    let (_, screener) = staff_signed_in(&s, "elspeth", "Elspeth Gordon", Role::Screener).await;
+    let (hamish, hamish_id) = s
+        .chatter("hamish.murray@mail.example", "Hamish Murray")
+        .await;
+    s.make_moderator(&hamish_id).await;
+
+    // The station key, which is an admin, and the three roles: each reads the list and adds to it.
+    let (code, body) = s.get(WORDS, Some(ADMIN)).await;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(
+        body,
+        json!({"words": [], "limit": 2000, "entry_chars": 100})
+    );
+    for (who, word) in [
+        (ADMIN, "numpty"),
+        (admin.as_str(), "bampot"),
+        (producer.as_str(), "glaikit"),
+        (presenter.as_str(), "On   Sale"),
+    ] {
+        let (code, body) = s.get(WORDS, Some(who)).await;
+        assert_eq!(code, 200, "{word}: {body}");
+        let (code, body) = s.change_words(who, &[word], &[]).await;
+        assert_eq!(code, 200, "{word}: {body}");
+        assert_eq!(body["added"], 1, "{body}");
+    }
+    let (_, body) = s.get(WORDS, Some(&presenter)).await;
+    assert_eq!(
+        body["words"],
+        json!(["bampot", "glaikit", "numpty", "on sale"]),
+        "tidied, and in order"
+    );
+
+    // A screener is told who can; a chatter the station made a moderator, an API token and no
+    // bearer at all are no bearer of the studio's.
+    for refused in [
+        Some(screener.as_str()),
+        Some(hamish.as_str()),
+        Some("rsa_0123456789abcdef"),
+        None,
+    ] {
+        let want = if refused == Some(screener.as_str()) {
+            403
+        } else {
+            401
+        };
+        let (code, body) = s.get(WORDS, refused).await;
+        assert_eq!(code, want, "{refused:?}: {body}");
+        assert!(body.get("words").is_none(), "{refused:?} reads nothing");
+        let (code, body) = s
+            .post(
+                WORDS,
+                refused,
+                json!({"add": ["scab"], "remove": ["numpty"]}),
+            )
+            .await;
+        assert_eq!(code, want, "{refused:?}: {body}");
+        if want == 403 {
+            assert_eq!(
+                body["error"],
+                "Only an admin, a producer or a presenter can change the chat's blocked words."
+            );
+        }
+    }
+    let (_, body) = s.get(WORDS, Some(ADMIN)).await;
+    assert_eq!(
+        body["words"],
+        json!(["bampot", "glaikit", "numpty", "on sale"]),
+        "a refused change changed nothing"
+    );
+
+    // The narrow route is all a producer and a presenter gained: the settings document and the
+    // other admin routes still ask for an admin, to read as well as to write.
+    for who in [&producer, &presenter] {
+        let (code, _) = s.get("/api/v1/chat/admin/settings", Some(who)).await;
+        assert_eq!(code, 403);
+        let (code, _) = s
+            .put_settings(who, json!({"terms": "Anything goes.", "blocked_words": []}))
+            .await;
+        assert_eq!(code, 403);
+        let (code, _) = s.get("/api/v1/chat/admin/holds", Some(who)).await;
+        assert_eq!(code, 403);
+        let (code, _) = s.get("/api/v1/chat/admin/risk-assessment", Some(who)).await;
+        assert_eq!(code, 403);
+    }
+    // And the route takes the two lists only: a setting sent beside them is refused whole.
+    let (code, _) = s
+        .post(
+            WORDS,
+            Some(&presenter),
+            json!({"add": ["scab"], "guests": true, "terms": "Anything goes."}),
+        )
+        .await;
+    assert_eq!(code, 422);
+    let (_, doc) = s.get("/api/v1/chat/admin/settings", Some(ADMIN)).await;
+    assert_eq!(doc["guests"], false, "{doc}");
+    assert_eq!(doc["terms"], "", "{doc}");
+    assert_eq!(
+        doc["blocked_words"],
+        json!(["bampot", "glaikit", "numpty", "on sale"])
+    );
+
+    // An entry of punctuation alone is refused with the reason, and nothing is saved.
+    let (code, body) = s.change_words(&presenter, &["scab", "!!"], &[]).await;
+    assert_eq!(code, 422, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("“!!”"), "{body}");
+    let (_, body) = s.get(WORDS, Some(ADMIN)).await;
+    assert_eq!(body["words"].as_array().unwrap().len(), 4, "{body}");
+
+    // The moderation record says who changed the list and by how much, never the words: a
+    // chatter who moderates reads that record.
+    let (code, log) = s.get("/api/v1/chat/mod/log", Some(&hamish)).await;
+    assert_eq!(code, 200);
+    let lines: Vec<(&str, &str)> = log["log"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["action"] == "blocked_words")
+        .map(|e| (e["actor"].as_str().unwrap(), e["note"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            ("Rory Bruce", "1 added, 0 removed; 4 in the list"),
+            ("Calum Reid", "1 added, 0 removed; 3 in the list"),
+            ("Morag Campbell", "1 added, 0 removed; 2 in the list"),
+            ("station admin", "1 added, 0 removed; 1 in the list"),
+        ],
+        "newest first"
+    );
+    let text = log.to_string();
+    for word in ["numpty", "bampot", "glaikit", "on sale"] {
+        assert!(!text.contains(word), "{word} is in the record");
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: just test-chat-db"]
+async fn two_people_edit_the_blocked_words_at_once_and_no_other_setting_is_lost() {
+    use weavesignal_model::staff::Role;
+    let s = server().await;
+    let (_, producer) = staff_signed_in(&s, "calum", "Calum Reid", Role::Producer).await;
+    let (_, presenter) = staff_signed_in(&s, "rory", "Rory Bruce", Role::Presenter).await;
+    let (code, body) = s
+        .put_settings(
+            ADMIN,
+            json!({"terms": "Be kind.", "guests": true, "blocked_words": ["Scab", "numpty"]}),
+        )
+        .await;
+    assert_eq!(code, 200, "{body}");
+
+    // Both open the editor and read the same list.
+    let (_, read_by_calum) = s.get(WORDS, Some(&producer)).await;
+    let (_, read_by_rory) = s.get(WORDS, Some(&presenter)).await;
+    assert_eq!(read_by_calum["words"], json!(["numpty", "scab"]));
+    assert_eq!(read_by_rory, read_by_calum);
+
+    // While they type, an admin changes the terms.
+    let (_, mut doc) = s.get("/api/v1/chat/admin/settings", Some(ADMIN)).await;
+    doc["terms"] = json!("Be kinder.");
+    let (code, _) = s.put_settings(ADMIN, doc).await;
+    assert_eq!(code, 200);
+
+    // Calum adds two and takes one out; then Rory, who still has the list as he read it, adds
+    // one. Each sends what he changed, so neither undoes the other.
+    let (code, body) = s
+        .change_words(&producer, &["bampot", "on sale"], &["scab"])
+        .await;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(body["words"], json!(["bampot", "numpty", "on sale"]));
+    let (code, body) = s.change_words(&presenter, &["glaikit"], &[]).await;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(
+        body["words"],
+        json!(["bampot", "glaikit", "numpty", "on sale"]),
+        "Calum's two are kept and the one he took out stays out"
+    );
+    assert_eq!(body["added"], 1, "{body}");
+    assert_eq!(body["removed"], 0, "{body}");
+
+    // The admin's terms, and guests, are as the admin left them: the words' save wrote the
+    // words and nothing else.
+    let (_, doc) = s.get("/api/v1/chat/admin/settings", Some(ADMIN)).await;
+    assert_eq!(doc["terms"], "Be kinder.", "{doc}");
+    assert_eq!(doc["guests"], true, "{doc}");
+    assert_eq!(
+        doc["blocked_words"],
+        json!(["bampot", "glaikit", "numpty", "on sale"])
+    );
+    // And in the database itself, where a restart reads them.
+    let (stored,): (Value,) =
+        sqlx::query_as("SELECT settings FROM chat_settings WHERE station_id = $1")
+            .bind(s.station)
+            .fetch_one(&s.db)
+            .await
+            .unwrap();
+    assert_eq!(stored["terms"], "Be kinder.", "{stored}");
+    assert_eq!(stored["guests"], true, "{stored}");
+    assert_eq!(
+        stored["blocked_words"],
+        json!(["bampot", "glaikit", "numpty", "on sale"])
+    );
+
+    // A settings document that leaves the words out keeps them (a script that writes the terms
+    // does not empty the presenters' list); an empty list sent on purpose clears it.
+    let (code, body) = s
+        .put_settings(ADMIN, json!({"terms": "Be kindest.", "guests": true}))
+        .await;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(body["terms"], "Be kindest.");
+    assert_eq!(
+        body["blocked_words"],
+        json!(["bampot", "glaikit", "numpty", "on sale"]),
+        "left out, the list is kept"
+    );
+    let (code, body) = s
+        .put_settings(
+            ADMIN,
+            json!({"terms": "Be kindest.", "guests": true, "blocked_words": []}),
+        )
+        .await;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(
+        body["blocked_words"],
+        json!([]),
+        "sent empty, it is cleared"
+    );
+    let (_, body) = s.get(WORDS, Some(&presenter)).await;
+    assert_eq!(body["words"], json!([]));
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: just test-chat-db"]
+async fn a_blocked_word_holds_the_next_message_with_no_restart() {
+    use weavesignal_model::staff::Role;
+    let s = server().await;
+    let (_, presenter) = staff_signed_in(&s, "rory", "Rory Bruce", Role::Presenter).await;
+    let (fiona, _) = s
+        .chatter("fiona.ferguson@mail.example", "ferry_fiona")
+        .await;
+    let elspeth = s.staff("Elspeth Gordon").await;
+    let (mut reader, _) = Client::open(&s, json!({"t": "hello"})).await;
+    let (mut f, _) = Client::open(&s, json!({"t": "hello", "session": fiona})).await;
+    let (mut mods, _) = Client::open(&s, json!({"t": "hello", "session": elspeth})).await;
+    let pause = || tokio::time::sleep(Duration::from_millis(750));
+
+    // Before the word is in the list the message goes to the room.
+    let ack = f.post("f1", "chat", "what a numpty").await;
+    assert_eq!(ack["state"], "visible", "{ack}");
+    reader.until(|x| x["t"] == "msg").await;
+
+    // Rory adds it. The very next message is held for a moderator: nobody else sees it.
+    let (code, body) = s.change_words(&presenter, &["Numpty"], &[]).await;
+    assert_eq!(code, 200, "{body}");
+    pause().await;
+    let ack = f.post("f2", "chat", "You NUMPTY, Rory!").await;
+    assert_eq!(ack["state"], "held", "{ack}");
+    let id = ack["id"].as_i64().unwrap();
+    let held = mods.until(|x| x["t"] == "mod_held").await;
+    assert_eq!(held["h"]["m"]["id"], id);
+    assert_eq!(held["h"]["flagged"], "station word list");
+    assert_eq!(
+        held["h"]["release_at_ms"],
+        Value::Null,
+        "it waits for a moderator, however long"
+    );
+    assert!(
+        !reader.gets(|x| x["t"] == "msg", 600).await,
+        "nobody else sees a held message"
+    );
+    // The message that was already in the room stays there.
+    let (_, w) = Client::open(&s, json!({"t": "hello"})).await;
+    let history = w["history"].to_string();
+    assert!(history.contains("what a numpty"), "{history}");
+    assert!(!history.contains("NUMPTY, Rory"), "{history}");
+
+    // A single word matches a whole word: a longer word that holds it passes.
+    pause().await;
+    let ack = f.post("f3", "chat", "numpties, the lot of them").await;
+    assert_eq!(ack["state"], "visible", "{ack}");
+    reader.until(|x| x["t"] == "msg").await;
+
+    // A phrase matches that run of text, inside longer words too.
+    let (code, _) = s.change_words(&presenter, &["on sale"], &[]).await;
+    assert_eq!(code, 200);
+    pause().await;
+    let ack = f.post("f4", "chat", "the season sales start tonight").await;
+    assert_eq!(ack["state"], "held", "{ack}");
+
+    // The station's staff are not filtered.
+    let ack = mods.post("e1", "chat", "nobody here is a numpty").await;
+    assert_eq!(ack["state"], "visible", "{ack}");
+    reader.until(|x| x["t"] == "msg").await;
+
+    // A moderator releases the held message, and then everyone sees it.
+    let (code, body) = s.moderate(json!({"op": "release", "id": id})).await;
+    assert_eq!(code, 200, "{body}");
+    let m = reader.until(|x| x["t"] == "msg").await;
+    assert_eq!(m["m"]["id"], id);
+
+    // Taken out of the list, the word passes again from the next message.
+    let (code, body) = s.change_words(&presenter, &[], &["numpty"]).await;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(body["removed"], 1);
+    pause().await;
+    let ack = f.post("f5", "chat", "a numpty by any other name").await;
+    assert_eq!(ack["state"], "visible", "{ack}");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: just test-chat-db"]
+async fn the_first_change_of_the_blocked_words_keeps_the_installs_other_settings() {
+    // A station whose chat settings were never saved has no row: its settings are the install's
+    // (`[defaults]` in chat.toml). The first save of the words must not leave a row that holds
+    // the words alone, or the next start would read that row and lose the install's settings.
+    let station = uuid::Uuid::new_v4();
+    let s = server_with(station, "", |c| {
+        c.defaults.guests = true;
+        c.defaults.comments_only = true;
+        c.defaults.contact = "chat@kettle.example".into();
+    })
+    .await;
+    let rows: Vec<(Value,)> =
+        sqlx::query_as("SELECT settings FROM chat_settings WHERE station_id = $1")
+            .bind(station)
+            .fetch_all(&s.db)
+            .await
+            .unwrap();
+    assert!(rows.is_empty(), "nothing is stored before the first save");
+
+    let (code, body) = s.change_words(ADMIN, &["numpty"], &[]).await;
+    assert_eq!(code, 200, "{body}");
+
+    // The chat starts again, this time with an install that says otherwise: what was in force
+    // when the words were saved is what is kept.
+    let again = server_with(station, "", |c| {
+        c.defaults.guests = false;
+        c.defaults.comments_only = false;
+    })
+    .await;
+    let (_, doc) = again.get("/api/v1/chat/admin/settings", Some(ADMIN)).await;
+    assert_eq!(doc["guests"], true, "{doc}");
+    assert_eq!(doc["comments_only"], true, "{doc}");
+    assert_eq!(doc["contact"], "chat@kettle.example", "{doc}");
+    assert_eq!(doc["blocked_words"], json!(["numpty"]));
+    let (_, body) = again.get(WORDS, Some(ADMIN)).await;
+    assert_eq!(body["words"], json!(["numpty"]));
+}

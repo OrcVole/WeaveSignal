@@ -33,6 +33,7 @@ pub mod open;
 pub mod openapi;
 mod openapi_page;
 pub mod phone;
+pub mod playlists;
 pub mod playout;
 pub mod ports;
 pub mod post;
@@ -217,6 +218,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
             studio::Ban {
                 date: b.date.clone(),
                 reason: b.reason.clone(),
+                chat: false,
             },
         );
     }
@@ -303,6 +305,8 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
     }
     hub.spawn_poller();
     hub.start_carts().await;
+    // Play-through (1.4): the playlist on the desk follows a row that runs out.
+    hub.spawn_play_through();
     // The rehearsal studio (1.3.0): a second desk link, beside the hub's and never through it.
     let store = match &db {
         Some(pool) => rehearsal::Store::Db {
@@ -320,6 +324,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
     // until someone sets one, `publishing.zone`. Before the playout layer starts, which reads
     // the settings too.
     hub.zone.set(&config.publishing.zone);
+    hub.zone.set_file(&config.publishing.zone);
     if let Some(pool) = &db {
         match weavesignal_model::playout::seed_time_zone(pool, station.id, &config.publishing.zone)
             .await

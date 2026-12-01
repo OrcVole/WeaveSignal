@@ -198,7 +198,7 @@ async fn get_settings(State(state): S, headers: HeaderMap) -> Response {
     operation_id = "get_zone",
     tag = "playout",
     summary = "The station's time zone",
-    description = "The station's zone and whether anyone has chosen it (ADR-0189). The studio asks an admin to choose once, with the configuration's zone offered; any signed-in staff may read it.",
+    description = "The station's zone and whether anyone has chosen it (ADR-0189), and the settings file's zone (`settings_value`, 1.4). The studio asks an admin to choose once, with the configuration's zone offered, and offers the file's zone back beside a zone that differs from it; any signed-in staff may read it.",
     responses(
         (status = 200, description = "The zone.", body = ZoneBody),
         (status = 401, response = crate::openapi::Unauthorized),
@@ -212,9 +212,12 @@ async fn get_zone(State(state): S, headers: HeaderMap) -> Response {
         Err(r) => return r,
     };
     match rows::zone_is_set(&o.db, o.station).await {
-        Ok(set) => {
-            Json(serde_json::json!({ "zone": state.hub.zone.name(), "set": set })).into_response()
-        }
+        Ok(set) => Json(ZoneBody {
+            zone: state.hub.zone.name(),
+            set,
+            settings_value: state.hub.zone.file_name(),
+        })
+        .into_response(),
         Err(e) => db_error(e),
     }
 }
@@ -1375,6 +1378,10 @@ struct ZoneBody {
     zone: String,
     /// Whether an admin has chosen it.
     set: bool,
+    /// The settings file's zone (`publishing.zone`, `PUBLISHING_ZONE`), which a new station
+    /// starts with (1.4, ADR-0298). Where it differs from `zone` the studio offers it back; going
+    /// back saves it as chosen, through `PUT /api/v1/playout/settings`.
+    settings_value: String,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]

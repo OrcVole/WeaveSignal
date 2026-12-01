@@ -85,6 +85,11 @@ pub struct Chat {
     pub email_key: EmailKey,
     pub room: Mutex<Room>,
     pub settings: RwLock<StationSettings>,
+    /// Held by every write of the settings, from reading what is stored to keeping the new
+    /// copy, so two saves at once never work from the same reading: the settings document
+    /// ([`Chat::save_settings_document`]) and the blocked words alone
+    /// ([`Chat::change_blocked_words`]). Asynchronous, as it is held across the database.
+    settings_save: tokio::sync::Mutex<()>,
     /// The station's retention for the chat, from its Jurisdiction setting.
     retention: RwLock<crate::config::Retention>,
     /// The chat's minimum age under the station's jurisdiction (ADR-0148), read with the
@@ -297,6 +302,15 @@ pub fn author(a: &Account) -> Author {
     }
 }
 
+/// The keys of the settings document that keep what is stored when a `PUT` leaves them out
+/// ([`Chat::save_settings_document`]).
+const KEPT_WHEN_LEFT_OUT: [&str; 4] = [
+    "avatar_uploads",
+    "evidence_viewer",
+    "attachments",
+    "blocked_words",
+];
+
 impl Chat {
     pub async fn new(
         station: Station,
@@ -326,6 +340,7 @@ impl Chat {
             email_key,
             room: Mutex::new(room),
             settings: RwLock::new(settings),
+            settings_save: tokio::sync::Mutex::new(()),
             retention: RwLock::new(crate::config::Retention::default()),
             jurisdiction_age: std::sync::atomic::AtomicU8::new(13),
             studio,
@@ -2195,7 +2210,95 @@ impl Chat {
         Ok(gone.len())
     }
 
-    pub async fn save_settings(&self, by: &str, s: StationSettings) -> Result<(), Problem> {
+    /// Save the settings document as the admin route takes it (`PUT /api/v1/chat/admin/settings`).
+    ///
+    /// A document that leaves out one of the studio's switches, the evidence viewer or the
+    /// blocked words keeps what is stored for it (the operator, 2026-11-10: a script that writes
+    /// the terms does not turn the switches off; and since 1.4, when presenters keep the word
+    /// list from the studio, does not empty their list either). `null` clears a switch and `[]`
+    /// the list. What is stored is read under the save lock, so a change of the blocked words
+    /// that lands while this request is on its way is the one kept.
+    pub async fn save_settings_document(
+        &self,
+        by: &str,
+        mut doc: serde_json::Value,
+    ) -> Result<(), Problem> {
+        let _saving = self.settings_save.lock().await;
+        if let (Some(given), Ok(serde_json::Value::Object(stored))) =
+            (doc.as_object_mut(), serde_json::to_value(self.settings()))
+        {
+            for key in KEPT_WHEN_LEFT_OUT {
+                if !given.contains_key(key)
+                    && let Some(v) = stored.get(key)
+                {
+                    given.insert(key.to_owned(), v.clone());
+                }
+            }
+        }
+        let s: StationSettings = serde_json::from_value(doc)
+            .map_err(|e| Problem::Invalid(format!("The settings are not valid: {e}")))?;
+        self.store_settings(by, s).await
+    }
+
+    /// The station's blocked words as the studio's editor reads them: tidied, without repeats,
+    /// in order ([`rules::tidy_station_words`]).
+    pub fn blocked_words(&self) -> Vec<String> {
+        rules::tidy_station_words(&self.settings.read().expect("settings").blocked_words)
+    }
+
+    /// Change the station's blocked words, and nothing else of its settings (the studio's
+    /// editor, 1.4): `remove` is taken out of the list as it stands now and `add` put in
+    /// ([`rules::change_station_words`]), so two people who edit at once both keep their words.
+    ///
+    /// The chat reads the list from memory for every message ([`Self::post`]), and the copy in
+    /// memory is replaced here once the database has the change: the next message meets the new
+    /// list, with no restart. The moderation record gets one line that says who and how many,
+    /// never the words: chatters the station made moderators read that record.
+    pub async fn change_blocked_words(
+        &self,
+        by: &str,
+        add: &[String],
+        remove: &[String],
+    ) -> Result<rules::WordsChange, Problem> {
+        let saving = self.settings_save.lock().await;
+        let mut whole = self.settings();
+        let change = rules::change_station_words(&whole.blocked_words, add, remove)
+            .map_err(Problem::Invalid)?;
+        // Nothing to write: the list is already this, entry for entry.
+        if change.words == whole.blocked_words {
+            return Ok(change);
+        }
+        whole.blocked_words = change.words.clone();
+        store::save_blocked_words(&self.db, self.station.id, &whole).await?;
+        self.settings.write().expect("settings").blocked_words = change.words.clone();
+        drop(saving);
+        store::log(
+            &self.db,
+            self.station.id,
+            &NewAction {
+                actor: by,
+                action: "blocked_words",
+                account_id: None,
+                message_id: None,
+                report_id: None,
+                reason: "",
+                ground: "",
+                note: &format!(
+                    "{} added, {} removed; {} in the list",
+                    change.added,
+                    change.removed,
+                    change.words.len()
+                ),
+                automated: false,
+                until_ms: None,
+            },
+        )
+        .await?;
+        Ok(change)
+    }
+
+    /// The body of a save of the whole settings; the caller holds the save lock.
+    async fn store_settings(&self, by: &str, s: StationSettings) -> Result<(), Problem> {
         s.validate().map_err(Problem::Invalid)?;
         // The person who sees the evidence is a staff account that is on (ADR-0257).
         if let Some(id) = s.evidence_viewer

@@ -29,9 +29,21 @@ on air at the show's post, the grace, LINK LOST when the stream drops, and a mon
 | an address ending `.m3u8` | follows the HLS playlist, fetching each new segment (a master playlist's first stream) | MPEG-TS, AAC or MP3 segments; not fMP4 |
 | `srt://host:port` | calls the SRT listener, with `streamid=` when the address has one | MPEG-TS with AAC or MPEG audio |
 
-The address may hold no user name or password, and an SRT address no passphrase: the station
-does not keep a password for a pull. Ask the partner for an address without one, or have the
-host send to the station with a show key instead.
+The address may hold no user name or password: the station does not keep one for a pull.
+Ask the partner for an address without one, or have the host send to the station with a show key instead.
+
+### An SRT listener with a passphrase (from 1.4)
+
+From 1.4 an SRT listener that needs a passphrase can be pulled: paste the address as the partner sends it, such as
+`srt://studio.example.org:9000?streamid=kettle&passphrase=…&pbkeylen=16`.
+
+- The passphrase is 10 to 79 characters, given once; `pbkeylen`, if the partner names one, is 16, 24 or 32. Without it the listener's key length is used.
+- An `&` in the passphrase is written `%26` in the address, and a `%` as `%25`, as in any address. An address with a passphrase and a part with no `=` after it is refused, since the passphrase may have been cut at an `&`. The name `passphrase` is read in any letter case, and written with escapes too.
+- When you press **Pull this stream** the station takes the passphrase out of the address and keeps it sealed in its database, as it keeps RTMP stream keys. The address it shows and keeps has no passphrase in it, and no screen, answer or log shows the passphrase again: the show editor says **Passphrase kept**.
+- To change the passphrase, or the address, end the pull's key and pull again with the new address. **Make a new key** carries the passphrase over.
+- If the passphrase is wrong, or the listener wants none, the station cannot connect: the key says *the passphrase is wrong, or the listener wants none*, and the station keeps trying until the show's door closes.
+- The passphrase is sealed under the station's token key (`WEAVESIGNAL_CONTROL_TOKEN_KEY`). If that key changes, the station can no longer read it: it stops pulling that stream, and the show editor says so. End the key and pull again with the passphrase.
+- A station before 1.4 refuses such an address.
 
 ## 1. Make the pull
 

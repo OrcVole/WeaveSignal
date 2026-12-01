@@ -27,8 +27,10 @@
   import { dur, firstName, hm, hms } from '../lib/format.ts';
   import { presentPeople, roomFull } from '../lib/rehearsal.ts';
   import { clearRehearsalError, endRehearsalNow, openRehearsalFor, rehearsal, rehearsalPhase } from '../lib/rehearsal.svelte.ts';
-  import { MOVE, REHEARSAL_CHIP, REHEARSAL_LAMP_WHY, REHEARSAL_OFF_WHY, asSource, moveRows, stageSub, windowLine } from '../lib/rehearsalDesk.ts';
-  import { choiceShown, mayDrive, mayOpen, moveNow, rdesk, runRehearsal, settleCatalogue, settleSlots, switchDeskStudio } from '../lib/rehearsalDesk.svelte.ts';
+  import { MOVE, REHEARSAL_CHIP, REHEARSAL_LAMP_WHY, REHEARSAL_OFF_WHY, REHEARSAL_PLAYLIST, asSource, moveRows, stageSub, windowLine } from '../lib/rehearsalDesk.ts';
+  import { choiceShown, mayDrive, mayOpen, moveNow, rdesk, runRehearsal, settleCatalogue, settleLists, settleSlots, switchDeskStudio } from '../lib/rehearsalDesk.svelte.ts';
+  import { rehearsalList } from '../lib/playlistDesk.ts';
+  import DeskPlaylist from './DeskPlaylist.svelte';
   import { stationNow, studio } from '../lib/studio.svelte.ts';
   import { loadShows, mine, setup } from '../lib/wizard.svelte.ts';
 
@@ -47,6 +49,9 @@
     void [v?.session?.id, v?.people.length, v?.people.map((p) => p.identity).join(' ')];
     settleSlots();
     void settleCatalogue(studio.view?.carts?.version ?? null);
+    // The rehearsed show's playlists (1.4), for the rows of the list the rehearsal plays.
+    void [v?.playlist?.playlist, studio.view?.playlist?.version];
+    void settleLists(studio.view?.playlist?.version ?? null);
   });
   onMount(() => {
     if (!setup.loaded && !setup.shows.length) void loadShows();
@@ -104,6 +109,8 @@
 
   // ---- the cart glance: the rehearsed show's current bank, F1 to F6 ----
   const bank = $derived(bankAt(rdesk.catalogue, studio.bank));
+  /** The rehearsed show's playlist on the rehearsal's own mark (1.4); null with none to play. */
+  const rlist = $derived(session ? rehearsalList(v?.playlist, rdesk.playlists, v?.carts_sounding ?? [], now) : null);
   const glance = $derived(
     [1, 2, 3, 4, 5, 6].map((n) => {
       const cart = cartAt(rdesk.catalogue, studio.bank, n);
@@ -278,6 +285,12 @@
             {/each}
           </div>
           <p class="small">Into the rehearsal only: a play here is never in the music report.</p>
+          <!-- The rehearsed show's playlist (1.4): the list the live desk would play for it, on a
+               mark of the rehearsal's own. The live mark never moves. -->
+          {#if rlist}
+            <DeskPlaylist desk={rlist} rehearsal={{ next: () => void runRehearsal({ type: 'playlist-next' }), off: offWhy, words: v?.playlist_words ?? '' }} />
+            <p class="small plkeys" title={REHEARSAL_PLAYLIST.cueWhy}><span><kbd>F9</kbd> stops the track</span> · <span><kbd>⇧F8</kbd> cues the next one;</span> again takes every cued cart here out</p>
+          {/if}
         {/if}
       </section>
 

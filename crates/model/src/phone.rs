@@ -303,6 +303,36 @@ pub async fn put_settings(
     })
 }
 
+/// Put settings back to the installation's (1.4, ADR-0298): each one named is emptied, so the
+/// installation's setting applies again; the other is left as it was. Returns them as kept.
+pub async fn reset_settings(
+    pool: &sqlx::PgPool,
+    station: StationId,
+    consent_words: bool,
+    default_voice: bool,
+    by: &str,
+) -> Result<PhoneSettingsRecord, sqlx::Error> {
+    let (consent_words, default_voice): (Option<bool>, Option<String>) = sqlx::query_as(
+        "INSERT INTO phone_settings (station_id, consent_words, default_voice, updated_by)
+         VALUES ($1, NULL, NULL, $4)
+         ON CONFLICT (station_id) DO UPDATE
+           SET consent_words = CASE WHEN $2 THEN NULL ELSE phone_settings.consent_words END,
+               default_voice = CASE WHEN $3 THEN NULL ELSE phone_settings.default_voice END,
+               updated_by = EXCLUDED.updated_by, updated_at = now()
+         RETURNING consent_words, default_voice",
+    )
+    .bind(station.as_uuid())
+    .bind(consent_words)
+    .bind(default_voice)
+    .bind(by)
+    .fetch_one(pool)
+    .await?;
+    Ok(PhoneSettingsRecord {
+        consent_words,
+        default_voice,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

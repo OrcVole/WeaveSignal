@@ -6,11 +6,17 @@
   // asks for a yes or another name; there is no silent UTC. Once chosen, a change warns that
   // every stored show slot and clock hour moves with it. An admin's panel. Panel name
   // `settings.zone` (ADR-0070).
+  //
+  // From 1.4 (ADR-0298), where the zone chosen differs from the settings file's, a button beside
+  // it puts the file's back, naming it. It is saved as a choice like any other (the zone stays
+  // chosen), so a later change to the file never moves the schedule by itself; and it moves every
+  // slot as any change does, which the line beside it says before it is pressed.
   import { onMount, untrack } from 'svelte';
   import * as api from '../lib/schedule.ts';
   import { sched } from '../lib/schedule.svelte.ts';
   import { placeError } from '../lib/account.ts';
   import { ZONE_CHANGE_WARNING, knownZones, zoneProblem } from '../lib/zone.ts';
+  import { backToFile, zoneBack } from '../lib/fileValue.ts';
 
   let { initial = null, zones = null }: { initial?: api.StationZone | null; zones?: string[] | null } = $props();
 
@@ -25,6 +31,8 @@
 
   const asking = $derived(current !== null && !current.set);
   const changed = $derived(current !== null && draft.trim() !== current.zone);
+  /** The settings file's zone, offered back while the zone chosen differs from it. */
+  const fileZone = $derived(zoneBack(current));
 
   async function refresh() {
     loadError = '';
@@ -51,12 +59,24 @@
       error = problem;
       return document.getElementById('tz-name')?.focus();
     }
+    await save(name);
+  }
+
+  /** Back to the settings file's zone, saved as chosen (the station checks the name again). */
+  async function onBack() {
+    if (busy || !current || !fileZone) return;
+    error = '';
+    note = '';
+    await save(fileZone);
+  }
+
+  async function save(name: string) {
     busy = true;
     try {
       // The zone is one field of the playout settings, which the station takes whole.
       const settings = await api.playoutSettings();
       const saved = await api.putPlayoutSettings({ ...settings, time_zone: name });
-      current = { zone: saved.time_zone, set: true };
+      current = { zone: saved.time_zone, set: true, settings_value: current?.settings_value };
       draft = saved.time_zone;
       // The Schedule tab follows at once, without waiting for its next fetch.
       sched.zone = saved.time_zone;
@@ -123,6 +143,12 @@
       </div>
       {#if !asking && changed}
         <p class="callout warning plain" role="note">{ZONE_CHANGE_WARNING}</p>
+      {/if}
+      {#if fileZone && !changed}
+        <div class="back" data-testid="tz-back">
+          <button type="button" class="btn sm" disabled={busy} onclick={onBack} aria-describedby="tz-back-note">{backToFile(fileZone)}</button>
+          <span id="tz-back-note" class="hint">The station’s settings file says {fileZone}. {ZONE_CHANGE_WARNING}</span>
+        </div>
       {/if}
       <div class="acts">
         <button type="submit" class="btn primary" disabled={busy || (!asking && !changed)}>
@@ -217,6 +243,12 @@
   }
   .callout.warning {
     border-color: var(--status-warning);
+  }
+  .back {
+    display: grid;
+    gap: var(--s-1);
+    justify-items: start;
+    max-width: 60rem;
   }
   .acts {
     display: flex;

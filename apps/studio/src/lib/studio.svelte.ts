@@ -3,8 +3,9 @@
 // The studio app's state: the control plane's latest view, the link to it, the clock, and
 // what is only this window's (the tab, the screener's selection, an armed key, a note).
 
-import { catalogue, type LinkState, type View } from './api.ts';
+import { catalogue, playlists, type LinkState, type View } from './api.ts';
 import type { Catalogue } from '../../../../packages/ui/carts.ts';
+import type { PlaylistCatalogue } from '../../../../packages/ui/playlist.ts';
 import type { Tab, TwoPress } from '../../../../packages/ui/keymap.ts';
 import type { AirAsk } from './air.ts';
 import { lookOf, showTookAir, stationStep, tabShown } from './steps.ts';
@@ -36,6 +37,10 @@ const fresh = () => ({
    *  no view (lib/firstView.ts), and by the frame's link glyph, which is quiet only while
    *  nothing has failed. */
   linkFailed: null as string | null,
+  /** The station has sent a view since it last took the request for one (or answered a command
+   *  with one): the frame says Connected only then (lib/firstView.ts, `linkStanding`). False
+   *  again whenever the link is asked for anew, taken or lost. */
+  heard: false,
   /** When this window began waiting for the station's answer, by this machine's clock: set
    *  when it first asks and again when the station takes the request. Null before it has asked
    *  at all. Read only while there is no view (lib/firstView.ts). */
@@ -77,6 +82,13 @@ const fresh = () => ({
   /** The clock's Hold or Let it run was pressed and the view has not caught up: what `held_by`
    *  was at the press. Null when nothing is waited for. */
   holdAsked: null as { was: string | null; at: number } | null,
+  /** The playlists (1.4), as last fetched: the station's, and `cartShow`'s own, with which is on
+   *  each of those desks and its mark. Null before the first fetch, and for ever at a station
+   *  older than 1.4, whose view has no `playlist`. */
+  playlists: null as PlaylistCatalogue | null,
+  /** The playlist dialog this window has open: choosing a list (`carts.playlist-choose`), or
+   *  adding carts to the list on its desk (`carts.playlist-add`). */
+  playlistDialog: null as 'choose' | 'add' | null,
   /** The cart banks and carts, as last fetched: the station's, and `cartShow`'s own. */
   catalogue: null as Catalogue | null,
   /** The show whose own cart banks this window works with, by its slug (prepare.ts,
@@ -158,6 +170,42 @@ async function refreshCatalogue(version: number): Promise<void> {
   }
 }
 
+let fetchingLists = '';
+
+/** Fetch the playlists when the view says they changed, or this window's show did (1.4). */
+async function refreshPlaylists(version: number): Promise<void> {
+  const show = studio.cartShow;
+  const key = `${version}:${show ?? ''}`;
+  if (fetchingLists === key) return;
+  fetchingLists = key;
+  try {
+    const cat = await playlists(show);
+    // The window's show moved while this was on its way: the next fetch is the one to keep.
+    if (studio.cartShow === show) studio.playlists = cat;
+  } catch {
+    fetchingLists = ''; // try again with the next view
+  }
+}
+
+/** Keep what a change of this window's own answered (a save, a run): the lists of the owner
+ *  with the station's. An answer for the station alone lacks this window's show's lists, so
+ *  the window reads them all again instead. */
+export function takePlaylists(cat: PlaylistCatalogue): void {
+  if ((cat.show ?? null) === studio.cartShow) studio.playlists = cat;
+  else void reloadPlaylists();
+}
+
+/** Fetch the playlists now. A failed fetch leaves what was there; the next view asks again. */
+export async function reloadPlaylists(): Promise<void> {
+  const show = studio.cartShow;
+  try {
+    const cat = await playlists(show);
+    if (studio.cartShow === show) studio.playlists = cat;
+  } catch {
+    fetchingLists = '';
+  }
+}
+
 /** Fetch the catalogue now: this window has just changed a bank or a cart (1.2.1) and shows
  *  the change without waiting for the next view. A failed fetch leaves what was there; the
  *  view's next version asks again. */
@@ -178,6 +226,7 @@ export function setCartShow(show: string | null): void {
   if (studio.cartShow === show) return;
   studio.cartShow = show;
   if (studio.view?.carts) void refreshCatalogue(studio.view.carts.version);
+  if (studio.view?.playlist) void refreshPlaylists(studio.view.playlist.version);
 }
 
 let noteId = 0;
@@ -200,6 +249,8 @@ export function stationNow(): number {
 export function takeLink(s: LinkState, why?: string, now = Date.now()): void {
   studio.link = s;
   studio.linkWhy = why ?? '';
+  // Whatever was heard was heard on the connection before this one.
+  studio.heard = false;
   if (s === 'lost') {
     studio.linkFailed = why ?? '';
   } else if (s === 'live') {
@@ -214,6 +265,7 @@ export function takeLink(s: LinkState, why?: string, now = Date.now()): void {
 export function takeView(seen: View): void {
   // The station has answered: nothing of the wait for it is left to say.
   studio.linkFailed = null;
+  studio.heard = true;
   // After Off air the station's view may carry the place for a moment more: it is read without it.
   const v = withoutLetGo(seen, studio.letGo);
   const still = seen.post?.link_lost ? lostId(seen.post.link_lost) : null;
@@ -231,6 +283,8 @@ export function takeView(seen: View): void {
   settleTab();
   studio.skew = v.now_ms - Date.now();
   if (v.carts && (v.carts.version !== studio.catalogue?.version || (studio.catalogue.show ?? null) !== studio.cartShow)) void refreshCatalogue(v.carts.version);
+  // The playlists (1.4): read again when a list, a run or a cart a list holds has changed.
+  if (v.playlist && (v.playlist.version !== studio.playlists?.version || (studio.playlists.show ?? null) !== studio.cartShow)) void refreshPlaylists(v.playlist.version);
 }
 
 /** The cart bank is kept for each station apart; read it again once the station is known
@@ -243,5 +297,6 @@ export function settleBank(): void {
 onStationChange('studio', () => {
   Object.assign(studio, fresh(), { bank: 1 });
   fetching = '';
+  fetchingLists = '';
   noteId = 0;
 });

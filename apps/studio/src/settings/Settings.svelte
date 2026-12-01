@@ -10,6 +10,7 @@
   // The studio app's updates (ADR-0140) are the Updates panel's, drawn in the packaged app only.
   // Staff accounts (ADR-0127) are the Staff panel's; retention and holds are an admin's, and
   // anyone else is told so here rather than refused by the station.
+  // The chat's blocked words (1.4) are the ChatWords panel's, for an admin, a producer or a presenter.
   import { readScoped, writeScoped } from '../lib/scoped.ts';
   import { untrack } from 'svelte';
   import Staff from './Staff.svelte';
@@ -27,6 +28,8 @@
   import Kit from './Kit.svelte';
   import Phone from './Phone.svelte';
   import ChatPictures from './ChatPictures.svelte';
+  import ChatWords from './ChatWords.svelte';
+  import { mayEditChatWords } from '../lib/chatWords.ts';
   import { sandboxed, type Me } from '../lib/api.ts';
   import { rehearsal, rehearsalPhase } from '../lib/rehearsal.svelte.ts';
   import { settingsLine } from '../lib/rehearsalDesk.ts';
@@ -76,6 +79,10 @@
   const showStaff = $derived(!!who && isAdmin(who));
   /** Own studios: an admin, a producer or the key; a presenter has their own show's in Your show. */
   const showHosts = $derived(!!who && mayManageHosts(who) && !sandboxed());
+  /** The chat's blocked words (1.4; ADR-0304, point 8): an admin's, a producer's and a
+   *  presenter's, and the key's; a screener has no such panel. Drawn once the station has said
+   *  who the window is; the sandbox has no chat settings. */
+  const showWords = $derived(known && (who === null || mayEditChatWords(who)) && !sandboxed());
   /** Your show (ADR-0218): for a member of staff signed in as themselves; not in the sandbox. */
   const showMine = $derived(who?.kind === 'staff' && !sandboxed());
 
@@ -482,6 +489,10 @@
       <!-- Chat pictures (ADR-0259): the chat's own settings, which the sandbox does not simulate. -->
       {#if !sandboxed()}<ChatPictures admin={canManage} />{/if}
     {/if}
+    <!-- The chat's blocked words (1.4): the one setting of the chat that a producer and a
+         presenter keep too, so it stands outside the admin's block; for an admin it follows
+         Chat pictures. A station older than 1.4 has no such route: the panel then draws nothing. -->
+    {#if showWords}<ChatWords />{/if}
 
     {#if showMine && who}
       <MyShow me={who} />

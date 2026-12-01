@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 The WeaveSignal contributors
 #
-# The playout layer's stack test (M4): Liquidsoap 2.5.0-rc1 (playout and the listener process),
+# The playout layer's stack test (M4): Liquidsoap 2.5.0-rc2 (playout and the listener process),
 # a stand-in desk (Liquidsoap sending a 1 kHz tone over SRT, silenced while run/desk-quiet
 # exists), a throwaway PostgreSQL 18 and the control plane
 # (a release build, also the media worker). crates/control/tests/playout_stack.rs then drives
@@ -22,7 +22,7 @@ LISTENERS_PORT=${LISTENERS_PORT:-33812}
 FEED_PORT=${FEED_PORT:-33815}
 SRT_PORT=${SRT_PORT:-33913}
 PG_PORT=${PG_PORT:-33433}
-LIQ_IMAGE=${LIQ_IMAGE:-docker.io/savonet/liquidsoap:v2.5.0-rc1}
+LIQ_IMAGE=${LIQ_IMAGE:-localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3}
 PG_IMAGE=${PG_IMAGE:-docker.io/library/postgres:18}
 SOURCE_PASSWORD=playout-test-only
 prefix=${WEAVESIGNAL_TEST_PREFIX:-weavesignal-m1}-playout

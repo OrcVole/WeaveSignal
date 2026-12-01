@@ -24,6 +24,8 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
+# sound_wait: a mount sends a new source only once it holds 12 s of it (1.4); readers wait for it.
+. "$here/../../tests/lib/sound.sh"
 IMAGE=${IMAGE:-localhost/weavesignal-cloudron:0.2.0-local}
 DESK_IMAGE=${DESK_IMAGE:-localhost/weavesignal-desk-dev:m1}
 PG_IMAGE=${PG_IMAGE:-docker.io/library/postgres:16}
@@ -290,6 +292,7 @@ for port in (7312, 7315, 7311, 7310):
     assert f"0100007F:{port:04X} 00000000:0000 0A" in lines, port
 PY
 
+    sound_wait "$mount" 30 -u "listener:$lpass" || fail "the listener mount answered but sent no stream within 30 s"
     curl -s -u "listener:$lpass" -H 'Icy-MetaData: 1' -D "$work/stream.headers" --max-time 6 "$mount" -o "$work/late.opus" || true
     head -c 4 "$work/late.opus" | grep -q OggS || fail "the stream does not start with OggS"
     grep -qi '^icy-metaint' "$work/stream.headers" && fail "the stream offered ICY metadata"
@@ -374,7 +377,7 @@ PY
         [[ $code == 405 || $code == 403 ]] || fail "public $path took a POST ($code)"
     done
     ok "public domain: /api/v1/public/station, schedule and episodes answer 200, GET only"
-    for path in /api/v1/studio /api/v1/chat/admin/holds /api/v1/chat/mod/log /api/v1/chat/mod/avatars/00000000-0000-0000-0000-000000000000 /api/v1/retention/setting /api/v1/carts /api/v1/staff /api/v1/sessions/me; do
+    for path in /api/v1/studio /api/v1/chat/admin/holds /api/v1/chat/blocked-words /api/v1/chat/mod/log /api/v1/chat/mod/avatars/00000000-0000-0000-0000-000000000000 /api/v1/retention/setting /api/v1/carts /api/v1/staff /api/v1/sessions/me; do
         code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $admin" --max-time 5 "$pub$path" || true)
         [[ $code == 404 ]] || fail "public $path answered $code, not 404"
     done
@@ -446,6 +449,7 @@ PY
             mp3=http://127.0.0.1:$LISTEN_PORT/${m%%:*}
             code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$mp3" || true)
             [[ $code == 401 ]] || fail "the MP3 stream ${m%%:*} without the password answered $code, not 401"
+            sound_wait "$mp3" 30 -u "listener:$lpass" || fail "the MP3 stream ${m%%:*} answered but sent no stream within 30 s"
             curl -s -u "listener:$lpass" -D "$work/mp3.headers" --max-time 6 "$mp3" -o "$work/compat.mp3" || true
             ffprobe -v error -show_entries stream=codec_name,sample_rate,bit_rate -of csv=p=0 "$work/compat.mp3" > "$work/mp3.probe" 2>&1 || true
             grep -q "^mp3,44100,${m##*:}" "$work/mp3.probe" || fail "the MP3 stream ${m%%:*} does not decode as MP3 at 44.1 kHz and ${m##*:} bit/s: $(cat "$work/mp3.probe")"
@@ -720,6 +724,7 @@ room_test() {
     start_tone
     ok "room token issued (guest, publish-only); the tone guest publishes"
     sleep 8
+    sound_wait "$mount" 30 -u "listener:$lpass" || fail "the listener mount answered but sent no stream within 30 s"
     curl -s -u "listener:$lpass" --max-time "$ROOM_SECONDS" "$mount" -o "$work/room.opus" || true
     python3 - "$work/room.opus" <<'PY' || fail "the room test"
 import subprocess, sys
@@ -750,6 +755,7 @@ PY
 restart_test() {
     [[ -n $(podman ps -q --filter "name=^$p-tone$") ]] || start_tone
     local listen_s=110 kill_at=45
+    sound_wait "$mount" 30 -u "listener:$lpass" || fail "the listener mount answered but sent no stream within 30 s"
     curl -s -u "listener:$lpass" --max-time "$listen_s" -o "$work/restart.opus" \
         -w '%{http_code} %{num_connects} %{size_download}\n' "$mount" > "$work/restart.curl" 2>&1 &
     local curl_pid=$! t_listen

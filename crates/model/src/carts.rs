@@ -278,6 +278,10 @@ async fn bank_id(
 /// Put a cart in an owner's bank and slot, replacing what was there. Returns the file the
 /// replaced cart used, if another, for the caller to delete once the new row is in. A bank the
 /// owner has not made is [`sqlx::Error::RowNotFound`]. `cart.show` is not read.
+///
+/// A replaced cart's playlist rows (migration 0076) move to the new cart, with its name: a
+/// sound replaced in its slot stays in every list (ADR-0304, answer 6). They are found before
+/// the old row goes, since its foreign key empties them as it goes.
 pub async fn put_cart(
     pool: &sqlx::PgPool,
     station: StationId,
@@ -288,6 +292,14 @@ pub async fn put_cart(
     let bank = bank_id(&mut tx, station, show, cart.bank)
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
+    let rows: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT i.id FROM playlist_item i JOIN cart c ON c.id = i.cart_id
+         WHERE c.bank_id = $1 AND c.slot = $2 FOR UPDATE OF i",
+    )
+    .bind(bank)
+    .bind(i16::from(cart.slot))
+    .fetch_all(&mut *tx)
+    .await?;
     let old: Option<Option<String>> =
         sqlx::query_scalar("DELETE FROM cart WHERE bank_id = $1 AND slot = $2 RETURNING file")
             .bind(bank)
@@ -318,6 +330,14 @@ pub async fn put_cart(
     .bind(&cart.licence)
     .execute(&mut *tx)
     .await?;
+    if !rows.is_empty() {
+        sqlx::query("UPDATE playlist_item SET cart_id = $1, label = $2 WHERE id = ANY($3)")
+            .bind(cart.id)
+            .bind(&cart.label)
+            .bind(&rows)
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await?;
     Ok(old.flatten().filter(|f| Some(f) != cart.file.as_ref()))
 }
@@ -382,6 +402,12 @@ pub async fn update_cart(
     if done.rows_affected() == 0 {
         return Ok(CartUpdate::Gone);
     }
+    // Its playlist rows keep its name, for the day it is taken off the wall (REMOVED shows it).
+    sqlx::query("UPDATE playlist_item SET label = $1 WHERE cart_id = $2 AND label <> $1")
+        .bind(&cart.label)
+        .bind(cart.id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(CartUpdate::Updated)
 }

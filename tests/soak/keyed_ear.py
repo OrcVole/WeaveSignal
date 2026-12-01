@@ -27,6 +27,14 @@ import sys
 import threading
 import time
 import urllib.parse
+import os
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+from first_sound import WAIT_S as FIRST_SOUND_WAIT_S  # noqa: E402
+
+# A mount sends a new source only once it holds 12 s of it (1.4, tests/lib/first_sound.py): a
+# stream's reads may wait that long at its start, so they wait up to the bound, not 10 s.
+STREAM_TIMEOUT = FIRST_SOUND_WAIT_S + 5
 
 RATE, N, HOP = 8000, 800, 400
 SIGS = {"A": (1017.0, 2531.0), "B": (1433.0, 3061.0)}
@@ -182,7 +190,7 @@ def public(url, out):
     threading.Thread(target=progress, args=(emit, det), daemon=True).start()
     while not STOP.is_set():
         try:
-            c, r = get(url)
+            c, r = get(url, timeout=STREAM_TIMEOUT)
             if r.status != 200:
                 raise OSError(f"HTTP {r.status}")
             emit({"ev": "connect", "status": 200})
@@ -208,7 +216,7 @@ def holder(url, out, t_from, t_until):
             emit({"ev": "gave_up", "last": last})
             return
         try:
-            c, r = get(url, timeout=30)
+            c, r = get(url, timeout=STREAM_TIMEOUT)
             if r.status == 200:
                 emit({"ev": "connect", "status": 200})
                 follow(r, det)

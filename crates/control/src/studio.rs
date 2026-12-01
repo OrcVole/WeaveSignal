@@ -87,6 +87,23 @@ pub struct Ban {
     /// The day it was made, as the screener reads it (`2026-09-12`).
     pub date: String,
     pub reason: String,
+    /// The ban was made in the chat, on the chat account the caller was signed in to on the
+    /// player page when they called (1.4, ADR-0304). False for the station's `studio.banned`
+    /// setting and for a phone number's ban. Only staff see a chat ban: an API token's view
+    /// leaves it out ([`View::without_chat_bans`]).
+    #[serde(default)]
+    pub chat: bool,
+}
+
+impl Ban {
+    /// A chat ban as the screener reads it: its day in UTC and its reason in words.
+    pub fn from_chat(b: &weavesignal_model::chat::ChatBan) -> Self {
+        Ban {
+            date: b.date(),
+            reason: b.reason_words().to_owned(),
+            chat: true,
+        }
+    }
 }
 
 /// Who gave the consent: the caller on the player page, or the station on their behalf (an
@@ -269,6 +286,11 @@ pub struct Studio {
     phone: BTreeMap<String, PhoneCaller>,
     /// Number bans by ban key (17f).
     phone_bans: crate::phone::limits::Bans,
+    /// Chat bans found for browser callers by the chat session they called with (1.4,
+    /// ADR-0304), by caller identity: the ban's day and reason only, never the account or the
+    /// session. In memory, kept as long as the caller's lobby entry (at most a day), and not
+    /// read back after a restart.
+    chat_bans: BTreeMap<String, Ban>,
     /// How far behind listeners hear, as set (ADR-0103), without the profanity delay.
     listener_path: ListenerPath,
     /// Listeners connected now, from the listener process; `None` until counted, and while it
@@ -332,6 +354,18 @@ impl View {
             _ => &self.show.title,
         }
     }
+
+    /// The view without the bans found in the chat (ADR-0304), for an API token: a chat ban
+    /// links a caller to their chat account, so only staff, who may see the screener, see it.
+    /// The station's own list and the phone line's number bans stay.
+    pub fn without_chat_bans(mut self) -> Self {
+        for c in &mut self.callers {
+            if c.banned_before.as_ref().is_some_and(|b| b.chat) {
+                c.banned_before = None;
+            }
+        }
+        self
+    }
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, utoipa::ToSchema)]
@@ -350,6 +384,8 @@ pub struct View {
     pub notices: Vec<Notice>,
     /// The cart wall: what is sounding, playout's link, FILE MISSING, the catalogue's version.
     pub carts: crate::carts::CartsView,
+    /// The DJ's playlists (1.4): the version of the lists, and the list on the desk.
+    pub playlist: crate::playlists::PlaylistView,
     /// How far behind the studio listeners hear.
     pub listener_delay: ListenerDelay,
     /// Listeners are hearing the default loop WeaveSignal ships, not the station's own fallback
@@ -379,6 +415,11 @@ pub struct View {
 pub struct KeyedOnAir {
     /// The keyed show whose window is open (with its margins).
     pub show: Uuid,
+    /// The scheduled end of that window, in milliseconds since the Unix epoch: what the desk
+    /// sends after it is public. `null` when there is nothing to warn of: the window ends because
+    /// the show opens to everyone then, or another keyed window keeps the public gate shut
+    /// straight after it.
+    pub end_ms: Option<i64>,
     /// Playout's public gate is shut, as playout itself answered at the last look (every two
     /// seconds), or playout is away and the listener process plays its own fallback: either
     /// way the public stream does not carry the show. False is the studio's alarm: playout
@@ -1042,6 +1083,18 @@ impl Studio {
         self.notice(now, (Surface::Desk, tone, kind), None, title, message);
     }
 
+    /// A notice from the playlist on the desk (1.4): HELD, and why.
+    pub fn playlist_notice(
+        &mut self,
+        now: u64,
+        tone: Tone,
+        kind: &str,
+        title: String,
+        message: String,
+    ) {
+        self.notice(now, (Surface::Desk, tone, kind), None, title, message);
+    }
+
     /// Keep a notice for a surface: `what` is its surface, tone and kind.
     fn notice(
         &mut self,
@@ -1190,6 +1243,8 @@ impl Studio {
         });
         let lobby = &self.lobby;
         self.phone
+            .retain(|id, _| queued.contains(id) || lobby.contains_key(id));
+        self.chat_bans
             .retain(|id, _| queued.contains(id) || lobby.contains_key(id));
         self.phone_bans.prune(now);
 
@@ -1357,6 +1412,19 @@ impl Studio {
     /// Keep what a caller gave before calling: their consent, name and topic.
     pub fn call_in(&mut self, call: CallIn) {
         self.lobby.insert(call.identity.clone(), call);
+    }
+
+    /// A browser caller's chat account is banned in the chat (ADR-0304): the screener sees
+    /// BANNED BEFORE with its day and reason. It warns and decides nothing. Kept only while the
+    /// caller's lobby entry is (it is dropped at the next look if there is none).
+    pub fn chat_ban(&mut self, id: &str, ban: Ban) {
+        self.chat_bans
+            .insert(id.to_owned(), Ban { chat: true, ..ban });
+    }
+
+    /// The chat ban found for a browser caller, if any (ADR-0304).
+    pub fn chat_ban_of(&self, id: &str) -> Option<&Ban> {
+        self.chat_bans.get(id)
     }
 
     /// A phone caller let through the gate (17f): their consent and their line.
@@ -1669,9 +1737,15 @@ impl Studio {
                                 .map(|b| Ban {
                                     date: b.date.clone(),
                                     reason: b.reason.clone(),
+                                    chat: false,
                                 })
                         }
-                        None => self.bans.get(&c.identity).cloned(),
+                        // The station's own list first, then the chat's (ADR-0304).
+                        None => self
+                            .bans
+                            .get(&c.identity)
+                            .or_else(|| self.chat_bans.get(&c.identity))
+                            .cloned(),
                     },
                     phone: self.phone.get(&c.identity).map(|line| PhoneView {
                         number: weavesignal_model::caller_id::shown_number(
@@ -1766,6 +1840,7 @@ impl Studio {
             },
             notices: self.notices.iter().cloned().collect(),
             carts: crate::carts::CartsView::default(),
+            playlist: crate::playlists::PlaylistView::default(),
             // The setting is the path beyond the desk; the profanity delay's current length is
             // added (ADR-0165), so a dump or a rebuild moves the figure too.
             listener_delay: self.listener_delay(d.delay.as_ref()),
@@ -2637,6 +2712,7 @@ mod tests {
             Ban {
                 date: "2026-09-12".into(),
                 reason: "Abuse on air".into(),
+                chat: false,
             },
         );
         s.sync(&desk(vec![person("tavish", Role::Caller)]), 0);
@@ -2645,6 +2721,78 @@ mod tests {
             v.callers[0].banned_before.as_ref().unwrap().date,
             "2026-09-12"
         );
+        // The station's own ban is not a chat ban: an API token's view keeps it.
+        assert!(!v.callers[0].banned_before.as_ref().unwrap().chat);
+        let v = v.without_chat_bans();
+        assert!(v.callers[0].banned_before.is_some());
+    }
+
+    /// ADR-0304: a chat ban found by the caller's chat session shows as BANNED BEFORE with its
+    /// day and reason, marked as the chat's; an API token's view leaves it out; it goes with the
+    /// caller's lobby entry.
+    #[test]
+    fn a_chat_ban_warns_the_screener_and_goes_with_the_call() {
+        let mut s = Studio::new("", vec![]);
+        let call = |id: &str| CallIn {
+            identity: id.into(),
+            name: "Tavish".into(),
+            topic: "the buses".into(),
+            consent: Consent {
+                at_ms: 0,
+                version: "0123456789abcdef".into(),
+                by: ConsentBy::Caller,
+                text: "words".into(),
+            },
+        };
+        s.call_in(call("caller-tavish"));
+        s.call_in(call("caller-niall"));
+        s.chat_ban(
+            "caller-tavish",
+            Ban::from_chat(&weavesignal_model::chat::ChatBan {
+                // 2026-11-20 23:30 UTC.
+                at_ms: 1_795_217_400_000,
+                reason: "abuse".into(),
+            }),
+        );
+        let room = desk(vec![
+            person("caller-tavish", Role::Caller),
+            person("caller-niall", Role::Caller),
+        ]);
+        s.sync(&room, 0);
+        let v = s.view("", Some(&room), None, 0);
+        let tavish = v
+            .callers
+            .iter()
+            .find(|c| c.identity == "caller-tavish")
+            .unwrap();
+        assert_eq!(
+            tavish.banned_before,
+            Some(Ban {
+                date: "2026-11-20".into(),
+                reason: "Abuse or harassment".into(),
+                chat: true,
+            })
+        );
+        let niall = v
+            .callers
+            .iter()
+            .find(|c| c.identity == "caller-niall")
+            .unwrap();
+        assert!(niall.banned_before.is_none());
+        // An API token's view: no chat ban.
+        let token = v.without_chat_bans();
+        assert!(token.callers.iter().all(|c| c.banned_before.is_none()));
+        // Out of the queue and past the lobby's day: the match is gone, so a later caller who
+        // somehow had the same identity would not carry it.
+        s.sync(&desk(vec![]), 1);
+        s.sync(&desk(vec![]), CALL_IN_KEEP_MS + 1);
+        assert!(s.chat_bans.is_empty());
+        s.sync(
+            &desk(vec![person("caller-tavish", Role::Caller)]),
+            CALL_IN_KEEP_MS + 2,
+        );
+        let v = s.view("", None, None, CALL_IN_KEEP_MS + 2);
+        assert!(v.callers.iter().all(|c| c.banned_before.is_none()));
     }
 
     #[test]

@@ -198,6 +198,9 @@ pub struct CatalogueCart {
     #[serde(flatten)]
     pub cart: Cart,
     pub missing: bool,
+    /// How many playlists hold it, the station's and every show's (1.4): removing it leaves a
+    /// REMOVED row in each, so the removal says so first.
+    pub playlists: usize,
 }
 
 /// What the studio app asks of the wall (`POST /api/v1/carts/commands`).
@@ -224,6 +227,17 @@ pub enum CartCommand {
     },
     /// `Esc`: take every cued cart out of the cue.
     ClearCue,
+    /// `F8` (1.4): play the NEXT row of the playlist on the desk, and fade the row of it that
+    /// sounds. `expect` is the row the window shows as NEXT: if the mark has moved since (another
+    /// press, or play-through), nothing starts (409).
+    PlaylistNext {
+        #[serde(default)]
+        expect: Option<Uuid>,
+    },
+    /// `F9` (1.4): fade the row the playlist started. The mark stays; nothing follows it.
+    PlaylistStop,
+    /// `⇧F8` (1.4): cue the playlist's NEXT row into the presenters' ears, or take it out.
+    PlaylistCue,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -236,7 +250,7 @@ pub enum CartProblem {
     EmptySlot(u8, u8),
     #[error("bank {0} slot {1} already holds “{2}”; move or remove that cart first")]
     Taken(u8, u8, String),
-    #[error("FILE MISSING: “{0}” has no file. Re-link it in the library.")]
+    #[error("FILE MISSING: “{0}” has no file. Edit the cart and choose the sound again.")]
     Missing(String),
     #[error("“{0}” is already sounding")]
     AlreadySounding(String),
@@ -333,6 +347,7 @@ impl CartWall {
                 .map(|c| CatalogueCart {
                     cart: c.clone(),
                     missing: self.missing.contains(&c.id),
+                    playlists: 0,
                 })
                 .collect(),
             loudness_lufs: config.target(),
@@ -613,9 +628,16 @@ impl Hub {
         self.with_inner(|i| i.carts.view())
     }
 
-    /// The station's banks and carts, and `show`'s own beside them (by its slug).
+    /// The station's banks and carts, and `show`'s own beside them (by its slug), each with
+    /// how many playlists hold it.
     pub fn catalogue(&self, show: Option<&str>) -> Catalogue {
-        self.with_inner(|i| i.carts.catalogue(&self.carts.config, show))
+        self.with_inner(|i| {
+            let mut c = i.carts.catalogue(&self.carts.config, show);
+            for cart in &mut c.carts {
+                cart.playlists = i.playlists.uses(cart.cart.id);
+            }
+            c
+        })
     }
 
     /// Every cart's label by its id, the station's and every show's (the schedule's log names
@@ -630,7 +652,9 @@ impl Hub {
         })
     }
 
-    /// Read the banks and carts again from the database.
+    /// Read the banks and carts again from the database, and the playlists with them: a cart
+    /// replaced, renamed or removed changes the rows that name it (1.4). Never called behind
+    /// the playlists' gate, which reading the lists takes.
     pub async fn reload_carts(&self) -> Result<(), CartProblem> {
         let Some((pool, station)) = &self.carts.db else {
             return Err(CartProblem::NoDatabase);
@@ -638,6 +662,10 @@ impl Hub {
         let (banks, list) = carts::load(pool, *station).await?;
         let dir = self.carts.config.media_dir.clone();
         self.wall(|w| w.replace(banks, list, &dir));
+        if let Err(e) = self.reload_playlists().await {
+            // The wall is right; the lists are read again at their next change.
+            tracing::warn!(error = %e, "cannot read the playlists again after the carts changed");
+        }
         Ok(())
     }
 
@@ -696,15 +724,34 @@ impl Hub {
             }
             CartCommand::FadeAll => {
                 self.desk.cart_stop_all(None).await?;
-                self.wall(|w| w.sounding.iter_mut().for_each(|s| s.stopping = true));
+                self.with_inner(|i| {
+                    i.carts.sounding.iter_mut().for_each(|s| s.stopping = true);
+                    // A playlist's row faded so ends as stopped: nothing follows it.
+                    i.playlists.stop_asked(None);
+                });
                 Ok(())
             }
+            // The playlist's own words need who pressed them: `Hub::command_as`.
+            CartCommand::PlaylistNext { .. }
+            | CartCommand::PlaylistStop
+            | CartCommand::PlaylistCue => Err(CartProblem::Invalid(
+                "a playlist's command goes through the playlists".into(),
+            )),
         }
     }
 
     /// Fire a cart at the desk, on air or (`cue`) into the presenters' ears. Firing a cart
     /// that is cued takes it out of the cue and puts it on air from its start.
     async fn fire(&self, id: Uuid, cue: bool) -> Result<(), CartProblem> {
+        self.fire_play(id, cue).await.map(|_| ())
+    }
+
+    /// As [`Hub::fire`], saying where the desk plays it: the playlists (1.4) follow the play.
+    pub(crate) async fn fire_play(
+        &self,
+        id: Uuid,
+        cue: bool,
+    ) -> Result<crate::desk::DeskFired, CartProblem> {
         let dir = self.carts.config.media_dir.clone();
         let cart = self.with_inner(|i| i.carts.carts.iter().find(|c| c.id == id).cloned());
         let cart = cart.ok_or(CartProblem::NoCart(id))?;
@@ -799,7 +846,7 @@ impl Hub {
                 seq,
             });
         });
-        Ok(())
+        Ok(fired)
     }
 
     /// A cart for the rehearsal desk (1.3.0) and its file: the station's, or the rehearsed show's
@@ -822,9 +869,10 @@ impl Hub {
         }
     }
 
-    async fn stop_cart(&self, id: Uuid) -> Result<(), CartProblem> {
+    pub(crate) async fn stop_cart(&self, id: Uuid) -> Result<(), CartProblem> {
         let n = self.desk.cart_stop(id).await?;
-        self.wall(|w| {
+        self.with_inner(|i| {
+            let w = &mut i.carts;
             w.sounding
                 .iter_mut()
                 .filter(|s| s.cart == id)
@@ -832,6 +880,8 @@ impl Hub {
             if n == 0 {
                 w.sounding.retain(|s| s.cart != id);
             }
+            // A playlist's row stopped by a key ends as stopped: nothing follows it.
+            i.playlists.stop_asked(Some(id));
         });
         Ok(())
     }
@@ -839,26 +889,48 @@ impl Hub {
     /// Fold the carts of a desk status in; the play events after the last one read are
     /// fetched separately ([`Hub::read_plays`]). Returns whether there are new ones.
     pub(crate) fn take_carts(&self, carts: Option<&DeskCarts>) -> bool {
-        self.wall(|w| {
+        self.with_inner(|i| {
+            let w = &mut i.carts;
             w.desk_ok = true;
             w.desk_error = None;
             let Some(c) = carts else {
                 w.sounding.clear();
+                let gone = i.playlists.desk_gone("HELD: the desk plays no carts");
+                note_cut_off(&mut i.studio, gone);
                 return false;
             };
             w.take_status(c, now_ms());
-            w.follow_plays(c)
+            let (started, seq) = (w.desk_started_ms, w.play_seq);
+            let more = w.follow_plays(c);
+            // A desk that started again stopped every cart it had: the playlist's row with them.
+            if (started != 0 && w.desk_started_ms != started) || c.play_seq < seq {
+                let gone = i.playlists.desk_gone("HELD: the desk restarted");
+                note_cut_off(&mut i.studio, gone);
+            }
+            more
         })
     }
 
     /// The desk is not answering: nothing is known to sound.
     pub(crate) fn carts_lost(&self, error: &str) {
-        self.wall(|w| {
+        self.with_inner(|i| {
+            let w = &mut i.carts;
             w.desk_ok = false;
             w.desk_error = Some(error.to_owned());
             w.sounding.clear();
             w.mic_open = false;
             w.ducked = false;
+            // The desk may still be playing the list's row: it stays the list's, and only
+            // play-through holds.
+            if let Some(words) = i.playlists.desk_silent() {
+                i.studio.playlist_notice(
+                    now_ms(),
+                    crate::studio::Tone::Warning,
+                    "playlist.held",
+                    "Playlist held".into(),
+                    words,
+                );
+            }
         });
     }
 
@@ -868,7 +940,25 @@ impl Hub {
         match self.desk.cart_plays(after).await {
             Ok(events) => {
                 for e in events {
-                    if self.wall(|w| w.record(&e)) {
+                    let new = self.with_inner(|i| {
+                        if !i.carts.record(&e) {
+                            return false;
+                        }
+                        // The end of a playlist's row (1.4): kept for play-through; a row that
+                        // failed part-way holds the list.
+                        let failed = i.playlists.play_event(&e, i.carts.desk_started_ms);
+                        if let Some(words) = failed {
+                            i.studio.playlist_notice(
+                                now_ms(),
+                                crate::studio::Tone::Serious,
+                                "playlist.failed",
+                                "Playlist held".into(),
+                                words,
+                            );
+                        }
+                        true
+                    });
+                    if new {
                         tracing::info!(
                             target: "weavesignal_control::plays",
                             play = e.play, event = %e.event, cart = %e.cart, mode = e.mode.as_str(),
@@ -1218,6 +1308,34 @@ impl Hub {
                 }
             });
         }
+    }
+}
+
+impl Hub {
+    /// After a poll: a playlist's row no longer at the desk whose end was never read.
+    pub(crate) fn playlist_lost_end(&self) {
+        let lost = self.read_inner(|i| i.playlists.playing.is_some());
+        if !lost {
+            return;
+        }
+        self.with_inner(|i| {
+            let words = i.playlists.lost_end(&i.carts, now_ms());
+            note_cut_off(&mut i.studio, words);
+        });
+    }
+}
+
+/// A playlist's row cut off by the desk: the list is HELD, and the desk is told why.
+fn note_cut_off(studio: &mut crate::studio::Studio, words: Option<String>) {
+    if let Some(words) = words {
+        tracing::warn!(%words, "a playlist's row was cut off");
+        studio.playlist_notice(
+            now_ms(),
+            crate::studio::Tone::Serious,
+            "playlist.cut_off",
+            "Playlist held".into(),
+            words,
+        );
     }
 }
 

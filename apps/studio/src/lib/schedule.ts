@@ -487,6 +487,9 @@ export const playoutSettings = () => get<PlayoutSettings>('/api/v1/playout/setti
 export interface StationZone {
   zone: string;
   set: boolean;
+  /** The settings file's zone (`publishing.zone`), from 1.4 (ADR-0298); absent from an older
+   *  station, which then offers nothing back. */
+  settings_value?: string;
 }
 export const stationZone = () => get<StationZone>('/api/v1/playout/zone');
 /** Saves the settings whole (an admin's); choosing the zone is `time_zone` in them. */

@@ -6,7 +6,9 @@
 //! socket. A chatter's own (their session as a bearer): themselves, reports, reviews. The
 //! studio's (the station's admin bearer, or a moderator's session): moderation, the log, a
 //! chatter's history. The station admin's (the admin bearer): settings, export, erasure,
-//! evidence holds, the risk-assessment template.
+//! evidence holds, the risk-assessment template. An admin's, a producer's and a presenter's
+//! (1.4): the station's blocked words, by a route of its own that reads and changes that list
+//! and nothing else of the settings.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -21,7 +23,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::config::{MailMode, StationSettings};
+use crate::config::MailMode;
 use crate::legal::{self, Reason};
 use crate::limits::AddressKey;
 use crate::mail;
@@ -120,6 +122,13 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/api/v1/chat/admin/settings",
             get(get_settings).put(put_settings),
+        )
+        .route("/api/v1/chat/admin/settings/file", get(file_settings))
+        // The blocked words alone, for the studio's editor (1.4): not under `/admin/`, because a
+        // producer and a presenter use it too.
+        .route(
+            "/api/v1/chat/blocked-words",
+            get(get_blocked_words).post(change_blocked_words),
         )
         .route("/api/v1/chat/admin/accounts/{id}/export", get(export))
         .route("/api/v1/chat/admin/accounts/{id}/erase", post(erase))
@@ -355,6 +364,45 @@ async fn studio_only(state: &AppState, headers: &HeaderMap, admin: bool) -> Opti
     }
     (!is_admin(state, headers))
         .then(|| problem(StatusCode::UNAUTHORIZED, "a valid bearer token is needed"))
+}
+
+/// Who may read and change the station's blocked words (ADR-0304, point 8), as the name the
+/// moderation record takes: the station key, which is an admin, or a member of staff whose role
+/// is admin, producer or presenter. A screener is refused (403); a chatter's session, a
+/// moderator's included, and an API token are no bearer of the studio's at all (401).
+///
+/// This is the whole of what a producer or a presenter gains: the routes under `/admin/` still
+/// ask [`studio_only`] for an admin, the settings document among them.
+#[allow(clippy::result_large_err)] // the refusal is the response itself
+async fn words_editor(state: &AppState, headers: &HeaderMap) -> Result<String, Response> {
+    use weavesignal_model::staff::Role;
+    if let Some(member) = staff_member(state, headers).await? {
+        // Every role is named, so a role added later is decided here and not let in by default.
+        return match member.account.role {
+            Role::Admin | Role::Producer | Role::Presenter => Ok(member.account.name),
+            Role::Screener => Err(problem(
+                StatusCode::FORBIDDEN,
+                "Only an admin, a producer or a presenter can change the chat's blocked words.",
+            )),
+        };
+    }
+    if state.admin_token.is_none() {
+        return Err(problem(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!(
+                "the studio's routes need a staff sign-in, or the station key: set {}",
+                crate::config::ADMIN_TOKEN_ENV
+            ),
+        ));
+    }
+    if is_admin(state, headers) {
+        Ok("station admin".to_owned())
+    } else {
+        Err(problem(
+            StatusCode::UNAUTHORIZED,
+            "a valid bearer token is needed",
+        ))
+    }
 }
 
 fn client_ip(state: &AppState, headers: &HeaderMap, peer: SocketAddr) -> IpAddr {
@@ -1683,41 +1731,95 @@ async fn get_settings(State(state): State<Arc<AppState>>, headers: HeaderMap) ->
     Json(state.chat.settings()).into_response()
 }
 
+/// The chat's settings as the installation gives them (1.4, ADR-0298): what the station starts
+/// with before anyone saves them from the studio (`defaults`), and the two switches' values from
+/// the install settings (`avatars.uploads`, `attachments.uploads`) where the defaults leave them
+/// unset. The studio offers each back beside a setting whose value differs; putting one back is
+/// an ordinary `PUT` of the settings, with a switch sent as `null` so the install setting decides
+/// again, and the rest as the value read here.
+async fn file_settings(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if let Some(r) = studio_only(&state, &headers, true).await {
+        return r;
+    }
+    let c = &state.chat.config;
+    Json(serde_json::json!({
+        "settings": c.defaults,
+        "avatar_uploads": c.defaults.avatar_uploads.unwrap_or(c.avatars.uploads),
+        "attachments": c.defaults.attachments.unwrap_or(c.attachments.uploads),
+    }))
+    .into_response()
+}
+
 async fn put_settings(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    Json(mut doc): Json<serde_json::Value>,
+    Json(doc): Json<serde_json::Value>,
 ) -> Response {
     if let Some(r) = studio_only(&state, &headers, true).await {
         return r;
     }
-    // A document that leaves out one of the studio's switches or the evidence viewer keeps what
-    // is stored (the operator, 2026-11-10): a script that writes the terms does not turn them off.
-    if let (Some(given), Ok(serde_json::Value::Object(stored))) = (
-        doc.as_object_mut(),
-        serde_json::to_value(state.chat.settings()),
-    ) {
-        for key in ["avatar_uploads", "evidence_viewer", "attachments"] {
-            if !given.contains_key(key)
-                && let Some(v) = stored.get(key)
-            {
-                given.insert(key.to_owned(), v.clone());
-            }
-        }
-    }
-    let s: StationSettings = match serde_json::from_value(doc) {
-        Ok(s) => s,
-        Err(e) => {
-            return Problem::Invalid(format!("The settings are not valid: {e}")).into_response();
-        }
-    };
     // The record names who: the staff member, else the station key's own name.
     let by = match staff_member(&state, &headers).await {
         Ok(Some(m)) => m.account.name,
         _ => "station admin".to_owned(),
     };
-    match state.chat.save_settings(&by, s).await {
+    // A document that leaves out one of the studio's switches, the evidence viewer or the
+    // blocked words keeps what is stored: the service fills them in under its save lock.
+    match state.chat.save_settings_document(&by, doc).await {
         Ok(()) => Json(state.chat.settings()).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+// ---- the blocked words (an admin, a producer or a presenter) ----
+
+/// The list as the studio's editor shows it, with the two limits it counts against.
+fn blocked_words_view(words: Vec<String>) -> serde_json::Value {
+    serde_json::json!({
+        "words": words,
+        "limit": rules::MAX_STATION_WORDS,
+        "entry_chars": rules::MAX_STATION_ENTRY_CHARS,
+    })
+}
+
+async fn get_blocked_words(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if let Err(r) = words_editor(&state, &headers).await {
+        return r;
+    }
+    Json(blocked_words_view(state.chat.blocked_words())).into_response()
+}
+
+/// What an editor changed since it read the list: never the list itself, so that two people who
+/// edit at once both keep their words.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WordsChangeReq {
+    #[serde(default)]
+    add: Vec<String>,
+    #[serde(default)]
+    remove: Vec<String>,
+}
+
+async fn change_blocked_words(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<WordsChangeReq>,
+) -> Response {
+    let by = match words_editor(&state, &headers).await {
+        Ok(by) => by,
+        Err(r) => return r,
+    };
+    match state
+        .chat
+        .change_blocked_words(&by, &req.add, &req.remove)
+        .await
+    {
+        Ok(change) => {
+            let mut view = blocked_words_view(change.words);
+            view["added"] = change.added.into();
+            view["removed"] = change.removed.into();
+            Json(view).into_response()
+        }
         Err(e) => e.into_response(),
     }
 }
@@ -1857,6 +1959,14 @@ fn civil(days: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The control plane looks a caller's chat session up only when it has this shape (ADR-0304).
+    #[test]
+    fn a_session_token_has_the_shape_the_control_plane_looks_up() {
+        for _ in 0..8 {
+            assert!(weavesignal_model::chat::is_session_token(&new_token()));
+        }
+    }
 
     #[test]
     fn email_addresses_are_checked_loosely_but_safely() {

@@ -1272,6 +1272,8 @@ mod tests {
             turned_away_by: None,
             key_salt: vec![],
             monitor_hash: vec![],
+            pull_passphrase: false,
+            pull_pass: None,
         }
     }
 

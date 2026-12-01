@@ -14,7 +14,23 @@ export WEAVESIGNAL_OOM_SCORE_ADJ := env("WEAVESIGNAL_OOM_SCORE_ADJ", `v=$(cat /p
 # desk-image` builds it under this tag; the old default `:m5` (2026-11-01) predated RTMP out and the
 # AV1 camera fixes and ran silently where it still existed, so a missing `:current` fails instead.
 desk_image := env("WEAVESIGNAL_DESK_IMAGE", "localhost/weavesignal-desk-dev:current")
-liquidsoap_image := "docker.io/savonet/liquidsoap:v2.5.0-rc1"
+# The desk image's base and the server image's runtime (spike/desk-image), tagged by the date of
+# its system packages (PACKAGES_DATE in its Containerfile) unless set: a worktree that moves the
+# date builds a base of its own and never retags another worktree's (1.4).
+packages_date := `sed -n 's/^ARG PACKAGES_DATE=//p' spike/desk-image/Containerfile`
+desk_spike_image := env("WEAVESIGNAL_DESK_SPIKE_IMAGE", "localhost/weavesignal-desk-spike:packages-" + packages_date)
+# Liquidsoap, built here from its source without fdk-aac or any other non-free part
+# (deploy/images/liquidsoap, `just liquidsoap-image`; 1.4). Every route runs this one build: the
+# stack tests, liq-check, the Cloudron image (which copies it: LIQUIDSOAP_IMAGE in
+# deploy/cloudron/Dockerfile names the same tag) and, once published as
+# weavesignal-liquidsoap, the Compose bundle and the Quadlets (deploy/compose/compose.yaml).
+liquidsoap_image := env("WEAVESIGNAL_LIQUIDSOAP_IMAGE", "localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3")
+# Every stack test's engine (their scripts read LIQ_IMAGE): this one pin, unless set.
+export LIQ_IMAGE := env("LIQ_IMAGE", liquidsoap_image)
+# And every Compose bundle a test brings up (bundle, install, no-stun, phone, soak): Compose takes
+# LIQUIDSOAP_IMAGE from the environment before .env and before compose.yaml's published default,
+# which does not exist until the release pushes it.
+export LIQUIDSOAP_IMAGE := env("LIQUIDSOAP_IMAGE", liquidsoap_image)
 livekit_image := "docker.io/livekit/livekit-server:v1.13.10"
 # Test containers' names and the throwaway database's port: settable, so two worktrees can run
 # their gates at once (`WEAVESIGNAL_TEST_PREFIX=weavesignal-carts WEAVESIGNAL_TEST_PG_PORT=31432`).
@@ -61,14 +77,15 @@ fmt:
 # Every host gate: build, test, lint
 check: build test lint
 
-# The desk image's base: GStreamer with the patched LiveKit signaller (spike/desk-image), built
-# once; delete the image to build it again
+# The desk image's base: GStreamer with the patched LiveKit signaller (spike/desk-image). Always
+# built (1.4): its cache holds while PACKAGES_DATE is unchanged, so this is quick, and a new date
+# gives fresh system packages; before 1.4 an existing image was reused whatever its age.
 desk-spike:
-    podman image exists localhost/weavesignal-desk-spike:dev || podman build -t localhost/weavesignal-desk-spike:dev {{root}}/spike/desk-image
+    podman build -t {{desk_spike_image}} {{root}}/spike/desk-image
 
 # Build the desk's build-and-run image (derived from spike 01's desk image)
 desk-image: desk-spike
-    podman build -t {{desk_image}} -f {{root}}/deploy/images/desk/Containerfile {{root}}/deploy/images/desk
+    podman build --build-arg BASE={{desk_spike_image}} -t {{desk_image}} -f {{root}}/deploy/images/desk/Containerfile {{root}}/deploy/images/desk
 
 # Build the desk in its image
 desk-build:
@@ -82,6 +99,10 @@ desk-check:
 liq-check:
     podman run --rm --security-opt label=disable -v {{root}}/playout:/p:ro -e WEAVESIGNAL_PLAYOUT_DATA=/p/playout.example.json -e WEAVESIGNAL_LISTENERS_SOURCE_PASSWORD=check-only --entrypoint /usr/bin/liquidsoap {{liquidsoap_image}} --check /p/weavesignal.liq
     podman run --rm --security-opt label=disable -v {{root}}/playout:/p:ro -e WEAVESIGNAL_PLAYOUT_DATA=/p/playout.example.json -e WEAVESIGNAL_LISTENERS_SOURCE_PASSWORD=check-only --entrypoint /usr/bin/liquidsoap {{liquidsoap_image}} --check /p/listeners.liq
+    # The engine carries upstream's fix of icecast.server's mount-clock race (deploy/images/liquidsoap/patches, 1.4): without it a stream mount sometimes failed to build and the server then served badly
+    podman run --rm --entrypoint grep {{liquidsoap_image}} -q 'def icecast.server.mounts.on_server_clock' /usr/share/liquidsoap/libs/extra/icecast_server/mount_outputs.liq
+    # and our change that keeps icecast.server's pre-buffer of each source (patch 0002, compiled, so read from the build record): without it no listener mount holds the programme's 12 s
+    podman run --rm --entrypoint grep {{liquidsoap_image}} -q 'patches: 0001-icecast-server-mount-outputs-on-the-server-clock.patch 0002-harbor-dynamic-source-clients-keep-their-prebuffer.patch' /usr/share/weavesignal/liquidsoap-opam.txt
     # No lookahead in playout's Liquidsoap: its buffer starts as uninitialised memory and can leave the limiter silent for good
     ! grep -nE 'lookahead *= *[0-9.]*[1-9]' {{root}}/playout/*.liq
     # The desk's SRT input names its container: FFmpeg's probe of it stayed as about 3 s of listener delay (2026-11-03)
@@ -234,6 +255,15 @@ test-icecast-out: relay-image
 test-watchdog:
     {{root}}/tests/playout/run-watchdog.sh
 
+# A busy host stalls playout for a moment: the desk stays on the air (1.4)
+test-stall:
+    {{root}}/tests/playout/run-stall.sh
+
+# Each listener mount holds about 12 s of the programme (icecast.server's pre-buffer of each of the listener
+# process's streams; our Liquidsoap patch 0002): a lower bound on every mount, failing on an image without it
+test-hold:
+    {{root}}/tests/playout/run-hold.sh
+
 # Carts fired over HTTP heard in the listener stream (Liquidsoap and PostgreSQL on 31xxx ports,
 # the demo pack loaded through the media worker); FILE MISSING; a bed ducked by a sweeper
 test-carts:
@@ -325,6 +355,39 @@ test-screener-layout:
     cd {{root}}/apps/studio && pnpm install --frozen-lockfile && pnpm build
     node {{root}}/tests/screens/screener-layout.mjs
 
+# A network that goes silent under the studio app, in a real browser against a stand-in station
+# that is a process of its own (1.4): stopped with SIGSTOP its sockets stay open and say
+# nothing, as when a machine's link is cut. The frame says Connected on the keep-alives alone,
+# not connected within 27 s of the silence with the reason, and Connected again; and a station
+# that takes the request and sends nothing never has the green tick over NOT CONNECTED. About
+# three minutes. Needs Playwright (set PLAYWRIGHT_CORE). Screenshots into target/shots-silent.
+# Not in `ci`.
+test-silent:
+    cd {{root}}/apps/studio && pnpm install --frozen-lockfile && pnpm build
+    node {{root}}/tests/screens/silent.mjs
+
+# The DJ's playlist in the studio app in a real browser against a stand-in station (1.4,
+# ADR-0304): the column beside the cart wall, its two dialogs, the Desk's two lines and the
+# status bar's item, F8, F9 and Shift F8 on every tab, a preparing window, a station older than
+# 1.4, a list changed by someone else; in Dark, Light and Night, at 1440 by 900 (100 and 120 %
+# text), 1280 by 600 and 2560 by 1440. It checks the screens, not the station; the stand-in's
+# answers are first checked against the station's own description (shapes.mjs). About six
+# minutes. Needs Playwright (set PLAYWRIGHT_CORE). Screenshots into OUT (target/shots-playlist
+# unless told). Not in `ci`.
+test-playlist-screens:
+    node {{root}}/tests/playlist/shapes.mjs
+    cd {{root}}/apps/studio && pnpm install --frozen-lockfile && pnpm build
+    node {{root}}/tests/playlist/shoot.mjs
+
+# Calendar files in the studio app in a real browser against a stand-in station (ADR-0281):
+# Subscribe…, Import a calendar…, and the Schedule toolbar held to one line with the legend
+# giving way before it wraps (issue 28). At 1440 by 900; `WIDTH=2560 HEIGHT=1440 TEXT=1.2 just
+# test-calendar` for the larger windows. Needs Playwright (set PLAYWRIGHT_CORE). Screenshots
+# into OUT (/tmp/weavesignal-calendar-shots unless told). Not in `ci`.
+test-calendar:
+    cd {{root}}/apps/studio && pnpm install --frozen-lockfile && pnpm build
+    node {{root}}/tests/newshow/calendar.mjs
+
 # The monitor link's page (ADR-0280) in a real browser against a stand-in station: each lamp
 # state, the counts on the station's clock and in their last seconds, Start listening off where
 # nothing can play, every press and what it sends, an ended key and a wrong secret; screenshots in Dark, Light and Night at 1440×900 and 390×844 into
@@ -344,6 +407,12 @@ test-not-set-up:
 # Every Rust dependency's licence is one an AGPL-3.0-only work can carry (deny.toml)
 licences:
     cargo deny check licenses
+
+# Known flaws in our dependencies (the RustSec database and npm's audit): any advisory not listed
+# with its reason in deny.toml or tests/advisories/pnpm-ignored.txt fails. Reads the network;
+# needs cargo-deny, pnpm 10 and jq. Not in `ci`; the release's gates run it.
+advisories:
+    {{root}}/tests/advisories/check.sh
 
 # Every file says its copyright and licence, in its header or in REUSE.toml (the REUSE
 # specification; the tool pinned, run through uv)
@@ -388,9 +457,15 @@ compose-check:
     # The stream watchdog (1.3.4): on unless LISTENERS_WATCHDOG=false, and the setting reaches the listener process's data
     cd {{root}}/deploy/compose && LISTENERS_WATCHDOG=false LIVEKIT_API_SECRET=check-only-check-only-check-only-0 CHAT_EMAIL_KEY=check-only-check-only-check-only-0 LISTENERS_SOURCE_PASSWORD=check-only POSTGRES_PASSWORD=check-only podman compose --env-file .env.example config --format json | python3 -I -c 'import json,sys; c=json.load(sys.stdin); d=json.loads(c["configs"]["playout"]["content"]); assert d["listeners"]["watchdog"] == {"enabled": False}, d["listeners"].get("watchdog"); print("compose-check: LISTENERS_WATCHDOG reaches the listener process")'
 
+# The Cloudron image copies its Liquidsoap from this tag (LIQUIDSOAP_IMAGE there), so build it first.
+# About 30 to 40 minutes the first time, then from the cache while PACKAGES_DATE holds.
+# Liquidsoap built from its source with no non-free part (deploy/images/liquidsoap)
+liquidsoap-image:
+    podman build -t {{liquidsoap_image}} {{root}}/deploy/images/liquidsoap
+
 # The server image the Compose bundle runs (the desk, the control plane and the chat)
 server-image:
-    podman build --build-arg BUILD={{desk_image}} -t {{server_image}} -f {{root}}/deploy/images/server/Containerfile {{root}}
+    podman build --build-arg BUILD={{desk_image}} --build-arg RUNTIME={{desk_spike_image}} -t {{server_image}} -f {{root}}/deploy/images/server/Containerfile {{root}}
 
 # Measured in M10 on a 32-core amd64 workstation: 41, 2 and 48 minutes. A native arm64 builder is the release route.
 # The server image for linux/arm64 under QEMU emulation, its two base images first
@@ -441,12 +516,24 @@ boot-check:
 public-check:
     {{root}}/tests/install/public-check.sh
 
+# TURN over TLS's certificate renewed unattended (weavesignal.sh --renew-turn --if-idle) against a
+# real LiveKit on loopback (28880 to 28882; WEAVESIGNAL_TURN_TEST_PORT moves them) and a stand-in
+# for what is on air: the certificate file swapped, a participant or a desk on air holding the
+# restart back, the new one then offered.
+turn-renew-check:
+    {{root}}/tests/install/turn-renew.sh
+
 # The listen-only route for a home network (lan.yaml, weavesignal.sh --lan; 1.3.1) and the installer's
 # provider and socket checks: the script with the engines and this machine's network cards stubbed,
 # the rendered bundle, then the Caddyfile run for real on 127.0.0.2 against stand-in backends.
 # Needs Podman and the Caddy image; WEAVESIGNAL_LAN_TEST_PORT sets the port base.
 lan-check:
     {{root}}/tests/install/lan-check.sh
+
+# The unattended run's memory verdicts on made-up samples: the listener process's own mark in the
+# 4-hour run (ADR-0306: 92 MiB or less, swap counted) and the 20 % rule everywhere else
+soak-rule-check:
+    python3 -I -B -W ignore::ResourceWarning {{root}}/tests/soak/memory_rule_test.py
 
 # The pinned tools the Tauri bundler downloads (deploy/desktop/tools.lock): checked, kept, and a
 # wrong checksum refused, with curl stubbed (no network)
@@ -552,7 +639,7 @@ test-db:
     podman rm -f {{test_prefix}}-pg >/dev/null 2>&1 || true
     podman run -d --rm --name {{test_prefix}}-pg -p 127.0.0.1:{{test_pg_port}}:5432 -e POSTGRES_PASSWORD=test-only -e POSTGRES_DB=weavesignal docker.io/library/postgres:18 >/dev/null
     for i in $(seq 1 60); do podman exec {{test_prefix}}-pg pg_isready -h 127.0.0.1 -U postgres -d weavesignal >/dev/null 2>&1 && break; sleep 0.5; done
-    status=0; WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-model -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test carts_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test retention_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test shows_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test consent_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test rtmp_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test schedule_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test staff_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test tokens_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test setup_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test steps_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test sources_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test monitor_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test monitor_api_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test rehearsal_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test rehearsal_columns_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test keys_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-chat --test chat_db -- --ignored || status=$?; podman rm -f {{test_prefix}}-pg >/dev/null; exit $status
+    status=0; WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-model -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test carts_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test playlists_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test retention_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test shows_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test consent_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test rtmp_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test schedule_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test staff_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test tokens_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test setup_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test steps_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test sources_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test monitor_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test monitor_api_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test rehearsal_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test rehearsal_columns_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test keys_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-chat --test chat_db -- --ignored || status=$?; podman rm -f {{test_prefix}}-pg >/dev/null; exit $status
 
 # Every gate, in order, on this machine (there is no hosted CI): host crates, licences, the
 # desk in its image, the Liquidsoap scripts, the migrations, the documentation, the stack
@@ -560,7 +647,7 @@ test-db:
 # Needs Podman, cargo-deny, pnpm 10, WebKitGTK 4.1, ffmpeg, tcpdump, jq, and the images (`just desk-image server-image`).
 # The desk image first, under this worktree's tag (ADR-0243): a gate that ran a stale image
 # (the default :m5, older than RTMP out) failed desk-check, or passed what it should not.
-ci: desk-image check openapi-check licences reuse-check desk-check liq-check test-db docs-build studio-check feed-test web-check wizard-check compose-check boot-check public-check lan-check tools-check quadlet-check test-room test-rehearsal test-contain test-churn test-empty test-quiet test-dump test-sources-probe test-playout test-feed test-onair test-keyed test-keyed-switch test-icecast-out test-watchdog test-carts test-edges test-relay-tls test-bundle test-no-stun test-install
+ci: desk-image liquidsoap-image check openapi-check licences reuse-check desk-check liq-check test-db docs-build studio-check feed-test web-check wizard-check compose-check boot-check public-check turn-renew-check lan-check tools-check soak-rule-check quadlet-check test-room test-rehearsal test-contain test-churn test-empty test-quiet test-dump test-sources-probe test-playout test-feed test-onair test-keyed test-keyed-switch test-icecast-out test-watchdog test-hold test-stall test-carts test-edges test-relay-tls test-bundle test-no-stun test-install
 
 # --- rtmp-out (ADR-0230) -------------------------------------------------------------------
 

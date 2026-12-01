@@ -365,6 +365,9 @@ pub struct StationSettings {
     /// admin; an account turned off or gone does not count either, and the first admin is the
     /// answer then too.
     pub evidence_viewer: Option<uuid::Uuid>,
+    /// The station's own words and phrases: a message with one is held for a moderator
+    /// ([`crate::rules::station_word`]). Admins, producers and presenters edit it in the studio
+    /// (Settings > Blocked words, 1.4), by a route of its own that changes nothing else here.
     pub blocked_words: Vec<String>,
     pub forbidden_names: Vec<String>,
 }
@@ -396,7 +399,9 @@ impl StationSettings {
                 "the accountable person is at most 200 characters and the contact 300".into(),
             );
         }
-        if self.blocked_words.len() > 2_000 || self.forbidden_names.len() > 2_000 {
+        if self.blocked_words.len() > crate::rules::MAX_STATION_WORDS
+            || self.forbidden_names.len() > 2_000
+        {
             return Err("at most 2,000 blocked words and 2,000 forbidden names".into());
         }
         Ok(())

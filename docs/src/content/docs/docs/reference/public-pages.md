@@ -192,6 +192,18 @@ Nothing about the caller leaves the station.
 It does not stop a determined attacker with fast hardware: 18 bits is a fraction of a second of native code.
 It raises the cost of a cheap scripted flood; the per-address and station-wide limits and the screener remain the defences behind it.
 
+## Callers signed in to the chat
+
+From 1.4, a caller who is signed in to the chat on the player page sends their chat session with the call (`chat_session` in `POST /api/v1/call-in`; ADR-0304).
+The call-in form says so while the station has a chat: *If you're signed in to the chat on this page, your call is checked against the chat's bans: the studio can see whether your chat account is banned.*
+
+- The control plane checks the session itself, against the chat's own table of sessions: it must be this station's, unexpired, and of an account that has not been erased. An account named by the page is never trusted.
+- If that account is banned in the chat now, the screener sees BANNED BEFORE on the caller, headed **Banned in the chat**, with the day the ban was made (in UTC) and the reason the moderator chose ([Screen callers](/docs/how-to/screen-callers/#pick-a-caller)). A time-out, or a ban that was lifted, does not show.
+- It only warns. The call is never refused for it, and the answer to the caller is the same whatever the check finds, a session that matches nothing included.
+- A caller who is not signed in is not matched.
+- Staff see the mark, as they see the rest of the screener. An API token's view of the studio leaves it out, even with `studio:read`.
+- What is kept: the day and the reason, beside the call, in the control plane's memory only. It is kept for as long as the call's own record is (at most a day) and is gone after a restart. The session itself is used once for the check and is never stored or logged, and nothing about the match is written to the database or the consent record. The station's retention presets therefore have nothing of it to sweep. An erased chat account can never be matched, because erasure deletes its sessions.
+
 ## TURN over TLS
 
 GrapheneOS's browser blocks WebRTC's UDP unless it is proxied (Vanadium patch 0102), so a guest there joins only through TURN over TLS (ADR-0059, ADR-0080, ADR-0106).

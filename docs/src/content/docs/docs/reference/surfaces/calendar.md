@@ -32,7 +32,7 @@ Not drawn on the tab: the app’s top bar, `studio.frame`, is above every tab.
 | **New keyed show** | from 1.3.2, for an admin or a producer on a station with keyed shows: New show with **Keyed show** ticked ([Keep a show for people with a key](/docs/how-to/keep-a-show-for-people-with-a-key/)). In a 1,440 px window the legend gives it the room and is drawn as its glyphs alone, each with its words in a tooltip |
 | **Import a calendar…** | for an admin or a producer: reads an `.ics` file into new shows (`calendar.import`) |
 | **Subscribe…** | the link to the schedule's calendar file (`calendar.subscribe`) |
-| the legend | Live, automation, a date from the show's rule, conflict (its tooltip says how a clash is drawn), aired |
+| the legend | Live, automation, a date from the show's rule, conflict (its tooltip says how a clash is drawn), aired. It gives way before the toolbar would take a second line: its words in full (*Automation fills the gaps*, *A date from the show's rule*, *Aired, frozen*), then shorter words (*Automation*, *From the rule*, *Aired*) with the full ones as each item's tooltip, then the glyphs alone. In a 1,440 px window at the usual text size it has had the shorter words since **Rota** joined the views in 1.2; the words in full return from about 1,480 px |
 
 **Import a calendar…** and **Subscribe…** are two buttons where the window has room for their words beside the legend (a toolbar 118 rem wide or more: a 1920 by 1080 window at the usual text size).
 In a narrower window they are the two entries of one menu, on the narrow **⋮** button that stands against **New show**, so the toolbar stays on one line at 1440 by 900.

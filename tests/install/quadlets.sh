@@ -175,7 +175,19 @@ for variant in loopback public phone gpu rehearsal upgrade; do
     [ -f "$units/$project-proxy.container" ] || { echo "the public station has no proxy unit" >&2; exit 1; }
     grep -q '^HealthCmd=test -s .*\.crt && test -s .*\.key' "$units/$project-proxy.container" || { echo "the proxy's health check is not the certificate and key" >&2; exit 1; }
     grep -q "$project-proxy.service" "$units/$project-livekit.container" || { echo "LiveKit's unit does not wait for the proxy" >&2; exit 1; }
+    # The opt-in renewal of TURN's certificate: a daily timer that only restarts an idle LiveKit
+    # with a newer certificate (weavesignal.sh --renew-turn --if-idle; tests/install/turn-renew.sh).
+    renew="$dir/out/systemd/user/$project-turn-renew"
+    [ -f "$renew.service" ] && [ -f "$renew.timer" ] || renew="$dir/out/systemd/$project-turn-renew"
+    grep -qxF "ExecStart=\"$root/deploy/compose/weavesignal.sh\" \"--renew-turn\" \"--if-idle\" \"--engine\" \"podman\" \"--project\" \"$project\" \"--env-file\" \"$dir/station.env\"" "$renew.service" \
+      || { echo "the renewal's unit does not run weavesignal.sh --renew-turn --if-idle for this station" >&2; cat "$renew.service" >&2; exit 1; }
+    grep -qx 'Type=oneshot' "$renew.service" && grep -qx 'OnCalendar=\*-\*-\* 04:30:00' "$renew.timer" && grep -qx 'WantedBy=timers.target' "$renew.timer" \
+      || { echo "the renewal's timer is not a daily one-shot" >&2; exit 1; }
+    ! grep -q "turn-renew" "$dir/out/systemd/"*.target 2>/dev/null || { echo "the renewal is switched on by the station's target: it is opt-in" >&2; exit 1; }
+    ! command -v systemd-analyze >/dev/null || systemd-analyze --user verify "$renew.service" "$renew.timer" > "$dir/verify.txt" 2>&1 \
+      || { echo "systemd refuses the renewal's units:" >&2; cat "$dir/verify.txt" >&2; exit 1; }
   else
+    ! find "$dir/out" -name '*turn-renew*' | grep -q . || { echo "a $variant station has a TURN renewal timer" >&2; exit 1; }
     grep -q "^Environment=WEAVESIGNAL_INGEST_BIND=127.0.0.1$" "$units/$project-ingest.container" || { echo "the loopback station's ingest is not on loopback" >&2; exit 1; }
     [ ! -f "$units/$project-proxy.container" ] || { echo "the loopback station has a proxy unit" >&2; exit 1; }
   fi

@@ -19,6 +19,7 @@ import { rehearsal } from './lib/rehearsal.svelte.ts';
 import {
   MOVE,
   REHEARSAL_CHIP,
+  REHEARSAL_PLAYLIST,
   REHEARSAL_OFF_WHY,
   assignSlots,
   asSource,
@@ -235,8 +236,10 @@ describe('where a key goes while the Desk tab shows the rehearsal desk', () => {
     { type: 'cart-key', slot: 1 }, { type: 'cart-cue', slot: 1 }, { type: 'cart-stop-last' }, { type: 'fade-all' }, { type: 'cart-move', dx: 1, dy: 0 }, { type: 'cart-enter' },
     { type: 'queue-move', delta: 1 }, { type: 'queue-jump', n: 1 }, { type: 'screen-talk', held: true }, { type: 'send' }, { type: 'back' }, { type: 'focus-name' }, { type: 'release-place' },
     { type: 'stations' }, { type: 'week', delta: 1 }, { type: 'today' }, { type: 'view', view: 'day' },
+    { type: 'playlist-next' }, { type: 'playlist-stop' }, { type: 'playlist-cue' },
   ] as Action[];
-  const TO_REHEARSAL = ['on', 'cue', 'mute', 'talk', 'cart'];
+  // From 1.4 with the playlist's three keys: the rehearsal has a mark of its own.
+  const TO_REHEARSAL = ['on', 'cue', 'mute', 'talk', 'cart', 'playlist-next', 'playlist-stop', 'playlist-cue'];
   const WINDOWS_OWN = ['tab', 'disarm', 'bank', 'escape', 'leave-field', 'influx', 'cart-move', 'queue-move', 'queue-jump', 'stations', 'week', 'today', 'view'];
 
   it('sends the strips’ keys and F1 to F6 to the rehearsal, keeps the window’s own, and swallows every key of the air', () => {
@@ -315,6 +318,89 @@ describe('the presses', () => {
     expect(sent).toHaveLength(before);
     expect(studio.note?.title).toBe('No cart here yet');
     expect(sent.every((x) => x.url === '/api/v1/rehearsal/commands')).toBe(true);
+  });
+
+  // ---- the playlist's keys at the rehearsal desk (1.4) ----
+  const row = (id: string, label: string) => ({ id, cart: `c-${id}`, label, detail: '', removed: false, missing: false, mode: 'one_shot' as const, duration_ms: 220_000 });
+  const LISTS = { version: 9, show: 'steeped', playlists: [{ id: 'pl-friday', show: 'steeped', name: 'Friday set', play_through: true, version: 4, changed_by: 'Eilidh Fraser-MacLeod', rows: [row('r1', 'Low Tide'), row('r2', 'Salt Road'), row('r3', 'Haul Away')] }], runs: [{ show: 'steeped', playlist: 'pl-friday', next: 'r3' }], max_rows: 200, max_lists: 20 };
+  /** The rehearsal's own mark is on Salt Road; the live mark (the listing's run) is on Haul Away. */
+  const MARK = { playlist: 'pl-friday', show: 'steeped', name: 'Friday set', play_through: true, state: 'waits_for_next' as const, next: 'r2', playing: null, held: null, played: [{ row: 'r1', started_ms: at(13, 50) }], last: null, skipped: [] };
+  const WITH_LIST = { ...OPEN, playlist: MARK, playlist_words: 'In rehearsal the list waits for Next.' } as RehearsalView;
+  const LIVE_ROUTES = ['/api/v1/carts/commands', '/api/v1/desk/commands', '/api/v1/playlists/run'];
+
+  it('F8, F9 and ⇧F8 go to the rehearsal’s route with the rehearsal’s own mark, and never to the live desk', async () => {
+    put(WITH_LIST);
+    // The station answers each press with the rehearsal's view, which the window then shows.
+    answer = { status: 200, body: WITH_LIST };
+    rdesk.playlists = LISTS as unknown as typeof rdesk.playlists;
+    // The live desk has the same list on it, with its own mark and a track playing: none of it is touched.
+    studio.view = { playlist: { version: 9, on_desk: { ...MARK, next: 'r3', playing: { row: 'r2', cart: 'c-r2', play: 7, started_ms: at(13, 54), ends_ms: at(13, 58), stopping: false } } } } as unknown as typeof studio.view;
+    await runRehearsal({ type: 'playlist-next' });
+    expect(sent.at(-1)).toEqual({ url: '/api/v1/rehearsal/commands', body: { op: 'playlist_next', expect: 'r2' } });
+    await runRehearsal({ type: 'playlist-cue' });
+    expect(sent.at(-1)).toEqual({ url: '/api/v1/rehearsal/commands', body: { op: 'playlist_cue' } });
+    rehearsal.view = { ...WITH_LIST, playlist: { ...MARK, next: 'r3', playing: { row: 'r2', cart: 'c-r2', play: 3, started_ms: at(13, 55), ends_ms: at(13, 58), stopping: false } } } as RehearsalView;
+    await runRehearsal({ type: 'playlist-stop' });
+    // The live view this window holds is as it was: its mark, and the track it plays.
+    expect(studio.view?.playlist?.on_desk).toMatchObject({ next: 'r3', playing: { row: 'r2', play: 7 } });
+    expect(sent.at(-1)).toEqual({ url: '/api/v1/rehearsal/commands', body: { op: 'playlist_stop' } });
+    expect(sent).toHaveLength(3);
+    expect(sent.every((x) => x.url === '/api/v1/rehearsal/commands')).toBe(true);
+    for (const live of LIVE_ROUTES) expect(sent.some((x) => x.url.startsWith(live)), live).toBe(false);
+  });
+
+  it('with nothing to act on they send nothing at all, to either desk, and say why', async () => {
+    // A station whose rehearsal studio has no playlist (older than 1.4): its view says nothing of one.
+    put(OPEN);
+    for (const type of ['playlist-next', 'playlist-stop', 'playlist-cue'] as const) await runRehearsal({ type });
+    expect(studio.note).toMatchObject(REHEARSAL_PLAYLIST.older);
+    // No list on the show's desk or the station's.
+    put({ ...OPEN, playlist: null } as RehearsalView);
+    await runRehearsal({ type: 'playlist-next' });
+    expect(studio.note).toMatchObject(REHEARSAL_PLAYLIST.none('Steeped'));
+    // Nothing playing to stop; and the end of the list.
+    put(WITH_LIST);
+    await runRehearsal({ type: 'playlist-stop' });
+    expect(studio.note).toMatchObject(REHEARSAL_PLAYLIST.idle('Friday set'));
+    put({ ...WITH_LIST, playlist: { ...MARK, state: 'ended', next: null } } as RehearsalView);
+    await runRehearsal({ type: 'playlist-next' });
+    await runRehearsal({ type: 'playlist-cue' });
+    expect(studio.note).toMatchObject(REHEARSAL_PLAYLIST.ended('Friday set'));
+    expect(sent).toHaveLength(0);
+  });
+
+  it('a window that only watches a rehearsal sends none of them', async () => {
+    put({ ...WITH_LIST, session: { ...OPEN.session!, show: 'the-morning-kettle', show_name: 'The Morning Kettle', opened_by: 'Kirsty' } } as RehearsalView);
+    for (const type of ['playlist-next', 'playlist-stop', 'playlist-cue'] as const) await runRehearsal({ type });
+    expect(sent).toHaveLength(0);
+  });
+
+  it('the two lines stand under the rehearsal’s carts, from the rehearsal’s own mark, and say what Cue’s second press does', () => {
+    put({ ...WITH_LIST, playlist: { ...MARK, next: 'r3', playing: { row: 'r2', cart: 'c-r2', play: 3, started_ms: at(13, 54), ends_ms: at(13, 56, 12), stopping: false } } } as RehearsalView);
+    rdesk.playlists = LISTS as unknown as typeof rdesk.playlists;
+    const body = render(RehearsalDesk).body;
+    const carts = body.slice(body.indexOf('data-panel="rehearsal.carts"'));
+    const end = carts.indexOf('</section>');
+    const at2 = carts.indexOf('data-panel="rehearsal.playlist"');
+    expect(at2).toBeGreaterThan(-1);
+    expect(at2).toBeLessThan(end);
+    const t = carts.slice(at2, end).replace(/<!--.*?-->/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    expect(t).toMatch(/Friday set Waits for Next 2 Salt Road −1:12 Next F8 3 Haul Away 3:40/);
+    expect(t).toMatch(/F9 stops the track · ⇧F8 cues the next one; again takes every cued cart here out/);
+    // The live desk's panel is not drawn here, and nothing borrows the air's marks.
+    expect(body).not.toContain('data-panel="desk.playlist"');
+    expect(carts.slice(at2, end)).toContain('The live list does not move.');
+    expect(PANELS['rehearsal.playlist']).toBeTruthy();
+    // Nothing playing: the station's own sentence stands on the first line.
+    put(WITH_LIST);
+    rdesk.playlists = LISTS as unknown as typeof rdesk.playlists;
+    const quiet = render(RehearsalDesk).body;
+    expect(quiet.slice(quiet.indexOf('data-panel="rehearsal.playlist"')).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')).toMatch(/In rehearsal the list waits for Next\. Next F8 2 Salt Road/);
+    // With no list to rehearse, and at an older station, nothing is drawn.
+    put({ ...OPEN, playlist: null } as RehearsalView);
+    expect(render(RehearsalDesk).body).not.toContain('data-panel="rehearsal.playlist"');
+    put(OPEN);
+    expect(render(RehearsalDesk).body).not.toContain('data-panel="rehearsal.playlist"');
   });
 
   it('send nothing for another show’s rehearsal, and a 403 makes the screen read-only', async () => {

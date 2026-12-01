@@ -52,6 +52,8 @@ Open is also refused with 403 to someone without rights over the show, and with 
 | `window` | The handover window of the session's show, when it has one, as the live desk's post line reads it, so the rehearsal says *On air at 14:05: move by then*. |
 | `carts_sounding` | Each cart sounding at the rehearsal desk, with its `label`, `mode`, `cue`, `elapsed_ms`, `remaining_ms`, `loop` and `stopping`. |
 | `max_people` | The most people the room takes (`rehearsal.max_people`, 6). |
+| `playlist` | The rehearsed show's playlist (1.4), or null with no session or no list on the desk: the list the live desk would play for that show, with the rehearsal's own mark, in the shape of the studio view's `playlist.on_desk` ([Playlists](/docs/reference/playlists/)). Its `state` is `waits_for_next` or `ended`, never `plays_through` or `held`. |
+| `playlist_words` | While a playlist is shown: *In rehearsal the list waits for Next.* (play-through does not run in rehearsal). |
 | `may_run` | Whether the person asking may run the open session (1.3.1): whoever may change its show's step. False with no session open. It is the asker's own, in every answer and event, so a window need not guess from the show's rights or wait for a 403. |
 
 ### Taking one person out (1.3.1)
@@ -70,6 +72,7 @@ These are the only requests `POST /api/v1/rehearsal/commands` takes; any other `
 - `{op: "cart_fire", cart, cue?}`: the cart comes from the rehearsed show's banks or the station's.
 - `{op: "cart_stop", cart}`.
 - `{op: "cart_stop_all", cue?}`.
+- `{op: "playlist_next", expect?}`, `{op: "playlist_stop"}`, `{op: "playlist_cue"}` (1.4): the rehearsed show's playlist on the rehearsal's own mark, which starts at the live mark and ends with the session. The live mark never moves and nothing reaches the per-play log ([Playlists](/docs/reference/playlists/)).
 
 ## Bookings
 

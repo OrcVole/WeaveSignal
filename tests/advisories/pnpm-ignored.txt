@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 The WeaveSignal contributors
+#
+# npm advisories `just advisories` lets pass, one a line: FOLDER ADVISORY why. Any other advisory
+# in the lockfiles of docs, apps/studio or apps/web fails the recipe. Established 2026-11-30.
+
+# astro 7.4.2 in the website's build only (fixed in 7.4.5): script injection through a tag name
+# chosen at render time. The site is built from the repository's own files and served as files;
+# nothing a visitor sends is rendered by Astro.
+docs GHSA-mh32-jxcr-mh9f static site built from our own files
+# astro 7.4.2 (fixed in 7.4.7): the image endpoint of @astrojs/node reads files beside the output
+# folder. That adapter is not installed and no server of Astro's runs.
+docs GHSA-r3h5-4585-7x3w @astrojs/node is not used; the site is static

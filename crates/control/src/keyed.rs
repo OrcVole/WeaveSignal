@@ -10,7 +10,10 @@
 //! after it `keys.window_tail_s` plus the desk's profanity delay (the desk sends playout what it
 //! took that long ago, so the show's last words reach playout after its scheduled end). A
 //! keyed show that overruns its slot is not followed: what the desk sends after the end and the
-//! tail is the next show's, and public.
+//! tail is the next show's, and public. When a window runs out at its scheduled end while the
+//! station is live and someone is on air at the desk, the studio is warned (`keyed.overrun`),
+//! unless another show's slot starts then (ADR-0306 point 5: a real overrun there goes
+//! unwarned); no gate changes for it.
 //!
 //! **The driver** ([`Driver`]) runs a few times a second. While any margined window holds the
 //! clock it keeps playout's public gate shut (`keyed.window on`; the spike's gate), writing the
@@ -37,6 +40,7 @@ use weavesignal_keyed::{Segment, Shut};
 use weavesignal_model::StationId;
 use weavesignal_model::listener_keys_db as db;
 
+use crate::desk::StationMode;
 use crate::hub::{Hub, now_ms};
 use crate::playout::PlayoutClient;
 use crate::studio::Tone;
@@ -54,6 +58,25 @@ const RELOAD_MS: i64 = 2_000;
 /// whole-window token can cover (an episode lasts at most a day) and its margins.
 pub const REVOKED_FOR_MS: i64 = 2 * 86_400_000;
 
+/// An HLS file of the desk's programme (a media playlist or a segment) written longer ago than
+/// this is served by no route, public or keyed (ADR-0306 O4). A file is judged by the time it
+/// was last written. The station keeps the shut times it judges a file by for a day after they
+/// end ([`BEHIND_MS`]; the windows are read by episode start, so they alone do not cover it),
+/// so an older file could hold a keyed show the station no longer knows of. The code allows
+/// such files where a desk keeps running with video on while its picture has stopped being
+/// written (a writer that hangs, a picture thread that died): read in the code, not seen. A
+/// stopped desk serves nothing (video is off without its status), and a desk empties its HLS
+/// folder when its video starts. Half the day leaves room for any HLS lag; a live stream never
+/// needs a file this old. The desk's start-up files
+/// ([`weavesignal_keyed::hls_start_up`]) carry no programme and are not judged by age.
+pub const JUDGED_FOR_MS: i64 = BEHIND_MS / 2;
+
+/// Whether an HLS programme file written at `written_ms` is too old for the station to judge at
+/// `now` (see [`JUDGED_FOR_MS`]): refused, as a file that may hold a keyed show is.
+pub fn too_old_to_judge(written_ms: i64, now: i64) -> bool {
+    now.saturating_sub(written_ms) > JUDGED_FOR_MS
+}
+
 /// What now playing says while a keyed show's window is open and the show's name cannot be read.
 const UNNAMED_SHOW: &str = "A show for people with a key";
 
@@ -63,6 +86,14 @@ pub struct Window {
     pub show: Uuid,
     pub start_ms: i64,
     pub end_ms: i64,
+    /// The window ends because the show opens to everyone then (its rule's `opens_at`, at or
+    /// before the episode's end): planned, so the desk is neither counted down to it nor warned.
+    pub to_opening: bool,
+    /// Another show's episode starts as this window ends (at or before its end, and on after it):
+    /// someone on air at the desk then is likely that show's presenter, so the end is not warned
+    /// of (ADR-0306 point 5). The desk still counts down to it, and a real overrun of the keyed
+    /// show there goes unwarned.
+    pub handed_on: bool,
 }
 
 /// The margins around every window.
@@ -94,7 +125,9 @@ impl Window {
 
 /// The keyed windows of these episodes (`(start_ms, end_ms, show)`) under these rules: an
 /// episode whose show's rule is `key` is keyed from its start to its end, or to the show's
-/// `opens_at` when that is sooner (from then it is public). Sorted by start.
+/// `opens_at` when that is sooner (from then it is public). Sorted by start. `episodes` is the
+/// whole schedule around now, public shows' too: a window is [`Window::handed_on`] when another
+/// show's episode starts as it ends.
 pub fn windows_of(episodes: &[(i64, i64, Uuid)], access: &[db::Access]) -> Vec<Window> {
     let mut out: Vec<Window> = episodes
         .iter()
@@ -103,14 +136,17 @@ pub fn windows_of(episodes: &[(i64, i64, Uuid)], access: &[db::Access]) -> Vec<W
             if a.rule != "key" {
                 return None;
             }
-            let end = match a.opens_at_ms {
-                Some(at) => end.min(at),
-                None => end,
-            };
+            let opening = a.opens_at_ms.filter(|&at| at <= end);
+            let end = opening.unwrap_or(end);
+            let handed_on = episodes
+                .iter()
+                .any(|&(s, e, other)| other != show && start < s && s <= end && e > end);
             (end > start).then_some(Window {
                 show,
                 start_ms: start,
                 end_ms: end,
+                to_opening: opening.is_some(),
+                handed_on,
             })
         })
         .collect();
@@ -434,6 +470,54 @@ pub async fn read_revoked(
     Ok(rows.into_iter().map(|(id,)| id.to_string()).collect())
 }
 
+// ---- a keyed show that overruns ----
+
+/// A window that ran out longer ago than this is old news: a control plane that comes back
+/// after a show has ended says nothing about it.
+const OVERRUN_RECENT_MS: i64 = 60_000;
+
+/// The scheduled end the desk counts down to while `show`'s window is open at `now`, if what
+/// the desk sends after it is public by surprise. `None` when the window ends because the show
+/// opens to everyone, when another keyed window keeps the gate shut straight after it, and when
+/// `show` has no window open.
+fn warn_end(windows: &[Window], m: &Margins, show: Uuid, now: i64) -> Option<i64> {
+    let w = windows
+        .iter()
+        .filter(|w| w.show == show && w.shut_at(m, now))
+        .max_by_key(|w| w.end_ms)?;
+    let followed = windows
+        .iter()
+        .any(|n| n.end_ms > w.end_ms && n.shut_from(m) <= w.shut_until(m));
+    (!w.to_opening && !followed).then_some(w.end_ms)
+}
+
+/// For a gate that opens at `now`: the show and scheduled end of the keyed time that has just
+/// run out, if it ran out at its slot's end. `gone` are the shows whose shut time closes now.
+/// `None` for a planned opening, for a window that is no longer on the schedule (the show was
+/// made public, or the episode removed, which somebody chose), for one that ran out a while
+/// ago, and for one another show's slot starts at (ADR-0306 point 5: whoever is on air then is
+/// taken to be that show's; a real overrun there goes unwarned).
+fn ran_out(windows: &[Window], m: &Margins, gone: &[Uuid], now: i64) -> Option<(Uuid, i64)> {
+    let last = windows
+        .iter()
+        .filter(|w| w.shut_until(m) <= now && now - w.shut_until(m) < OVERRUN_RECENT_MS)
+        .max_by_key(|w| w.end_ms)?;
+    (!last.to_opening && !last.handed_on && gone.contains(&last.show))
+        .then_some((last.show, last.end_ms))
+}
+
+/// Whether to warn that `ended` ran out with the studio still on air: the station is live,
+/// someone is on air at the desk, and this window has not been warned of already (a tail that
+/// grows can open a window again for a moment).
+fn warns_of_overrun(
+    ended: (Uuid, i64),
+    mode: Option<StationMode>,
+    someone_on_air: bool,
+    told: Option<(Uuid, i64)>,
+) -> bool {
+    mode == Some(StationMode::Live) && someone_on_air && told != Some(ended)
+}
+
 // ---- the driver ----
 
 /// The file beside playout's socket that says where the window stands, for a playout that
@@ -448,10 +532,14 @@ fn write_window_file(path: &Path, on: bool) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
-/// How far behind playout a listener of the listener process is: icecast.server sends each new
-/// listener the last 12 s or so and then keeps them that far behind, plus the feed's cushion
-/// (measured by the keyed stack test, 2026-11-23: a key holder heard the show about 13 s after
-/// playout played it).
+/// How far behind playout a listener of the listener process is, at most: icecast.server holds
+/// each mount about 12 s (its source input's pre-buffer), plus the feed's cushion. Measured by the
+/// keyed stack tests: 13 s on Liquidsoap 2.5.0-rc1 (2026-11-23). Liquidsoap 2.5.0-rc2 skipped the
+/// pre-buffer (the 10.9 s first read there was the feed's backlog, since fixed); our engine image
+/// restores it (deploy/images/liquidsoap/patches/0002), and test-hold keeps each mount between 8 and
+/// 25 s (12.5-13.9 s, 2026-11-30). A key holder is dropped only after this, so they hear their show to
+/// its end; it does not have to be exact, as nothing of the next show reaches them meanwhile
+/// (the keyed feed is silenced while they are served, see `Driver::tick`).
 pub const MOUNT_LAG_MS: i64 = 13_000;
 /// The listener process's keyed mounts go down this long after a show's shut time ends, so its
 /// key holders hear the show to its end before they are dropped.
@@ -486,6 +574,8 @@ struct Run {
     /// When to take the keyed mounts down, and when to put them up.
     drops: Vec<(i64, bool)>,
     alarm: bool,
+    /// The window last warned of as overrun: its show and scheduled end.
+    overrun_told: Option<(Uuid, i64)>,
     /// The keyed show now playing names, with its name (looked up once per show).
     named: Option<(Uuid, String)>,
 }
@@ -508,6 +598,7 @@ fn on_air_view(
 ) -> crate::studio::KeyedOnAir {
     crate::studio::KeyedOnAir {
         show,
+        end_ms: None,
         kept: no_problem && (away || told_shut),
         confirmed: !away,
         public_hears: if away {
@@ -600,17 +691,26 @@ impl Driver {
             self.live.open_interval(*s, now);
             tracing::info!(show = %s, "keyed shows: a keyed show's window opens");
         }
-        // A change of keyed show (the next one's margins begin while the last one's run): the
-        // keyed feed is silent until the last one's listeners have been dropped.
-        if !newly.is_empty() && run.open.iter().any(|s| !newly.contains(s)) {
-            let last_end = self
-                .live
-                .windows()
-                .iter()
-                .filter(|w| run.open.contains(&w.show) && w.shut_at(&m, now))
-                .map(|w| w.end_ms + m.tail_ms)
-                .max()
-                .unwrap_or(now);
+        // A change of keyed show: the next one's margins begin while the last one's listeners are
+        // still served (`Live::serving`: its shut time and the time they take to hear it out),
+        // not only while its shut time runs (1.4). The keyed feed is silent until they have been
+        // dropped, so nothing of the next show reaches them, however far behind playout the
+        // listener process runs and however short the gap between the two windows (until 1.4 a
+        // next show starting a few seconds after the last one's tail reached its holders).
+        let still_served = self
+            .live
+            .windows()
+            .iter()
+            .filter(|w| {
+                !newly.contains(&w.show)
+                    && w.shut_from(&m) <= now
+                    && now < w.shut_until(&m) + DROP_AFTER_MS + DOWN_MS
+            })
+            .map(|w| w.shut_until(&m))
+            .max();
+        if !newly.is_empty()
+            && let Some(last_end) = still_served
+        {
             let secs = ((last_end - now + DROP_AFTER_MS + DOWN_MS + 1_000) as f64 / 1000.0)
                 .clamp(1.0, 60.0);
             match self.playout.command(&format!("keyed.mute {secs:.1}")).await {
@@ -643,6 +743,14 @@ impl Driver {
             run.drops.push((now + DROP_AFTER_MS + DOWN_MS, true));
             tracing::info!(show = %s, "keyed shows: a keyed show's window closes");
         }
+        // The gate opens: if a keyed slot has just run out with the studio still on air, say so.
+        // A warning only; the gate does as the schedule says.
+        if want.is_empty()
+            && !gone.is_empty()
+            && let Some(ended) = ran_out(&self.live.windows(), &m, &gone, now)
+        {
+            self.warn_overrun(run, ended).await;
+        }
         run.open = want;
 
         // The keyed mounts down and up, in order.
@@ -663,6 +771,38 @@ impl Driver {
                 }
             }
         }
+    }
+
+    /// Warn the studio, once for this window, that a keyed slot ran out while the station is
+    /// live and someone is on air at the desk.
+    async fn warn_overrun(&self, run: &mut Run, ended: (Uuid, i64)) {
+        let Some((mode, on_air)) = self.hub.upgrade().map(|hub| {
+            (
+                hub.read_studio(|s| s.station_mode()),
+                hub.desk_status()
+                    .is_some_and(|d| d.people.iter().any(|p| p.on_air)),
+            )
+        }) else {
+            return;
+        };
+        if !warns_of_overrun(ended, mode, on_air, run.overrun_told) {
+            return;
+        }
+        run.overrun_told = Some(ended);
+        let name = self
+            .name_of(run, Some(ended.0))
+            .await
+            .map_or_else(|| UNNAMED_SHOW.to_owned(), |(_, name)| name);
+        tracing::warn!(show = %ended.0, "keyed shows: the window ran out with the studio on air");
+        self.notice(
+            Tone::Warning,
+            "keyed.overrun",
+            "Keyed time is over and the studio is on air",
+            format!(
+                "{name}'s slot has ended, so the studio is no longer kept from the public. \
+                 If {name} is still going, end it now, or lengthen the episode on the Schedule tab."
+            ),
+        );
     }
 
     /// The keyed show's name for now playing: from the database once per show, and a generic
@@ -751,8 +891,14 @@ impl Driver {
             },
         };
         // The desk's Playout panel: which keyed show, and whether the public is kept from it.
-        let on_air = show.map(|show| {
-            on_air_view(
+        let on_air = show.map(|show| crate::studio::KeyedOnAir {
+            end_ms: warn_end(
+                &self.live.windows(),
+                &self.live.margins(),
+                show,
+                now_ms() as i64,
+            ),
+            ..on_air_view(
                 show,
                 problem.is_none(),
                 away,
@@ -836,15 +982,20 @@ mod tests {
         assert_eq!(
             w,
             vec![
+                // b's public slot starts as a's ends: handed on (1.4, ADR-0306 point 5).
                 Window {
                     show: a,
                     start_ms: 100_000,
-                    end_ms: 200_000
+                    end_ms: 200_000,
+                    to_opening: false,
+                    handed_on: true,
                 },
                 Window {
                     show: c,
                     start_ms: 300_000,
-                    end_ms: 350_000
+                    end_ms: 350_000,
+                    to_opening: true,
+                    handed_on: false,
                 },
             ],
             "b is public; c opens at 350 s, so its second episode is public"
@@ -860,6 +1011,8 @@ mod tests {
                 show: a,
                 start_ms: 100_000,
                 end_ms: 200_000,
+                to_opening: false,
+                handed_on: false,
             }],
             0,
         );
@@ -880,6 +1033,20 @@ mod tests {
     }
 
     #[test]
+    fn a_file_older_than_half_the_day_of_shut_times_kept_is_too_old_to_judge() {
+        assert_eq!(BEHIND_MS, 86_400_000, "a day of shut times is kept");
+        let now = 10 * 86_400_000;
+        assert!(!too_old_to_judge(now - 12 * 3_600_000, now));
+        assert!(too_old_to_judge(now - 12 * 3_600_000 - 1, now));
+        assert!(too_old_to_judge(now - 25 * 3_600_000, now));
+        assert!(
+            !too_old_to_judge(now + 5_000, now),
+            "a clock a moment ahead"
+        );
+        assert!(too_old_to_judge(i64::MIN, now));
+    }
+
+    #[test]
     fn key_holders_are_served_to_the_end_and_no_new_stream_starts_while_two_shows_are() {
         let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let live = Live::new(M);
@@ -889,11 +1056,15 @@ mod tests {
                     show: a,
                     start_ms: 100_000,
                     end_ms: 200_000,
+                    to_opening: false,
+                    handed_on: false,
                 },
                 Window {
                     show: b,
                     start_ms: 200_000,
                     end_ms: 300_000,
+                    to_opening: false,
+                    handed_on: false,
                 },
             ],
             0,
@@ -928,11 +1099,15 @@ mod tests {
                     show: a,
                     start_ms: 100_000,
                     end_ms: 200_000,
+                    to_opening: false,
+                    handed_on: false,
                 },
                 Window {
                     show: b,
                     start_ms: 300_000,
                     end_ms: 400_000,
+                    to_opening: false,
+                    handed_on: false,
                 },
             ],
             0,
@@ -963,5 +1138,142 @@ mod tests {
         // is claimed about what is heard.
         let v = on_air_view(show, true, false, false, Some("fallback".into()));
         assert!(!v.kept && v.confirmed && v.public_hears.is_none());
+    }
+
+    fn window(show: u128, start_ms: i64, end_ms: i64) -> Window {
+        Window {
+            show: Uuid::from_u128(show),
+            start_ms,
+            end_ms,
+            to_opening: false,
+            handed_on: false,
+        }
+    }
+
+    #[test]
+    fn a_show_that_opens_to_everyone_at_or_before_its_end_is_planned_to() {
+        let a = Uuid::from_u128(1);
+        let planned = |opens_at| {
+            windows_of(
+                &[(100_000, 200_000, a)],
+                &[access(a, "key", Some(opens_at))],
+            )
+            .first()
+            .map(|w| (w.end_ms, w.to_opening))
+        };
+        assert_eq!(planned(150_000), Some((150_000, true)));
+        assert_eq!(planned(200_000), Some((200_000, true)), "at the end");
+        assert_eq!(planned(250_000), Some((200_000, false)), "after the end");
+        assert_eq!(planned(100_000), None, "open before it starts");
+    }
+
+    #[test]
+    fn the_desk_counts_down_to_a_scheduled_end_that_nothing_follows() {
+        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let one = [window(1, 100_000, 200_000)];
+        assert_eq!(warn_end(&one, &M, a, 150_000), Some(200_000));
+        assert_eq!(warn_end(&one, &M, a, 204_999), Some(200_000), "the tail");
+        assert_eq!(warn_end(&one, &M, a, 205_000), None, "closed");
+        assert_eq!(warn_end(&one, &M, b, 150_000), None, "another show");
+        // Another keyed show whose lead begins before this one's tail ends: the gate stays shut.
+        let followed = [window(1, 100_000, 200_000), window(2, 208_000, 300_000)];
+        assert_eq!(warn_end(&followed, &M, a, 150_000), None);
+        assert_eq!(warn_end(&followed, &M, b, 250_000), Some(300_000));
+        // A gap: the public hears the desk between the two.
+        let apart = [window(1, 100_000, 200_000), window(2, 208_001, 300_000)];
+        assert_eq!(warn_end(&apart, &M, a, 150_000), Some(200_000));
+        // Two episodes of one show, back to back.
+        let twice = [window(1, 100_000, 200_000), window(1, 200_000, 300_000)];
+        assert_eq!(warn_end(&twice, &M, a, 150_000), None);
+        assert_eq!(warn_end(&twice, &M, a, 198_000), Some(300_000));
+        // A planned opening is not counted down to.
+        let opening = [Window {
+            to_opening: true,
+            handed_on: false,
+            ..window(1, 100_000, 200_000)
+        }];
+        assert_eq!(warn_end(&opening, &M, a, 150_000), None);
+    }
+
+    // ADR-0306 point 5: another show's slot starting as the keyed one ends gives no end warning,
+    // and the countdown stays. Before the fix `ran_out` warned here, so this fails there.
+    #[test]
+    fn no_end_warning_when_another_shows_slot_starts_as_the_keyed_one_ends() {
+        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let keyed = [access(a, "key", None)];
+        // A public show straight after: no warning, but the countdown.
+        let next = windows_of(&[(100_000, 200_000, a), (200_000, 300_000, b)], &keyed);
+        assert_eq!(ran_out(&next, &M, &[a], 205_000), None);
+        assert_eq!(
+            warn_end(&next, &M, a, 150_000),
+            Some(200_000),
+            "the countdown stays"
+        );
+        // One that starts before the keyed slot ends (they overlap) counts too.
+        let overlap = windows_of(&[(100_000, 200_000, a), (190_000, 300_000, b)], &keyed);
+        assert_eq!(ran_out(&overlap, &M, &[a], 205_000), None);
+        // A gap before the next show, a show that ends with the keyed one, and one that began
+        // before the keyed show and runs on: the end is warned of, as before.
+        for eps in [
+            [(100_000, 200_000, a), (200_001, 300_000, b)],
+            [(100_000, 200_000, a), (150_000, 200_000, b)],
+            [(100_000, 200_000, a), (50_000, 300_000, b)],
+        ] {
+            let w = windows_of(&eps, &keyed);
+            assert_eq!(
+                ran_out(&w, &M, &[a], 205_000),
+                Some((a, 200_000)),
+                "{eps:?}"
+            );
+        }
+        // The keyed show's own next episode is the gate staying shut, as before.
+        let twice = windows_of(&[(100_000, 200_000, a), (200_000, 300_000, a)], &keyed);
+        assert_eq!(warn_end(&twice, &M, a, 150_000), None);
+    }
+
+    #[test]
+    fn a_slot_has_run_out_only_when_the_gate_opens_at_its_scheduled_end() {
+        let a = Uuid::from_u128(1);
+        let one = [window(1, 100_000, 200_000)];
+        assert_eq!(ran_out(&one, &M, &[a], 205_000), Some((a, 200_000)));
+        assert_eq!(ran_out(&one, &M, &[], 205_000), None, "nothing closes");
+        assert_eq!(
+            ran_out(&one, &M, &[a], 205_000 + OVERRUN_RECENT_MS),
+            None,
+            "old news"
+        );
+        // Removed from the schedule, or made public: somebody chose that.
+        assert_eq!(ran_out(&[], &M, &[a], 205_000), None);
+        // Shut still (the window moved later): not run out.
+        assert_eq!(ran_out(&one, &M, &[a], 204_999), None);
+        let opening = [Window {
+            to_opening: true,
+            handed_on: false,
+            ..window(1, 100_000, 200_000)
+        }];
+        assert_eq!(ran_out(&opening, &M, &[a], 205_000), None, "planned");
+    }
+
+    #[test]
+    fn the_overrun_is_warned_of_once_and_only_with_the_studio_live_and_on_air() {
+        let ended = (Uuid::from_u128(1), 200_000);
+        let live = Some(StationMode::Live);
+        assert!(warns_of_overrun(ended, live, true, None));
+        assert!(!warns_of_overrun(ended, live, false, None), "nobody on air");
+        assert!(!warns_of_overrun(
+            ended,
+            Some(StationMode::Auto),
+            true,
+            None
+        ));
+        assert!(!warns_of_overrun(ended, None, true, None), "mode not read");
+        assert!(!warns_of_overrun(ended, live, true, Some(ended)), "told");
+        // The same show's next window is another one.
+        assert!(warns_of_overrun(
+            ended,
+            live,
+            true,
+            Some((ended.0, 100_000))
+        ));
     }
 }

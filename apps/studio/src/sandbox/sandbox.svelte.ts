@@ -15,6 +15,7 @@ import { Sound, type Hear } from './sound.ts';
 import { PREPARING_REFUSAL } from '../lib/prepare.ts';
 import { rungFor, scenarioFor, type Lever } from './scenarios/index.ts';
 import { cartChange, isCartChange, isUpload, type Decoded } from './cartEdit.ts';
+import { PlaylistRefusal } from './playlists.ts';
 import pack from '../../../../assets/carts-demo/carts.json';
 
 const catalogue: Catalogue = catalogueFrom(pack as { banks: Record<string, string>; carts: PackCart[] });
@@ -24,6 +25,14 @@ export const scenario = scenarioFor(hash);
 /** The page opened on a scenario's own hash, so its start card is up (not the chooser). */
 export const opened = hash !== '' && rungFor(hash) === null;
 export const station = new Station(Date.now(), catalogue, scenario);
+// A sample playlist for the show (1.4): its own bank's carts in key order. It is not put on the
+// desk: nothing goes on the desk by itself, here or on a real station. Playlist… on the Carts
+// tab has it.
+{
+  const show = station.view(Date.now()).step?.show?.slug ?? null;
+  const own = catalogue.carts.filter((c) => (c.show ?? null) === show && show !== null).sort((a, b) => a.bank - b.bank || a.slot - b.slot);
+  if (show && own.length) station.playlists.seed('Morning running order', show, own.map((c) => c.id));
+}
 // For the browser tests (tests/sandbox/) and the curious: the simulated station.
 (globalThis as { __kettle?: Station }).__kettle = station;
 
@@ -190,7 +199,11 @@ export const sandboxFetch: typeof fetch = async (input, init) => {
     init?.signal?.addEventListener('abort', () => streams.delete(me));
     return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
   }
-  if (method === 'GET' && path === '/api/v1/carts') return json(200, catalogueFor(catalogue, url.searchParams.get('show') || null));
+  if (method === 'GET' && path === '/api/v1/carts') {
+    // With how many playlists hold each cart (1.4), for the removal's question.
+    const cat = catalogueFor(catalogue, url.searchParams.get('show') || null);
+    return json(200, { ...cat, carts: cat.carts.map((c) => ({ ...c, playlists: station.playlists.uses(c.id) })) });
+  }
   if (isCartChange(method, path)) {
     // The cart wall changed from the page (1.2.1), on the catalogue the page holds. A sound is
     // decoded here and never sent anywhere; it is gone when the page is reloaded.
@@ -212,8 +225,43 @@ export const sandboxFetch: typeof fetch = async (input, init) => {
       }
     }
     const a = cartChange(catalogue, method, path, url.searchParams, fields, decoded, (owner) => catalogueFor(catalogue, owner));
-    if (a.status < 300) push();
+    if (a.status < 300) {
+      // A cart a playlist holds may have gone or changed: the lists are read again (1.4).
+      station.playlists.version += 1;
+      push();
+    }
     return json(a.status, a.body);
+  }
+  // The playlists (1.4): the lists, which is on a desk, and its mark, kept in the page.
+  if (path === '/api/v1/playlists' || path.startsWith('/api/v1/playlists/')) {
+    try {
+      const by = ME.account?.name ?? 'The station key';
+      const onAir = station.view(now).step?.show?.slug ?? null;
+      if (method === 'GET' && path === '/api/v1/playlists') return json(200, station.playlists.catalogueFor(url.searchParams.get('show') || null));
+      const b = (method === 'GET' || method === 'DELETE' ? {} : await body(init)) as Record<string, unknown>;
+      let answer: unknown;
+      if (method === 'POST' && path === '/api/v1/playlists') {
+        answer = station.playlists.make(b, by);
+        push();
+        return json(201, answer);
+      }
+      if (method === 'PUT' && path === '/api/v1/playlists/run') {
+        // The desk of the station and of the show on air are live: a preparing window leaves them be.
+        const owner = typeof b.show === 'string' && b.show ? b.show : null;
+        if (ME.preparing && (owner === null || owner === onAir)) return json(409, { error: PREPARING_REFUSAL });
+        answer = station.playlists.run(b);
+      } else {
+        const id = decodeURIComponent(path.slice('/api/v1/playlists/'.length));
+        if (method === 'PUT') answer = station.playlists.save(id, b, by);
+        else if (method === 'DELETE') answer = station.playlists.remove(id, Number(url.searchParams.get('version')));
+        else return json(405, { error: 'no such method' });
+      }
+      push();
+      return json(200, answer);
+    } catch (e) {
+      if (e instanceof PlaylistRefusal) return json(e.status, { error: e.message });
+      return json(400, { error: e instanceof Error ? e.message : String(e) });
+    }
   }
   if (method === 'GET' && path === '/api/v1/sessions/me') return json(200, ME);
   if (method === 'PUT' && path === '/api/v1/sessions/me/mode') {

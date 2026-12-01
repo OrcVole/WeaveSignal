@@ -68,6 +68,16 @@ loginctl enable-linger
 The last line keeps your user's services running after you log out and starts them at boot.
 Playout's and the listener process's units bind-mount the Liquidsoap scripts (`playout/`) and the default loop (`assets/default-loop/`) from the repository you generated from, so keep it in place.
 
+## Renew TURN's certificate
+
+On a public station LiveKit reads TURN over TLS's certificate once, when it starts, and the proxy renews it by itself ([Renewal](/docs/how-to/publish-with-compose/#renewal)). From 1.4.0 the generator also writes a daily timer that has LiveKit read each new one. It is off until you turn it on:
+
+```sh
+systemctl --user enable --now weavesignal-turn-renew.timer
+```
+
+The timer runs `weavesignal.sh --renew-turn --if-idle`, which restarts LiveKit's unit only when the certificate is newer than LiveKit's start, nobody is in a room, the desk is not on air, no show is on air by the schedule and nobody at the desk is on air (from 1.4: a quiet host in their own studio counts); `journalctl --user -u weavesignal-turn-renew.service` shows what each run found. It restarts that unit alone (a plain `systemctl --user restart weavesignal-livekit.service` would restart the desk and the ingest with it, as they require it). It needs `python3`, and calls the repository's script with the settings file you generated from, so keep both in place.
+
 ## Change something
 
 Change the settings file, generate again, copy the units again, and run `systemctl --user daemon-reload` and `systemctl --user restart weavesignal.target`.
@@ -78,7 +88,8 @@ Run `generate.sh` with `--create-secrets` again only if a secret changed.
 
 ```sh
 systemctl --user disable --now weavesignal.target
-rm ~/.config/containers/systemd/weavesignal-* ~/.config/systemd/user/weavesignal.target
+systemctl --user disable --now weavesignal-turn-renew.timer   # a public station, if you turned it on
+rm ~/.config/containers/systemd/weavesignal-* ~/.config/systemd/user/weavesignal.target ~/.config/systemd/user/weavesignal-turn-renew.*
 systemctl --user daemon-reload
 ```
 

@@ -14,7 +14,7 @@ Read the first section before you look for a button: some of what you may expect
 ## What the studio app does not do yet
 
 - **There is no upload into the schedule.** The Schedule tab plans shows and episodes and shows the hours automation fills, but it does not take a sound file.
-- **An episode holds no file.** An episode's **Kind** can say **Pre-recorded**, but that is a label for the schedule and the cards: playout does not play a recording for it, and **Open the recording** in the episode editor is not built.
+- **An episode holds no file.** An episode's **Kind** can say **Pre-recorded**, but that is only a label (the studio's schedule shows it, and the API gives it): playout does not play a recording for it, and **Open the recording** in the episode editor is not built.
 - **The music library has no screen.** Automation's library and its hour clocks are reached through the station's API only. The Schedule tab shows their result: select an automation block to see the tracks planned for those hours, and **Another track…** swaps one for another track already in the library.
 
 What does exist:

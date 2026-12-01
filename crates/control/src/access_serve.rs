@@ -156,6 +156,11 @@ async fn keyed_hls(
     // The desk's start-up files carry no programme and are written once, as its HLS starts: not
     // judged by when (1.3.4; `weavesignal_keyed::hls_start_up`). Everything else is.
     if !weavesignal_keyed::hls_start_up(&path) {
+        // Too old to judge (ADR-0306 O4): it may hold another keyed show the station no longer
+        // knows of.
+        if crate::keyed::too_old_to_judge(written, crate::hub::now_ms() as i64) {
+            return problem(StatusCode::NOT_FOUND, "no such file");
+        }
         match rt.live.classify(written) {
             Segment::Public => {}
             Segment::Keyed(s) if s == show => {}

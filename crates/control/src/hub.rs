@@ -133,10 +133,12 @@ fn identities(reply: &str) -> Vec<String> {
 }
 
 pub(crate) struct Inner {
-    studio: Studio,
+    pub(crate) studio: Studio,
     desk: Option<DeskStatus>,
     desk_error: Option<String>,
     pub(crate) carts: CartWall,
+    /// The DJ's playlists (1.4), beside the wall whose carts their rows are.
+    pub(crate) playlists: crate::playlists::PlaylistBook,
 }
 
 pub struct Hub {
@@ -170,6 +172,10 @@ pub struct Hub {
     /// Who was on air, kept across a restart of the live desk, and who a restart took off and
     /// is still to be put back (1.3: guests and invitations arrive standing by).
     air_kept: Mutex<(crate::air_kept::AirKept, Vec<String>)>,
+    /// The playlists' one gate (1.4): every save, every change of what is on a desk, and every
+    /// start a list makes is made behind it, one at a time, so two presses of Next, or a press
+    /// and play-through, never both start a row.
+    pub(crate) playlist_gate: tokio::sync::Mutex<()>,
 }
 
 /// A Dump the desk took: when, and how much of the programme listeners lost.
@@ -217,6 +223,7 @@ impl Hub {
                 desk: None,
                 desk_error: error.clone(),
                 carts: CartWall::with_desk_error(error),
+                playlists: Default::default(),
             }),
             tx,
             onair: std::sync::OnceLock::new(),
@@ -227,6 +234,7 @@ impl Hub {
             phone: std::sync::OnceLock::new(),
             rehearsal: std::sync::OnceLock::new(),
             air_kept: Mutex::new(Default::default()),
+            playlist_gate: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -253,6 +261,10 @@ impl Hub {
             now_ms(),
         );
         v.carts = inner.carts.view();
+        v.playlist = inner.playlists.view(
+            inner.studio.step_show().map(|s| s.slug.as_str()),
+            &inner.carts,
+        );
         self.tx.send_if_modified(|old| {
             // The clock alone is no change: the app runs its own between views.
             v.now_ms = old.now_ms;
@@ -364,6 +376,8 @@ impl Hub {
                 if self.take_carts(c.as_ref()) {
                     self.read_plays().await;
                 }
+                // A playlist's row gone from the desk with no end read holds the list (1.4).
+                self.playlist_lost_end();
             }
             None => {
                 let error = self
@@ -600,9 +614,15 @@ impl Hub {
 
     /// The station's mode (ADR-0045) from the playout settings: into the studio view (for
     /// ADR-0183's AUTO lamp) and to the desk (for the video's sound, ADR-0172).
+    ///
+    /// Handing the air to automation stops a playlist playing on by itself (ADR-0304 point 9).
     pub async fn set_mode(&self, mode: StationMode) {
+        let was = self.read_studio(|s| s.station_mode());
         self.with_studio_if(|s| s.set_station_mode(mode));
         self.sync_desk_mode().await;
+        if mode == StationMode::Auto && was != Some(StationMode::Auto) {
+            self.playlist_to_automation().await;
+        }
     }
 
     /// Tell the desk the station's mode when its last status says another. Called every few

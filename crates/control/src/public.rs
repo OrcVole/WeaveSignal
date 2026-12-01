@@ -8,7 +8,7 @@
 //! |---|---|---|
 //! | `GET /api/v1/player` | anyone | the station, the show, the stream, whether call-in is open, and the consent words with their version |
 //! | `GET /api/v1/call-in/challenge` | a listener | a proof-of-work challenge for the next call ([`crate::challenge`]) |
-//! | `POST /api/v1/call-in` | a listener | name, topic, consent and the answered challenge: the consent is logged, then a caller's room token and pass |
+//! | `POST /api/v1/call-in` | a listener | name, topic, consent and the answered challenge (and their chat session, if signed in to the chat, for the screener's BANNED BEFORE, ADR-0304): the consent is logged, then a caller's room token and pass |
 //! | `GET /api/v1/pass` | a pass | what the pass is for: role, name, station, expiry (the join page) |
 //! | `POST /api/v1/pass/token` | a pass | a fresh room token for the pass's identity: joining, and rejoining within the held 5 min |
 //! | `GET /api/v1/pass/events` | a pass | that person's own state as server-sent events ([`MeState`]) |
@@ -650,6 +650,14 @@ pub async fn hls_file(
         return keyed_now();
     }
     match read_hls(&state, &path).await {
+        // A programme file older than the shut times the station keeps cannot be judged, and
+        // may hold a keyed show: no route serves it (ADR-0306 O4).
+        Some((_, written))
+            if !start_up
+                && crate::keyed::too_old_to_judge(written, crate::hub::now_ms() as i64) =>
+        {
+            problem(StatusCode::NOT_FOUND, "no such file".to_owned())
+        }
         Some((_, written))
             if !start_up && live.classify(written) != weavesignal_keyed::Segment::Public =>
         {
@@ -747,6 +755,7 @@ fn with_steering(bytes: Vec<u8>, line: &str) -> Vec<u8> {
 
 // ---- call-in ----
 
+// No `Debug`: the request carries the caller's chat session, which is never printed or logged.
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CallInRequest {
@@ -757,6 +766,33 @@ pub struct CallInRequest {
     /// The answered challenge ([`crate::challenge`]); needed unless `join.challenge_bits` is 0.
     #[serde(default)]
     pub challenge: Option<crate::challenge::Answer>,
+    /// The caller's chat session, when they are signed in to the chat on the player page (1.4,
+    /// ADR-0304): the station checks that chat account against the chat's bans, and the
+    /// screener sees BANNED BEFORE if it is banned. It never refuses a call, and the answer is
+    /// the same either way. Left out, or not a session of this station's chat: not matched.
+    #[serde(default)]
+    #[schema(write_only)]
+    pub chat_session: Option<String>,
+}
+
+/// Look the caller's chat session up in the chat's bans and, when the account is banned, mark
+/// the caller for the screener (ADR-0304). Every outcome is silent to the caller: no session,
+/// a session of the wrong shape, an unknown or expired one, no database, a database error.
+/// The session is never logged, kept or passed on. Public for the database tests
+/// (`tests/consent_db.rs`); the call-in route is its only caller.
+pub async fn check_chat_ban(state: &AppState, identity: &str, session: Option<&str>) {
+    let (Some(session), Some(pool)) = (session, &state.db) else {
+        return;
+    };
+    match weavesignal_model::chat::ban_for_session(pool, state.station.id, session).await {
+        Ok(Some(ban)) => {
+            let ban = crate::studio::Ban::from_chat(&ban);
+            state.hub.with_studio(|s, _| s.chat_ban(identity, ban));
+        }
+        Ok(None) => {}
+        // The error is sqlx's, which never holds the bound values.
+        Err(e) => tracing::warn!(error = %e, "call-in: cannot check the chat's bans"),
+    }
 }
 
 /// What a person gets to join: a room token, its pass, and the one track to listen to.
@@ -981,7 +1017,7 @@ async fn rehearsal_pass(state: &AppState, c: &PassClaims) -> Result<RehearsalPas
     operation_id = "public_call_in",
     tag = "public",
     summary = "Call the studio",
-    description = "A listener's call from the player page, with their consent to record (the words from `GET /api/v1/player`) and the answered challenge. Answers with a pass and a room token for the caller's booth. 409 (`field` `consent`) when the words have changed since the page loaded; 429 over the per-address limit.",
+    description = "A listener's call from the player page, with their consent to record (the words from `GET /api/v1/player`) and the answered challenge. A listener signed in to the chat on the player page also sends `chat_session`: the station checks that chat account against the chat's bans and, if it is banned, the screener sees BANNED BEFORE with the ban's day and reason (ADR-0304); the answer is the same either way, and the call is never refused for it. Answers with a pass and a room token for the caller's booth. 409 (`field` `consent`) when the words have changed since the page loaded; 429 over the per-address limit.",
     request_body = CallInRequest,
     responses(
         (status = 201, description = "The pass and the token.", body = Joined),
@@ -1092,6 +1128,8 @@ pub async fn call_in(
     {
         return r;
     }
+    // Only once the call is going ahead, and whatever it finds the answer is the same.
+    check_chat_ban(&state, &identity, req.chat_session.as_deref()).await;
     tracing::info!(caller = %identity, "call-in: caller token issued");
     joined(&state, &claims, pass)
 }

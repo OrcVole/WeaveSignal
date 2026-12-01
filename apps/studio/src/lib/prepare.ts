@@ -130,6 +130,10 @@ const AIR: Record<Action['type'], 'air' | 'free' | ((a: never) => boolean)> = {
   'cart-cue': 'air',
   'cart-stop-last': 'air',
   'fade-all': 'air',
+  // the playlist on the desk (1.4): words of the carts' commands, cue included, as `cart-cue` is
+  'playlist-next': 'air',
+  'playlist-stop': 'air',
+  'playlist-cue': 'air',
   'cart-enter': 'air',
   'cart-move': 'free',
   // the screener's callers

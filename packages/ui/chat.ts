@@ -53,11 +53,17 @@
 // GET  /api/v1/chat/mod/accounts/{id}    → AccountDetail: the last 50 messages, restrictions, statements
 // GET  /api/v1/chat/mod/avatars/{id}     any uploaded picture, a held one included (staff only)
 // ---- station admin (admin bearer) ----
-// GET  /api/v1/chat/admin/settings       → StationChatSettings;  PUT the same shape
+// GET  /api/v1/chat/admin/settings       → StationChatSettings;  PUT the same shape. A PUT that
+//                                        leaves out `blocked_words` keeps the stored list (1.4);
+//                                        `[]` clears it
 // GET  /api/v1/chat/admin/accounts/{id}/export → the account's data as JSON (a download)
 // POST /api/v1/chat/admin/accounts/{id}/erase  → 200 {erased: true, messages: n}
 // GET  /api/v1/chat/admin/holds          → {holds: EvidenceHold[]}
 // GET  /api/v1/chat/admin/risk-assessment → text/markdown: a template to start from
+// ---- the blocked words (1.4): a staff session with the admin, producer or presenter role, or
+//      the station key; a screener gets 403 ----
+// GET  /api/v1/chat/blocked-words        → BlockedWords: the list and nothing else of the settings
+// POST /api/v1/chat/blocked-words        BlockedWordsChange → BlockedWordsChanged
 
 export type Standing = 'member' | 'trusted' | 'moderator' | 'staff';
 export type AccountKind = 'email' | 'guest' | 'staff';
@@ -456,6 +462,33 @@ export interface StationChatSettings {
   guests: boolean;
   blocked_words: string[];
   forbidden_names: string[];
+}
+
+/** `GET /api/v1/chat/blocked-words` (1.4): the station's blocked words alone, for an admin, a
+ *  producer or a presenter (a staff session, or the station key); a screener gets 403. Tidied
+ *  (lower case, one space between words), without repeats, in alphabetical order. */
+export interface BlockedWords {
+  words: string[];
+  /** The most entries the list holds (2,000). */
+  limit: number;
+  /** The longest entry the route adds, in characters (100). */
+  entry_chars: number;
+}
+
+/** `POST /api/v1/chat/blocked-words`: what an editor changed since it read the list, never the
+ *  list itself, so two editors at once both keep their words. `remove` is taken out of the list
+ *  as it stands and `add` put in; an entry sent in neither is left as it is. The answer is
+ *  `BlockedWordsChanged`; 422 with `error` when an added entry has no letter or digit (it would
+ *  hold too much), is longer than `entry_chars`, or the list would pass `limit`. */
+export interface BlockedWordsChange {
+  add?: string[];
+  remove?: string[];
+}
+
+export interface BlockedWordsChanged extends BlockedWords {
+  /** Entries that were not in the list and now are, and the other way. */
+  added: number;
+  removed: number;
 }
 
 // ---- pure helpers both pages use ----

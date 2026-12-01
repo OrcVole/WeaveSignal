@@ -234,14 +234,24 @@ pub fn facts_from(show: Option<&Show>, on_air: bool, next: Option<(&Show, i64)>)
 
 // ---- reading the schedule, and keeping the studio in line ----
 
+/// The show the schedule has on air at `now_s`: the episode whose air window holds that second
+/// (the step's rule, and the playlists' for play-through, 1.4).
+pub(crate) async fn show_on_air(
+    pool: &sqlx::PgPool,
+    station: weavesignal_model::StationId,
+    now_s: i64,
+) -> Result<Option<Show>, sqlx::Error> {
+    let eps = shows::episodes_between(pool, station, now_s - 36 * 3600, now_s + 1).await?;
+    Ok(shows::on_air_at(&eps, now_s).map(|(show, _, _)| show.clone()))
+}
+
 async fn read(
     pool: &sqlx::PgPool,
     station: weavesignal_model::StationId,
 ) -> Result<StepFacts, sqlx::Error> {
     let now_s = jiff::Timestamp::now().as_second();
-    let eps = shows::episodes_between(pool, station, now_s - 36 * 3600, now_s + 1).await?;
-    let (show, on_air) = match shows::on_air_at(&eps, now_s) {
-        Some((show, _, _)) => (Some(show.clone()), true),
+    let (show, on_air) = match show_on_air(pool, station, now_s).await? {
+        Some(show) => (Some(show), true),
         None => (
             shows::last_started(pool, station, now_s)
                 .await?

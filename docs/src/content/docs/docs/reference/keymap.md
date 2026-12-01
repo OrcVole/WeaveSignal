@@ -19,7 +19,7 @@ Release 1.1 changes four keys (ADR-0289, issue 9): `⌃R` pressed twice restarts
 ## The rules
 
 1. **Two layers.**
-   Global keys (`⌃` chords, `F1` to `F7`, `Del Del`, `Esc`) fire on every tab.
+   Global keys (`⌃` chords, `F1` to `F9`, `Del Del`, `Esc`) fire on every tab.
    Unmodified letters, digits, arrows and `⇧` with a letter fire only on their own tab.
 2. **Text fields own the unmodified keys.**
    While a text field has focus, single keys, `⇧` letters, the function keys and two-press keys never fire, and nor do `⌃D ⌃D` and `⌃F1`–`⌃F5`.
@@ -55,7 +55,10 @@ Release 1.1 changes four keys (ADR-0289, issue 9): `⌃R` pressed twice restarts
 | `⌃R ⌃R` | restart playout: the first press says what the second does, the second (within 3 s) asks playout to shut down and its supervisor starts it again; listeners hear the fallback for a few seconds ([When the lamp says PLAYOUT DOWN](/docs/how-to/playout-down/)) | from 1.1 (a note only before) |
 | `⌃⇧E` | end the show (also the stage's **End show** button): a dialog, `⏎` to confirm and `Esc` to keep going; everyone off air, carts faded, then automation ([End the show](/docs/how-to/end-the-show/)) | from 1.0.2 (a note only before) |
 | `⌃⇧S` | open the **Stations** list ([Work with several stations](/docs/how-to/work-with-several-stations/)); it never switches by itself, and does nothing from a text field (ADR-0287) | from 1.0.5, the desktop app |
-| `F8` to `F12` | reserved: the app does nothing with them | — |
+| `F8` | the playlist on the desk: play its NEXT track; the track of the list that plays fades out over 300 ms as the new one starts (ADR-0304). No confirming, as firing a cart needs none. With the Desk tab on the rehearsal studio: the same in the rehearsal, on the rehearsal's own mark, never on air | from 1.4 |
+| `F9` | stop the track the playlist is playing, with a 300 ms fade; the mark stays and nothing else starts. A cart fired by its own key is stopped by that key. At the rehearsal desk: the rehearsal's track | from 1.4 |
+| `⇧F8` | cue the playlist's NEXT track in your headphones only; again takes it out. The mark does not move. At the rehearsal desk the second press takes every cued cart there out of the cue | from 1.4 |
+| `F10` to `F12` | reserved: the app does nothing with them (desktops and browsers use them) | — |
 
 ## Desk tab
 
@@ -90,7 +93,7 @@ A tab's key keeps its number at every step.
 
 | Key | Solo | Guests | Callers | Full |
 |---|---|---|---|---|
-| `⌃1` `⌃3` `⌃5`, `F1`–`F6`, `⌃R ⌃R`, `⌃⇧E`, `Esc` | as above | as above | as above | as above |
+| `⌃1` `⌃3` `⌃5`, `F1`–`F6`, `F8`, `F9`, `⇧F8`, `⌃R ⌃R`, `⌃⇧E`, `Esc` | as above | as above | as above | as above |
 | `1` `Q` `Z` (your own strip) | as above | as above | as above | as above |
 | `A` (talk on your own strip) | nothing | as above | as above | as above |
 | the other strips' keys | nothing: the slots are empty | slots 2 and 3 | and slot 4 | and slot 5 |

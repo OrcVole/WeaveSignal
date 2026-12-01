@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: 2026 The WeaveSignal contributors
 #
 # The cart wall's stack test: the desk (a release build in the desk image, its profanity delay
-# at 3 s), Liquidsoap 2.5.0-rc1 (playout and icecast.server) and a throwaway PostgreSQL 18 on
+# at 3 s), Liquidsoap 2.5.0-rc2 (playout and icecast.server) and a throwaway PostgreSQL 18 on
 # loopback, the control plane (a release build, which is also the media worker) with the demo
 # pack as its banks; then crates/control/tests/carts_stack.rs fires carts over HTTP and finds
 # them in the listener stream. Carts sound in the desk (ADR-0117). No LiveKit and nobody in
@@ -21,7 +21,7 @@ LISTENERS_PORT=${LISTENERS_PORT:-31812}
 FEED_PORT=${FEED_PORT:-31815}
 SRT_PORT=${SRT_PORT:-31913}
 PG_PORT=${PG_PORT:-31433}
-LIQ_IMAGE=${LIQ_IMAGE:-docker.io/savonet/liquidsoap:v2.5.0-rc1}
+LIQ_IMAGE=${LIQ_IMAGE:-localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3}
 PG_IMAGE=${PG_IMAGE:-docker.io/library/postgres:18}
 DESK_IMAGE=${DESK_IMAGE:-${WEAVESIGNAL_DESK_IMAGE:-localhost/weavesignal-desk-dev:current}}
 DELAY_MS=${DELAY_MS:-3000}

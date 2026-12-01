@@ -25,6 +25,10 @@ Automation's clock hours use the same zone. The grid shows it in the toolbar, an
 
 Change the zone later only if you must. Shows' rules and clock hours are stored on the wall clock with no zone, so after a change each airs at the same hour in the new zone, which is a different moment. Settings warns you before you select **Change time zone**.
 
+From 1.4, when the zone chosen differs from `publishing.zone` in the settings file (`PUBLISHING_ZONE` on the install routes), Settings offers **Use the station file’s value**, with the file's zone named on the button and the same warning beside it.
+Pressing it is a change of zone like any other: the file's zone is saved as the station's choice, so a later edit of the settings file never moves the schedule by itself.
+`GET /api/v1/playout/zone` gives the file's zone as `settings_value`.
+
 ## Make a show
 
 ![New show, part 2, When it airs: the questions on the left, and on the right the sentence, the small months and the next dates.](../../../../assets/screens/how-to-schedule-the-week-new-show.png)
@@ -124,6 +128,7 @@ Each field says where its value comes from:
 
 Guests are always the episode's own.
 **Kind** is **Live** or **Pre-recorded** (ADR-0188); it is the episode's own, and every episode is live until you mark it. It is kept in the schedule and frozen with the episode when it airs.
+It is a label only: the station [plays no recording](/docs/how-to/put-a-file-in-the-schedule/#what-the-studio-app-does-not-do-yet) for a pre-recorded episode yet.
 **Save episode** sends only what changed.
 The date and time are the one field it does not save: a move is saved as you make it.
 A title, guest or host name that holds characters the card fonts cannot draw is refused with the field named, and nothing is saved (ADR-0176).

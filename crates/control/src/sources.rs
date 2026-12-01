@@ -24,6 +24,16 @@
 //! the same tile, STANDBY, post, grace, LINK LOST and monitor link. A pull is never a test, and
 //! when its door closes it is closed, not made a test.
 //!
+//! **A pull's SRT passphrase** (1.4, ADR-0298, migration 0074) is typed in the pasted address
+//! (`passphrase=`, and `pbkeylen=` 16, 24 or 32 if the partner gave one), as partners send it. It
+//! is taken out of the address before anything keeps it ([`check_pull_url`]), checked (10 to 79
+//! bytes, SRT's limits; given once), and sealed under a key derived from the token key with the
+//! key's row id and key id as associated data, as RTMP stream keys are. No answer, log line, event
+//! or error holds it: the studio sees only that one is kept (`pull_passphrase`), or that it can no
+//! longer be read (`PullDetails::passphrase`). The ingest is handed it in the internal `config`
+//! route's pull job, whose `Debug` leaves it out. The address cannot be changed in place: staff
+//! end the key and pull again, and renewing a key carries the passphrase over, sealed afresh.
+//!
 //! **Secrets.** A key's secret is derived under the token key from its id and a salt
 //! ([`ApiKey::show_key_secret`]); the monitor link's is kept as a keyed hash. Both are shown once,
 //! in the reply that makes the key, and no route shows either again. The SRT listener needs the
@@ -507,6 +517,11 @@ pub struct PullDetails {
     /// `http` (Icecast or any HTTP audio), `hls` (a playlist) or `srt` (the station calls an
     /// SRT listener).
     pub kind: weavesignal_model::pull::PullKind,
+    /// For an SRT pull (1.4): `kept` when the station keeps a passphrase for it, `unreadable`
+    /// when it keeps one it can no longer open (the token key changed: end the key and pull again
+    /// with the passphrase); absent when there is none. The passphrase itself is never shown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passphrase: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Serialize, utoipa::ToSchema)]
@@ -559,9 +574,10 @@ pub struct NewKey {
     /// `pull`: the station opens the stream at `url` itself while the slot's door is open.
     pub hint: String,
     /// For `pull` only: `http://` or `https://` (Icecast or any HTTP audio), a playlist ending
-    /// `.m3u8` (HLS), or `srt://host:port` with any `streamid=` (the station is the caller). No
-    /// user name, password or SRT passphrase. An address inside the station's own network is
-    /// refused unless the installation allows it.
+    /// `.m3u8` (HLS), or `srt://host:port` with any `streamid=` (the station is the caller), and
+    /// from 1.4 a `passphrase=` (and `pbkeylen=`) the listener needs, which is taken out and sealed.
+    /// No user name or password. An address inside the station's own network is refused unless
+    /// the installation allows it.
     #[serde(default)]
     pub url: Option<String>,
 }
@@ -599,6 +615,7 @@ fn details(
     key_id: &str,
     secret: Option<&str>,
     pull_url: Option<&str>,
+    passphrase: Option<&'static str>,
 ) -> Details {
     let host = url::Url::parse(&state.join.stream_url)
         .ok()
@@ -630,6 +647,7 @@ fn details(
             url: u.to_owned(),
             kind: weavesignal_model::pull::parse_pull_url(u, true)
                 .map_or(weavesignal_model::pull::PullKind::Http, |t| t.kind),
+            passphrase,
         }),
         whip: WhipDetails {
             port: whip,
@@ -642,8 +660,14 @@ fn details(
 
 fn as_text(label: &str, show: &str, d: &Details, monitor: &str) -> String {
     if let Some(p) = &d.pull {
+        // The address is the one kept, without its passphrase; the passphrase is never written.
+        let pass = if p.passphrase.is_some() {
+            " with the passphrase it was given"
+        } else {
+            ""
+        };
         return format!(
-            "{label}'s monitor link for {show}\n\nThe station opens {} itself while the show's slot is open (from before its time), and the source stands by on the desk until its time.\n\nMonitor link secret: {monitor}\n\nOpen the monitor link to hear the station's return.\n",
+            "{label}'s monitor link for {show}\n\nThe station opens {}{pass} itself while the show's slot is open (from before its time), and the source stands by on the desk until its time.\n\nMonitor link secret: {monitor}\n\nOpen the monitor link to hear the station's return.\n",
             p.url
         );
     }
@@ -686,19 +710,75 @@ fn as_text(label: &str, show: &str, d: &Details, monitor: &str) -> String {
     )
 }
 
+/// A pull's address as it is kept, and the SRT passphrase taken out of it (1.4), if one was
+/// typed. `Debug` never shows the passphrase.
+pub struct CheckedPull {
+    /// The normalised address without any `passphrase=`.
+    pub url: String,
+    pub passphrase: Option<String>,
+}
+
+impl std::fmt::Debug for CheckedPull {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CheckedPull")
+            .field("url", &self.url)
+            .field("passphrase", &self.passphrase.as_ref().map(|_| "(kept)"))
+            .finish()
+    }
+}
+
+/// SRT's limits on a passphrase, in bytes (`SRTO_PASSPHRASE`).
+pub const PASSPHRASE_BYTES: std::ops::RangeInclusive<usize> = 10..=79;
+
+/// The SRT passphrase and key length typed in an address (1.4), checked: given at most once,
+/// 10 to 79 bytes, no control characters; `pbkeylen` 16, 24 or 32 when given. No error repeats
+/// the passphrase.
+pub fn srt_passphrase(t: &weavesignal_model::pull::PullTarget) -> Result<Option<String>, String> {
+    let given = t.query_values("passphrase");
+    if given.len() > 1 {
+        return Err("give the SRT passphrase once in the address".into());
+    }
+    if let Some(len) = t.query_value("pbkeylen")
+        && !matches!(len.as_str(), "16" | "24" | "32")
+    {
+        return Err("`pbkeylen` is 16, 24 or 32 (AES-128, AES-192 or AES-256)".into());
+    }
+    let Some(pass) = given.into_iter().next() else {
+        return Ok(None);
+    };
+    // An `&` typed inside the passphrase splits it: its tail would stay in the address the
+    // station keeps and shows (review N2). The words never repeat any of it.
+    if t.has_bare_pair() {
+        return Err(
+            "the address has a part with no `=` after the passphrase, so the passphrase may hold an `&`: write each `&` in it as `%26` (and each `%` as `%25`)".into(),
+        );
+    }
+    if !PASSPHRASE_BYTES.contains(&pass.len()) {
+        return Err(format!(
+            "an SRT passphrase is 10 to 79 characters (this one is {})",
+            pass.chars().count()
+        ));
+    }
+    if pass.chars().any(char::is_control) {
+        return Err("an SRT passphrase has no control characters".into());
+    }
+    Ok(Some(pass))
+}
+
 /// A pull's address, checked to be saved: the parse ([`weavesignal_model::pull`]; `http`,
-/// `https` and `srt`), what this release cannot keep (an SRT passphrase), then the name resolved and every address it gave checked against the
-/// station's own network (`allow_private` lets those through). The normalised address, or the
+/// `https` and `srt`), an SRT passphrase taken out and checked (1.4), then the name resolved and
+/// every address it gave checked against the station's own network (`allow_private` lets those
+/// through). The normalised address without the passphrase, with the passphrase apart, or the
 /// 422 that says what is wrong.
-pub async fn check_pull_url(raw: &str, allow_private: bool) -> Result<String, Response> {
+pub async fn check_pull_url(raw: &str, allow_private: bool) -> Result<CheckedPull, Response> {
     use weavesignal_model::pull::{PullKind, check_resolved, parse_pull_url};
     let bad = |detail: String| field_problem("url", detail);
     let t = parse_pull_url(raw, allow_private).map_err(|e| bad(e.to_string()))?;
-    if t.kind == PullKind::Srt && t.query_value("passphrase").is_some() {
-        return Err(bad(
-            "an SRT passphrase cannot be kept yet: pull from a listener without one, or have the host send to the station with a show key instead".into(),
-        ));
-    }
+    let passphrase = if t.kind == PullKind::Srt {
+        srt_passphrase(&t).map_err(bad)?
+    } else {
+        None
+    };
     if t.kind == PullKind::Srt
         && t.query_value("mode")
             .is_some_and(|m| !matches!(m.as_str(), "caller" | "client"))
@@ -722,7 +802,71 @@ pub async fn check_pull_url(raw: &str, allow_private: bool) -> Result<String, Re
         }
     };
     check_resolved(&addrs, allow_private).map_err(|e| bad(e.to_string()))?;
-    Ok(t.url)
+    let url = if t.kind == PullKind::Srt {
+        t.url_without("passphrase")
+    } else {
+        t.url
+    };
+    Ok(CheckedPull { url, passphrase })
+}
+
+// ---- a pull's passphrase, sealed (1.4) ----
+
+const PASS_AAD: &[u8] = b"weavesignal pull passphrase ";
+
+fn pass_aead(key: &ApiKey) -> ring::aead::LessSafeKey {
+    use ring::aead::{CHACHA20_POLY1305, LessSafeKey, UnboundKey};
+    LessSafeKey::new(
+        UnboundKey::new(&CHACHA20_POLY1305, &key.pull_pass_key()).expect("a 32-byte key"),
+    )
+}
+
+fn pass_aad(id: Uuid, key_id: &str) -> Vec<u8> {
+    let mut v = PASS_AAD.to_vec();
+    v.extend_from_slice(id.as_bytes());
+    v.extend_from_slice(key_id.as_bytes());
+    v
+}
+
+/// Seal a pull's passphrase for the key row `id` with key id `key_id`: its nonce and sealed form.
+pub fn seal_pass(key: &ApiKey, id: Uuid, key_id: &str, pass: &str) -> ([u8; 12], Vec<u8>) {
+    use ring::aead::{Aad, Nonce};
+    let nonce: [u8; 12] = random();
+    let mut data = pass.as_bytes().to_vec();
+    pass_aead(key)
+        .seal_in_place_append_tag(
+            Nonce::assume_unique_for_key(nonce),
+            Aad::from(pass_aad(id, key_id)),
+            &mut data,
+        )
+        .expect("sealing a short passphrase");
+    (nonce, data)
+}
+
+/// Open a key's sealed passphrase; `None` when it has none or it was sealed under another token
+/// key or for another key.
+pub fn open_pass(key: &ApiKey, k: &ShowKey) -> Option<String> {
+    use ring::aead::{Aad, Nonce};
+    let p = k.pull_pass.as_ref()?;
+    let nonce: [u8; 12] = p.nonce.as_slice().try_into().ok()?;
+    let mut data = p.sealed.clone();
+    let plain = pass_aead(key)
+        .open_in_place(
+            Nonce::assume_unique_for_key(nonce),
+            Aad::from(pass_aad(k.id, &k.key_id)),
+            &mut data,
+        )
+        .ok()?;
+    String::from_utf8(plain.to_vec()).ok()
+}
+
+/// What the studio is told of a key's passphrase: `kept`, `unreadable`, or nothing.
+fn pass_state(key: Option<&ApiKey>, k: &ShowKey) -> Option<&'static str> {
+    k.pull_pass.as_ref()?;
+    match key.and_then(|key| open_pass(key, k)) {
+        Some(_) => Some("kept"),
+        None => Some("unreadable"),
+    }
 }
 
 /// The rules, with the installation's ports in force where it named them.
@@ -787,6 +931,7 @@ async fn list_keys(
                 &key.key_id,
                 None,
                 key.pull_url.as_deref(),
+                pass_state(state.staff.api.key(), &key),
             ),
             key,
             last_refusal,
@@ -800,7 +945,9 @@ async fn list_keys(
     .into_response()
 }
 
-/// Make a key for `show`, for `label`; the reply with its secrets.
+/// Make a key for `show`, for `label`; the reply with its secrets. `kept_pass` is a renewed
+/// pull's passphrase, opened from the old key (1.4).
+#[allow(clippy::too_many_arguments)]
 async fn make(
     state: &AppState,
     actor: &Actor,
@@ -809,6 +956,7 @@ async fn make(
     staff_id: Option<Uuid>,
     hint: &str,
     url: Option<&str>,
+    kept_pass: Option<String>,
 ) -> Result<MadeKey, Response> {
     let pool = pool(state)?;
     let key = token_key(state)?;
@@ -820,7 +968,7 @@ async fn make(
             "who the key is for: 1 to 120 characters, no control characters",
         ));
     }
-    let pull_url = match (hint, url) {
+    let pull = match (hint, url) {
         ("pull", Some(u)) => Some(check_pull_url(u, state.hub.sources.pull_private()).await?),
         ("pull", None) => {
             return Err(field_problem("url", "a pull needs the address to open"));
@@ -839,6 +987,12 @@ async fn make(
             ));
         }
     };
+    // A renewed pull keeps the passphrase it had (its stored address has none); one typed in
+    // the address wins.
+    let (pull_url, pull_pass) = match pull {
+        Some(p) => (Some(p.url), p.passphrase.or(kept_pass)),
+        None => (None, None),
+    };
     let now = now_ms() as i64;
     let live = model::live_keys(pool, state.station.id, now)
         .await
@@ -855,11 +1009,13 @@ async fn make(
     // A key id is 8 base-32 characters (40 bits), unique; a clash is tried again.
     for _ in 0..5 {
         let key_id = crate::apikey::base32(&random::<5>());
+        let id = Uuid::new_v4();
+        let sealed = pull_pass.as_deref().map(|p| seal_pass(key, id, &key_id, p));
         let made = model::create_key(
             pool,
             state.station.id,
             &NewShowKey {
-                id: Uuid::new_v4(),
+                id,
                 show_id: show.id,
                 label,
                 staff_id,
@@ -868,6 +1024,7 @@ async fn make(
                 monitor_hash: &monitor_hash,
                 hint,
                 pull_url: pull_url.as_deref(),
+                pull_pass: sealed.as_ref().map(|(n, s)| (n, s.as_slice())),
                 created_by: &actor.label(),
                 created_ms: now,
             },
@@ -882,6 +1039,7 @@ async fn make(
                     &k.key_id,
                     Some(&secret),
                     k.pull_url.as_deref(),
+                    pass_state(Some(key), &k),
                 );
                 tracing::info!(show = %show.slug, key = %k.key_id, by = %actor.label(), "a show key was made");
                 return Ok(MadeKey {
@@ -911,7 +1069,7 @@ async fn make(
     operation_id = "sources_keys_make",
     tag = "sources",
     summary = "Make a show key",
-    description = "A key for one person to send to this show from their own software (ADR-0284). The reply holds the key's secret, the monitor link's secret and the details for Icecast and SRT: **shown this once**; the station keeps neither in a readable form. The show then comes from the host's own studio (`source: push`).\n\nWith `hint` `pull` and a `url`, the station opens the stream itself while the slot's door is open (`source: pull`): `http://` or `https://` (Icecast or any HTTP audio in MP3, AAC, Ogg or FLAC), an HLS playlist (`.m3u8`, MPEG-TS, AAC or MP3 segments), or `srt://host:port` with any `streamid=` (the station calls the listener; MPEG-TS). The address may hold no user name, password or SRT passphrase (422). Its name is resolved when it is saved, and an address inside the station's own network is refused (422) unless the installation sets `WEAVESIGNAL_PULL_ALLOW_PRIVATE`. The reply's secret is unused for a pull; its monitor link works as any key's. For an admin, a producer or the show's presenter; an API token never.",
+    description = "A key for one person to send to this show from their own software (ADR-0284). The reply holds the key's secret, the monitor link's secret and the details for Icecast and SRT: **shown this once**; the station keeps neither in a readable form. The show then comes from the host's own studio (`source: push`).\n\nWith `hint` `pull` and a `url`, the station opens the stream itself while the slot's door is open (`source: pull`): `http://` or `https://` (Icecast or any HTTP audio in MP3, AAC, Ogg or FLAC), an HLS playlist (`.m3u8`, MPEG-TS, AAC or MP3 segments), or `srt://host:port` with any `streamid=` (the station calls the listener; MPEG-TS), and from 1.4 a `passphrase=` (10 to 79 characters, once) and `pbkeylen=` (16, 24 or 32) when the listener needs one: the passphrase is taken out of the address, sealed, and never shown again (`details.pull.passphrase` says `kept`). The address may hold no user name or password (422). Its name is resolved when it is saved, and an address inside the station's own network is refused (422) unless the installation sets `WEAVESIGNAL_PULL_ALLOW_PRIVATE`. The reply's secret is unused for a pull; its monitor link works as any key's. For an admin, a producer or the show's presenter; an API token never.",
     params(("show" = String, Path, description = "The show's slug")),
     request_body = NewKey,
     responses(
@@ -943,6 +1101,7 @@ async fn make_key(
         body.staff_id,
         &body.hint,
         body.url.as_deref(),
+        None,
     )
     .await
     {
@@ -1007,6 +1166,18 @@ async fn renew_key(
     if old.revoked_ms.is_some() {
         return problem(StatusCode::CONFLICT, "that key has ended already");
     }
+    // A pull's passphrase goes with it, sealed afresh for the new key; one the station can no
+    // longer open is not dropped in silence.
+    let kept_pass = match (&old.pull_pass, state.staff.api.key()) {
+        (None, _) => None,
+        (Some(_), Some(k)) if open_pass(k, &old).is_some() => open_pass(k, &old),
+        (Some(_), _) => {
+            return problem(
+                StatusCode::CONFLICT,
+                "the station can no longer read this pull's SRT passphrase (its token key changed): end the key and pull again with the passphrase in the address",
+            );
+        }
+    };
     let made = match make(
         &state,
         &actor,
@@ -1015,6 +1186,7 @@ async fn renew_key(
         old.staff_id,
         &old.hint,
         old.pull_url.as_deref(),
+        kept_pass,
     )
     .await
     {
@@ -1627,7 +1799,7 @@ pub struct IngestConfig {
 }
 
 /// A pull the ingest is to hold open.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, utoipa::ToSchema)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, utoipa::ToSchema)]
 pub struct PullJob {
     pub key_id: String,
     /// The address as saved; the ingest checks it again, and every address its name resolves to,
@@ -1635,6 +1807,21 @@ pub struct PullJob {
     pub url: String,
     /// Whether it may open an address inside the station's own network.
     pub allow_private: bool,
+    /// For an SRT listener that needs one (1.4): the passphrase to call it with. Only on this
+    /// internal route, to the ingest on this machine; never logged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passphrase: Option<String>,
+}
+
+impl std::fmt::Debug for PullJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PullJob")
+            .field("key_id", &self.key_id)
+            .field("url", &self.url)
+            .field("allow_private", &self.allow_private)
+            .field("passphrase", &self.passphrase.as_ref().map(|_| "(kept)"))
+            .finish()
+    }
 }
 
 #[utoipa::path(
@@ -1707,6 +1894,7 @@ async fn internal_config(
             now,
             state.hub.sources.pull_private(),
             &keep,
+            state.staff.api.key(),
         )
     } else {
         Vec::new()
@@ -1728,7 +1916,9 @@ async fn internal_config(
 
 /// The pulls due now: live pull keys, not turned away, whose slot's door is open (it opens the
 /// rules' `door_before_min` before each airing, so a pull is open and standing by before the
-/// post), and those in `keep` (on air) whatever their door.
+/// post), and those in `keep` (on air) whatever their door. A pull with a passphrase carries it,
+/// opened under `key`; one whose passphrase cannot be opened (the token key changed) is left out,
+/// since the call could only fail, and the studio's list of keys says why.
 pub fn due_pulls(
     keys: &[ShowKey],
     air: &[Airing],
@@ -1736,6 +1926,7 @@ pub fn due_pulls(
     now_ms: i64,
     allow_private: bool,
     keep: &BTreeSet<String>,
+    key: Option<&ApiKey>,
 ) -> Vec<PullJob> {
     keys.iter()
         .filter(|k| k.is_pull() && k.revoked_ms.is_none_or(|r| r > now_ms))
@@ -1753,10 +1944,15 @@ pub fn due_pulls(
                 )
         })
         .filter_map(|k| {
+            let passphrase = match &k.pull_pass {
+                None => None,
+                Some(_) => Some(key.and_then(|key| open_pass(key, k))?),
+            };
             k.pull_url.as_ref().map(|u| PullJob {
                 key_id: k.key_id.clone(),
                 url: u.clone(),
                 allow_private,
+                passphrase,
             })
         })
         .collect()
@@ -2391,28 +2587,18 @@ mod tests {
     #[tokio::test]
     async fn a_pull_address_is_checked_before_it_is_kept() {
         // Literal addresses resolve without the network.
+        let url = |raw: &'static str| async move { check_pull_url(raw, false).await.unwrap().url };
         assert_eq!(
-            check_pull_url(" HTTP://192.0.2.10:8000/Live ", false)
-                .await
-                .unwrap(),
+            url(" HTTP://192.0.2.10:8000/Live ").await,
             "http://192.0.2.10:8000/Live"
         );
         assert_eq!(
-            check_pull_url("srt://192.0.2.10:9000?streamid=kettle", false)
-                .await
-                .unwrap(),
+            url("srt://192.0.2.10:9000?streamid=kettle").await,
             "srt://192.0.2.10:9000?streamid=kettle"
         );
         assert_eq!(
-            check_pull_url("https://192.0.2.10/live.m3u8", false)
-                .await
-                .unwrap(),
+            url("https://192.0.2.10/live.m3u8").await,
             "https://192.0.2.10:443/live.m3u8"
-        );
-        assert!(
-            refused("srt://192.0.2.10:9000?passphrase=secret123", false)
-                .await
-                .contains("passphrase")
         );
         assert!(
             refused("srt://192.0.2.10:9000?mode=listener", false)
@@ -2438,9 +2624,156 @@ mod tests {
         assert_eq!(
             check_pull_url("http://127.0.0.1:8000/live", true)
                 .await
-                .unwrap(),
+                .unwrap()
+                .url,
             "http://127.0.0.1:8000/live"
         );
+    }
+
+    #[tokio::test]
+    async fn an_srt_passphrase_is_taken_out_of_the_address_and_checked() {
+        // 1.4 (ADR-0298): 1.3.3 refused this address (422, "cannot be kept yet").
+        let p = check_pull_url(
+            "srt://192.0.2.10:9000?streamid=kettle&passphrase=Glen%20Affric%202026&pbkeylen=32",
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(p.url, "srt://192.0.2.10:9000?streamid=kettle&pbkeylen=32");
+        assert_eq!(p.passphrase.as_deref(), Some("Glen Affric 2026"));
+        assert!(!format!("{p:?}").contains("Affric"), "Debug never shows it");
+        // Too short, too long, twice, or a key length SRT does not have: refused, and the
+        // refusal never repeats the passphrase.
+        let short = refused("srt://192.0.2.10:9000?passphrase=tooshort1", false).await;
+        assert!(
+            short.contains("10 to 79") && !short.contains("tooshort1"),
+            "{short}"
+        );
+        let long = format!("srt://192.0.2.10:9000?passphrase={}", "a".repeat(80));
+        assert!(refused(&long, false).await.contains("10 to 79"));
+        assert!(
+            refused(
+                "srt://192.0.2.10:9000?passphrase=aaaaaaaaaa&passphrase=bbbbbbbbbb",
+                false
+            )
+            .await
+            .contains("once")
+        );
+        assert!(
+            refused(
+                "srt://192.0.2.10:9000?passphrase=aaaaaaaaaa&pbkeylen=20",
+                false
+            )
+            .await
+            .contains("pbkeylen")
+        );
+        // An HTTP address keeps its query as it is: `passphrase` means nothing there.
+        let h = check_pull_url("http://192.0.2.10:8000/live?passphrase=x", false)
+            .await
+            .unwrap();
+        assert_eq!(h.url, "http://192.0.2.10:8000/live?passphrase=x");
+        assert!(h.passphrase.is_none());
+    }
+
+    // Review N2 (1.4): an `&` inside a passphrase left its tail in the kept address, and a
+    // name written with an escape was not taken out at all. Fails before the fix: the first
+    // address was kept as `…?streamid=kettle&2026xyz`, the second with its passphrase.
+    #[tokio::test]
+    async fn no_part_of_a_passphrase_stays_in_the_kept_address() {
+        let split = refused(
+            "srt://192.0.2.10:9000?streamid=kettle&passphrase=Glen7Affric&2026xyz",
+            false,
+        )
+        .await;
+        assert!(split.contains("%26"), "{split}");
+        assert!(
+            !split.contains("Glen7Affric") && !split.contains("2026xyz"),
+            "{split}"
+        );
+        // Written as the refusal says: kept whole, and nothing of it in the address.
+        let p = check_pull_url(
+            "srt://192.0.2.10:9000?streamid=kettle&passphrase=Glen7Affric%262026xyz",
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(p.passphrase.as_deref(), Some("Glen7Affric&2026xyz"));
+        assert_eq!(p.url, "srt://192.0.2.10:9000?streamid=kettle");
+        // The name with an escape, or in capitals.
+        for raw in [
+            "srt://192.0.2.10:9000?streamid=kettle&pass%70hrase=Glen7Affric2026",
+            "srt://192.0.2.10:9000?streamid=kettle&PassPhrase=Glen7Affric2026",
+        ] {
+            let p = check_pull_url(raw, false).await.unwrap();
+            assert_eq!(p.passphrase.as_deref(), Some("Glen7Affric2026"), "{raw}");
+            assert_eq!(p.url, "srt://192.0.2.10:9000?streamid=kettle", "{raw}");
+        }
+        // A part with no `=` and no passphrase is the partner's business, as before.
+        assert!(
+            check_pull_url("srt://192.0.2.10:9000?streamid=kettle&lowlatency", false)
+                .await
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_pull_passphrase_opens_only_for_its_own_key_under_its_own_token_key() {
+        let key = ApiKey::parse("0123456789abcdef0123456789abcdef").unwrap();
+        let other = ApiKey::parse("fedcba9876543210fedcba9876543210").unwrap();
+        let mut k = pull_key(Uuid::new_v4(), "pullaaaa");
+        let (nonce, sealed) = seal_pass(&key, k.id, &k.key_id, "Glen Affric 2026");
+        assert!(
+            !sealed.windows(6).any(|w| w == b"Affric"),
+            "sealed, not plain"
+        );
+        k.pull_pass = Some(weavesignal_model::sources::SealedPass {
+            nonce: nonce.to_vec(),
+            sealed,
+        });
+        k.pull_passphrase = true;
+        assert_eq!(open_pass(&key, &k).as_deref(), Some("Glen Affric 2026"));
+        assert_eq!(pass_state(Some(&key), &k), Some("kept"));
+        // Another token key, or another key's row: it cannot be opened, and the studio says so.
+        assert_eq!(open_pass(&other, &k), None);
+        assert_eq!(pass_state(Some(&other), &k), Some("unreadable"));
+        let mut moved = k.clone();
+        moved.id = Uuid::new_v4();
+        assert_eq!(open_pass(&key, &moved), None);
+        // The studio's row says only that one is kept.
+        let row = serde_json::to_string(&k).unwrap();
+        assert!(
+            !row.contains("Affric") && row.contains("\"pull_passphrase\":true"),
+            "{row}"
+        );
+        assert!(!format!("{k:?}").contains("Affric"));
+        // The ingest is handed it for a due pull, and its Debug leaves it out.
+        let air = [Airing {
+            show: k.show_id,
+            start: 0,
+            end: 3600,
+        }];
+        let due = due_pulls(
+            std::slice::from_ref(&k),
+            &air,
+            &SourceSettings::default(),
+            60_000,
+            false,
+            &BTreeSet::new(),
+            Some(&key),
+        );
+        assert_eq!(due[0].passphrase.as_deref(), Some("Glen Affric 2026"));
+        assert!(!format!("{:?}", due[0]).contains("Affric"));
+        // Unreadable: not sent at all, since the call could only fail.
+        let none = due_pulls(
+            &[k],
+            &air,
+            &SourceSettings::default(),
+            60_000,
+            false,
+            &BTreeSet::new(),
+            Some(&other),
+        );
+        assert!(none.is_empty());
     }
 
     fn pull_key(show: Uuid, key_id: &str) -> ShowKey {
@@ -2461,6 +2794,8 @@ mod tests {
             turned_away_by: None,
             key_salt: vec![0; 16],
             monitor_hash: vec![0; 32],
+            pull_passphrase: false,
+            pull_pass: None,
         }
     }
 
@@ -2487,7 +2822,7 @@ mod tests {
         push.pull_url = None;
         let keys = [pull.clone(), push];
         let none = BTreeSet::new();
-        let due = |at_s: i64| due_pulls(&keys, &air, &settings, at_s * 1000, false, &none);
+        let due = |at_s: i64| due_pulls(&keys, &air, &settings, at_s * 1000, false, &none, None);
         assert!(due(9 * H).is_empty(), "before the door opens");
         let open = due(10 * H - 20 * 60);
         assert_eq!(
@@ -2496,6 +2831,7 @@ mod tests {
                 key_id: "pullaaaa".into(),
                 url: "http://192.0.2.10:8000/live".into(),
                 allow_private: false,
+                passphrase: None,
             }],
             "twenty minutes before the post, the pull alone"
         );
@@ -2504,7 +2840,16 @@ mod tests {
         // On air (or held by the ingest while the desk is not heard from), it stays open.
         let on_air = BTreeSet::from(["pullaaaa".to_owned()]);
         assert_eq!(
-            due_pulls(&keys, &air, &settings, (11 * H + 60) * 1000, false, &on_air).len(),
+            due_pulls(
+                &keys,
+                &air,
+                &settings,
+                (11 * H + 60) * 1000,
+                false,
+                &on_air,
+                None
+            )
+            .len(),
             1,
             "on air past its door"
         );
@@ -2512,12 +2857,12 @@ mod tests {
             turned_away_until_ms: Some(11 * H * 1000),
             ..pull.clone()
         };
-        assert!(due_pulls(&[away], &air, &settings, 10 * H * 1000, false, &none).is_empty());
+        assert!(due_pulls(&[away], &air, &settings, 10 * H * 1000, false, &none, None).is_empty());
         let ended = ShowKey {
             revoked_ms: Some(1),
             ..pull
         };
-        assert!(due_pulls(&[ended], &air, &settings, 10 * H * 1000, false, &none).is_empty());
+        assert!(due_pulls(&[ended], &air, &settings, 10 * H * 1000, false, &none, None).is_empty());
     }
 
     #[test]

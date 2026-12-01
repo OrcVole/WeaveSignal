@@ -25,6 +25,9 @@ export interface Cart {
   /** The show whose own bank holds it, by its slug; null (or absent, from a station older
    *  than 1.0.2) for the station's. */
   show?: string | null;
+  /** How many playlists hold it, the station's and every show's (1.4): removing it leaves a
+   *  REMOVED row in each. Absent from a station older than 1.4. */
+  playlists?: number;
 }
 
 export interface Bank {

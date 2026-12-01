@@ -14,9 +14,9 @@ What the repository builds, where each piece lives, and where the builds are pub
 |---|---|
 | The studio app's packages, with their `.sig` files and checksums | the assets of [the releases on the Forgejo](https://forgejo.weavesignal.top/WeaveSignal/weavesignal/releases), and the updater's tree under `https://weavesignal.top/updates/` |
 | The updater's feed | `https://weavesignal.top/updates/latest.json` |
-| The server image the Compose bundle and the Quadlets run | `forgejo.weavesignal.top/weavesignal/weavesignal-server:1.3.4` |
-| The edge and relay images | `forgejo.weavesignal.top/weavesignal/weavesignal-edge:1.3.4`, `forgejo.weavesignal.top/weavesignal/weavesignal-relay:1.3.4` |
-| The Cloudron package's image | `forgejo.weavesignal.top/weavesignal/weavesignal-cloudron:1.3.4` ([Install on Cloudron](/docs/how-to/install-on-cloudron/)) |
+| The server image the Compose bundle and the Quadlets run | `forgejo.weavesignal.top/weavesignal/weavesignal-server:1.4.0` |
+| The edge and relay images | `forgejo.weavesignal.top/weavesignal/weavesignal-edge:1.4.0`, `forgejo.weavesignal.top/weavesignal/weavesignal-relay:1.4.0` |
+| The Cloudron package's image | `forgejo.weavesignal.top/weavesignal/weavesignal-cloudron:1.4.0` ([Install on Cloudron](/docs/how-to/install-on-cloudron/)) |
 
 The repository's root also holds `CHANGELOG.md`, what each release changed, and `SECURITY.md`, how to report a security fault.
 
@@ -132,6 +132,23 @@ The bundler treats the plugin as optional, so its line can be dropped to use lin
 To move a pin, change the version and the checksum together in one commit, with the checksum taken from a download you have inspected.
 
 Not pinned: the base images (`ubuntu:24.04`, `debian:13`, `fedora:44`, `node`, `alpine`) are named by tag, not by digest, and the distributions' packages come from their repositories.
+
+## The images' system packages
+
+From 1.4 every image the stations run (server, edge, relay, Cloudron) and the desk's base (`spike/desk-image`) is built with its distribution's packages as they stood on one date, `PACKAGES_DATE` in its Containerfile (2026-11-30 for 1.4).
+Each package step names the date, and each step upgrades the base image's own packages too: moving the date to a later day rebuilds every package step with that day's packages, security fixes included, while the same date reuses the steps already built, so a release build gives the very image the checks ran.
+
+| Image | Packages | The list inside the image |
+|---|---|---|
+| `weavesignal-server` (and its base, `weavesignal-desk-spike`) | Fedora 44 | `/usr/share/weavesignal/packages.txt` (and `packages-desk-spike.txt`) |
+| `weavesignal-cloudron` | Ubuntu 26.04 (`cloudron/base` 6.0.1), with Liquidsoap's own package | `/usr/share/weavesignal/packages.txt` |
+| `weavesignal-edge`, `weavesignal-relay` | Alpine 3.24 | `/usr/share/weavesignal/packages.txt` |
+
+Each list gives the date, when the step ran, and every package with its version; the image also carries the date as the label `org.weavesignal.packages-date`.
+`podman run --rm --entrypoint cat <image> /usr/share/weavesignal/packages.txt` prints it.
+
+The packages are installed in several steps, each a layer under 75 MiB when compressed (71 MiB the largest in 1.4), because the project's image registry refuses an upload of 100 MiB or more.
+`just desk-spike` always builds the desk's base (quickly, from its cache, while the date is unchanged) and tags it `localhost/weavesignal-desk-spike:packages-<date>` unless `WEAVESIGNAL_DESK_SPIKE_IMAGE` names another tag; `just desk-image` and `just server-image` build on that tag.
 
 ## `weavesignal.sh`'s settings file
 

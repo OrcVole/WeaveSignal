@@ -10,6 +10,7 @@ import * as api from './api.ts';
 import { ARM_MS, cartKey, type Action } from '../../../../packages/ui/keymap.ts';
 import { cartAt, cartNow, moveSlot } from '../../../../packages/ui/carts.ts';
 import { look, say, setBank, stationNow, studio, takeView } from './studio.svelte.ts';
+import { windowDesk } from './playlistDesk.ts';
 import { deskCallers, offNote, stationStep, type OffPart } from './steps.ts';
 import { changesAir } from './prepare.ts';
 import { followStation, nudge, preparing } from './prepare.svelte.ts';
@@ -44,6 +45,64 @@ export async function fireSlot(slot: number, cue = false): Promise<void> {
     return;
   }
   await send(api.carts({ op: cue ? 'cue' : 'toggle', cart: cart.id }));
+}
+
+/** What a playlist key says when it has nothing to act on. */
+export const PLAYLIST_SAYS = {
+  older: { title: 'No playlists at this station', message: 'This station is older than 1.4, which brought playlists, so F8, F9 and ⇧F8 do nothing here.' },
+  none: { title: 'No playlist on the desk', message: 'Put one on the desk first: Playlist… on the Carts tab. Until then F8, F9 and ⇧F8 do nothing.' },
+  ended: (name: string) => ({ title: 'The list has ended', message: `“${name}” has played its last track, and nothing wraps round. To play it again, start it from the top: Playlist… on the Carts tab.` }),
+  idle: (name: string) => ({ title: 'Nothing to stop', message: `“${name}” is not playing a track. A cart fired by its own key is stopped by that key.` }),
+} as const;
+
+/** The row Next plays now, by name: the first from the mark that can play. */
+function nextName(): string | null {
+  const d = windowDesk(studio.view, studio.playlists, false, studio.cartShow, stationNow());
+  return d?.rows.find((r) => r.next)?.row.label ?? null;
+}
+
+/** The name of a row of the list on the desk, from the lists this window holds. */
+function rowName(row: string | null | undefined): string | null {
+  if (!row) return null;
+  for (const p of studio.playlists?.playlists ?? []) {
+    const r = p.rows.find((x) => x.id === row);
+    if (r) return r.label;
+  }
+  return null;
+}
+
+/** `F8`, `F9` and `⇧F8`, and the buttons that carry them (1.4; ADR-0304): play the NEXT row of
+ *  the playlist on the desk, fade the row it started, or cue the NEXT row. The list is the
+ *  station's: the row this window shows as NEXT goes with Next (`expect`), so a second press
+ *  that finds the mark moved starts nothing. On a tab that draws no playlist a notice says
+ *  what started; a row passed over (FILE MISSING or REMOVED) is always said. */
+export async function playlistKey(what: 'playlist-next' | 'playlist-stop' | 'playlist-cue'): Promise<void> {
+  if (preparing()) return nudge();
+  const v = studio.view;
+  if (!v) return;
+  if (!v.playlist) return void say('good', PLAYLIST_SAYS.older.title, PLAYLIST_SAYS.older.message, 8000);
+  const on = v.playlist.on_desk;
+  if (!on) return void say('good', PLAYLIST_SAYS.none.title, PLAYLIST_SAYS.none.message, 8000);
+  if (what === 'playlist-stop') {
+    if (!on.playing) return void say('good', PLAYLIST_SAYS.idle(on.name).title, PLAYLIST_SAYS.idle(on.name).message);
+    await send(api.carts({ op: 'playlist_stop' }));
+    return;
+  }
+  if (on.next === null) return void say('good', PLAYLIST_SAYS.ended(on.name).title, PLAYLIST_SAYS.ended(on.name).message, 8000);
+  if (what === 'playlist-cue') {
+    await send(api.carts({ op: 'playlist_cue' }));
+    return;
+  }
+  if (!(await send(api.carts({ op: 'playlist_next', expect: on.next })))) return;
+  const now = studio.view?.playlist?.on_desk;
+  const started = rowName(now?.playing?.row);
+  const passed = (now?.skipped ?? []).map((r) => rowName(r)).filter((x): x is string => !!x);
+  if (passed.length) {
+    say('warning', passed.length === 1 ? 'A track was passed over' : `${passed.length} tracks were passed over`, `${passed.map((x) => `“${x}”`).join(', ')} cannot play (its sound is missing, or its cart was removed).${started ? ` Playing “${started}”.` : ''}`, 10000);
+  } else if (started && (studio.settings || (studio.tab !== 'carts' && studio.tab !== 'desk'))) {
+    const next = nextName();
+    say('good', `Playing “${started}”`, next ? `From the playlist “${now?.name}”. Next, on F8: “${next}”. F9 stops it.` : `From the playlist “${now?.name}”: its last track. F9 stops it.`);
+  }
 }
 
 function focusCart(slot: number) {
@@ -625,6 +684,11 @@ export async function run(a: Action): Promise<void> {
       return;
     case 'cart-cue':
       await fireSlot(a.slot, true);
+      return;
+    case 'playlist-next':
+    case 'playlist-stop':
+    case 'playlist-cue':
+      await playlistKey(a.type);
       return;
     case 'cart-stop-last':
       // Space stops the last cart on air; a cue is Esc's.

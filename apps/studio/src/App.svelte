@@ -63,7 +63,7 @@
   import { PACK_NOTICE } from './lib/packNotice.ts';
   import { look, say, setCartShow, setShowAll, settleBank, studio, takeLink, takeView } from './lib/studio.svelte.ts';
   import Connecting from './lib/Connecting.svelte';
-  import { drawnFromView } from './lib/firstView.ts';
+  import { drawnFromView, linkMark, linkStanding } from './lib/firstView.ts';
   import { STEP_WORD, gate, offTag, stationStep, tabShown } from './lib/steps.ts';
   import { chat } from './lib/chat.svelte.ts';
   import { theme, setTheme, THEMES, THEME_WORDS } from './lib/theme.svelte.ts';
@@ -111,6 +111,17 @@
   /** The focus is on a cart's Edit button. */
   function cartEditFocused(el: Element | null): boolean {
     return !!el?.closest('[data-cart-edit]');
+  }
+
+  /** The keys the playlist's column keeps while the focus is inside it. */
+  const PLAYLIST_OWN = new Set(['Space', 'Enter', 'NumpadEnter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
+  function playlistFocused(el: Element | null): boolean {
+    return !!el?.closest('[data-panel="carts.playlist"]');
+  }
+  /** The column's setting (After each track), when it is open and the focus is in it. */
+  function playlistSetting(el: Element | null): HTMLDetailsElement | null {
+    const d = el?.closest<HTMLDetailsElement>('[data-panel="carts.playlist"] details.after') ?? null;
+    return d?.open ? d : null;
   }
 
   const CONTROL = 'button, a[href], input, select, textarea, summary, [role=option], [role=button]';
@@ -161,6 +172,20 @@
     // A cart's Edit button is a control of its own (1.2.1): Space and ⏎ press it, and neither
     // stops the last cart nor fires one. Every other key is the wall's as ever.
     if (cartEditFocused(document.activeElement) && (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter') && !(e.ctrlKey || e.metaKey || e.altKey)) return;
+    // The playlist's column (1.4) is reached with Tab: there Space and ⏎ press its buttons, the
+    // arrows move through its rows, and Esc closes its one setting. Letters stay the wall's
+    // (every letter of the left hand is a cart), and F8, F9 and ⇧F8 the keymap's.
+    if (playlistFocused(document.activeElement) && (PLAYLIST_OWN.has(e.code) || (e.code === 'Escape' && playlistSetting(document.activeElement))) && !(e.ctrlKey || e.metaKey || e.altKey)) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        const open = playlistSetting(document.activeElement);
+        if (open) {
+          open.open = false;
+          open.querySelector('summary')?.focus();
+        }
+      }
+      return;
+    }
     const ctx = {
       tab: studio.tab,
       inTextField: studio.settings || inTextField(document.activeElement),
@@ -415,10 +440,19 @@
     };
   });
 
-  const linkWord = $derived(studio.link === 'connecting' ? 'connecting' : 'not connected');
-  /** Connecting with nothing gone wrong (a start, the moment before the first view): the frame
-   *  says so with a quiet glyph, not the warning it keeps for a link that has failed (1.3.4). */
-  const calmLink = $derived(studio.link === 'connecting' && studio.linkFailed === null);
+  /** The notice, on a surface that draws none of its own: the Schedule, the Keys, Settings and
+   *  the place of the desk before the first view. */
+  const frameNote = $derived(
+    studio.note && studio.note.until > studio.now && (studio.settings || awaitingView || studio.tab === 'schedule' || studio.tab === 'keys') ? studio.note : null,
+  );
+
+  /** The link as the frame says it: by the rule the place of the desk reads (lib/firstView.ts),
+   *  so the mark and the Connecting panel never disagree (1.4). Connected only once the station
+   *  has answered on this connection; a failure stays said, with its warning, while the app
+   *  tries again; connecting with nothing gone wrong keeps the quiet glyph (1.3.4). */
+  const mark = $derived(
+    linkMark(linkStanding({ view: studio.view, heard: studio.heard, live: studio.link === 'live', failed: studio.linkFailed, askedAt: studio.askedAt, now: studio.now }), !!account.ended),
+  );
 </script>
 
 <svelte:window onkeydown={onKeydown} onkeyup={onKeyup} onblur={() => void letGo()} />
@@ -496,10 +530,9 @@
          at 1,440 px; the full words return whenever it is not, and stay in the tooltip. Beside
          the Live or Preparing control (ADR-0276) a frame at most 1,600 px wide keeps only the
          tick while the link is good: the word is still there for a screen reader. -->
-    <span class="link" class:tight={canPrepare(account.me)} role="status" data-link={studio.link} title={studio.link === 'live' ? 'Control plane connected' : studio.linkWhy}>
-      <svg class={studio.link === 'live' ? 'g-good' : calmLink ? 'g-muted' : 'g-warning'} aria-hidden="true"
-        ><use href={studio.link === 'live' ? '#g-good' : calmLink ? '#g-standby' : '#g-degraded'} /></svg
-      >{#if studio.link === 'live'}<b>Connected</b>{:else}Control plane <b>{linkWord}</b>{/if}
+    <span class="link" class:tight={canPrepare(account.me)} role="status" data-link={mark.link} title={mark.title}>
+      <svg class={mark.glyph === 'g-good' ? 'g-good' : mark.glyph === 'g-standby' ? 'g-muted' : 'g-warning'} aria-hidden="true"><use href="#{mark.glyph}" /></svg
+      >{#if mark.link === 'live'}<b>Connected</b>{:else}Control plane <b>{mark.word}</b>{/if}
     </span>
     <div class="seg" role="group" aria-label="Text size">
       <button type="button" onclick={zoomOut} aria-label="Smaller text" title="Smaller text (Ctrl+−)">A−</button>
@@ -547,6 +580,15 @@
       <span class="say" role="status"><b data-panel-title>{PACK_NOTICE.lead(packNotice.count)}</b> {PACK_NOTICE.rest}</span>
       <button type="button" class="btn quiet" bind:this={notNowEl} aria-describedby="pack-dismiss-tip" onclick={notNow}>{PACK_NOTICE.dismiss}</button>
       <Tip id="pack-dismiss-tip" anchor={notNowEl}>{PACK_NOTICE.dismissWhy}</Tip>
+    </div>
+  {/if}
+
+  {#if frameNote}
+    <!-- A key that works on every tab says what it did on every tab (1.4: F8 on the Schedule
+         starts a track). The Desk, the Screener and the Carts draw the notice themselves. -->
+    <div class="framenote {frameNote.tone}" data-panel="studio.notice" role="status" aria-live="polite">
+      <svg aria-hidden="true"><use href="#{frameNote.tone === 'good' ? 'g-good' : 'g-fault'}" /></svg>
+      <span><b data-panel-title>{frameNote.title}.</b> {frameNote.message}</span>
     </div>
   {/if}
 
@@ -855,6 +897,54 @@
     min-height: 1.75rem;
     cursor: pointer;
     font-weight: 600;
+  }
+  /* The frame's own notice: over the foot of a tab that draws none, clear of its controls'
+     first rows, and never in the way of a press (it takes no pointer). */
+  .framenote {
+    position: fixed;
+    z-index: 30;
+    left: 50%;
+    bottom: var(--s-5);
+    transform: translateX(-50%);
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--s-2);
+    align-items: start;
+    width: max-content;
+    max-width: min(44rem, calc(100vw - 2 * var(--s-5)));
+    padding: var(--s-3) var(--s-4);
+    border: 1px solid var(--axis);
+    border-left: 4px solid var(--axis);
+    border-radius: var(--r-2);
+    background: var(--surface-3);
+    color: var(--ink);
+    font-size: var(--fs-14);
+    line-height: var(--lh-body);
+    box-shadow: var(--shadow-2, 0 6px 24px rgb(0 0 0 / 0.35));
+    pointer-events: none;
+  }
+  .framenote svg {
+    width: 16px;
+    height: 16px;
+    margin-top: 0.2em;
+  }
+  .framenote.good {
+    border-left-color: var(--status-good);
+  }
+  .framenote.good svg {
+    color: var(--status-good);
+  }
+  .framenote.warning {
+    border-left-color: var(--status-warning);
+  }
+  .framenote.warning svg {
+    color: var(--status-warning);
+  }
+  .framenote.serious {
+    border-left-color: var(--status-serious);
+  }
+  .framenote.serious svg {
+    color: var(--status-serious);
   }
   .link {
     display: inline-flex;

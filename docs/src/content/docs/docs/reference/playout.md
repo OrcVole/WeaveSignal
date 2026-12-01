@@ -17,12 +17,14 @@ Listeners connect to the **listener process** (`listeners.liq`), not to playout.
 Playout sends its programme there over loopback (the `playout_feed` port, 7315), and the listener process encodes the Ogg Opus stream listeners hear (and the MP3 streams, when they are on).
 When playout or the desk stops, the listener process plays the station's fallback (the files in its fallback directory, else the default loop, else silence) and listeners stay connected; when playout returns, they hear the programme again without reconnecting.
 With video on, playout sends the same programme back to the desk too (the `desk_feed` port, 7317), for the video stream's sound while nobody is live ([Video in the desk](/docs/reference/desk-video/#the-sound), ADR-0172): from a buffer on a clock of its own, so a desk that stops reading never holds up what listeners hear.
-Metadata never travels in the stream: a new track would start a chained Ogg stream, which `icecast.server` 2.5.0-rc1 answers by dropping every listener.
+Metadata never travels in the stream: a new track would start a chained Ogg stream, which `icecast.server` in Liquidsoap 2.5.0-rc1 answered by dropping every listener (2.5.0-rc2, which WeaveSignal runs from 1.4, reads and remuxes each stream; it has not been tried with a chained one, so the metadata stays out).
 
 ## The feed's cushion
 
 Playout sends its programme to the listener process over loopback, and the listener process keeps a short cushion of it before it plays: `listeners.feed_buffer_s` in the playout data, 0.5 s unless set, called `FEED_BUFFER_S` in the Compose bundle's `.env` and in the Cloudron package's `weavesignal.env`.
 The cushion can grow to 10 s at most; whatever it holds is listener delay.
+From 1.4 playout keeps its own time rather than following the desk's connection (with the Liquidsoap that 1.4 runs, following it made playout send the listener process up to a minute of programme at once whenever the desk connected, so the cushion stood at its 10 s limit), and it holds some of the desk's sound in hand, so a packet that arrives a moment late does not drop the desk from the air for an instant.
+While the desk is connected, a cushion that runs dry (a busy server holding playout up for a second or two) is a moment of silence: the desk stays on the air. A desk whose connection drops is left at once, and one that is connected but silent counts as dead air after `programme.dead_air_s`. `just test-stall` freezes the processes to prove it.
 
 | Server | Set | What the cushion held |
 |---|---|---|
@@ -34,6 +36,20 @@ So run a station on a server that is not overloaded: there the default holds, an
 On a busy server the listener process falls behind for moments, and a thin cushion then runs dry: listeners hear the fallback briefly, and the cushion comes back bigger each time, which adds to their delay.
 If the log shows `listener_programme` switching to the fallback while playout is on air, the server is short of time; raising the cushion (1 to 2 s) hides short stalls, and each second added is a second more listener delay.
 The Cloudron package sets 1.5 s, because the server it was tested on is shared.
+
+## The desk's cushion
+
+Playout keeps a short cushion of the desk's sound too (1.4): `srt.buffer_s` in the playout data, 0.5 s unless set, called `DESK_BUFFER_S` in the Compose bundle's `.env` and in the Cloudron package's `weavesignal.env`, where it is 1 s.
+If it runs dry for a moment, the desk drops from the air for an instant: the programme falls to the fallback and comes straight back, which tells the control plane the live show has ended and skips automation's next item.
+Each second added is a second more delay from the desk to listeners; it can hold a second more than it is set to.
+
+| Machine | Load (32 cores) | Set | Dropped from the air |
+|---|---|---|---|
+| A workstation, a parallel compile beside two to six stand-in stations, 2026-11-30 | 41 on average | 0.25 s, 0.5 s, 1 s | never, in 15 minutes each |
+| The same, with every core also busy | 103 on average | 0.25 s | once in 40 minutes (four stations of 10 minutes) |
+| The same | 103 on average | 0.5 s, 1 s | never, in 30 minutes each |
+
+If playout's log shows `Switch to fallback_files at track boundary` while the desk is on air, and `desk_buffer` says `Buffer emptied` at the same moment, the server is short of time: raise `DESK_BUFFER_S`.
 
 ## The Opus stream's rate
 
@@ -66,7 +82,7 @@ The first is 1.0.0's one MP3 stream, with its settings unchanged, so a station u
 | `listeners.compat_high.bitrate` | `COMPAT_HIGH_BITRATE` | `320` | its constant bit rate in kbit/s, at 44.1 kHz stereo |
 
 No two streams may share a mount: a second MP3 mount that repeats the first or the Opus one stops the listener process at start, with the setting named.
-The listener process encodes each with LAME, from the same programme as the Opus stream (never AAC: Ubuntu's Liquidsoap links fdk-aac, whose licence keeps the package out of app stores); each output has its own encoder, all on the listener process's one clock.
+The listener process encodes each with LAME, from the same programme as the Opus stream (never AAC: Liquidsoap's own AAC encoder, `%fdkaac`, uses fdk-aac, which is not free software, and the project's Liquidsoap build leaves it out); each output has its own encoder, all on the listener process's one clock.
 They share the listener port, so they need no port of their own, and they carry no metadata, like the Opus mount (now playing comes from `GET /api/v1/now-playing`); MP3 has no chained stream to start.
 The directory-listing setting above applies to them as to the Opus mount.
 A listener on any mount stays connected through a playout or desk restart, as on the Opus one (`test-bundle` holds one on each mount through playout's restart).
@@ -82,11 +98,11 @@ Listeners on every mount count in the audience figures.
 ## The stream watchdog
 
 From 1.3.4 the listener process restarts itself when one of its own stream mounts is dead (ADR-0296).
-On stations running 1.3.2 and 1.3.3 a mount sometimes stayed dead for hours: listeners got 404 there while the other mounts played, and the log showed the listener process's own stream refused every few seconds with `Connection failed: 403, Mountpoint already taken`.
+On stations running 1.3.2 and 1.3.3 a mount sometimes stayed dead for hours: listeners got 404 there while the other mounts played, and the log showed the listener process's own stream refused every few seconds with `Connection failed: 403, Mountpoint already taken` (from 1.4, with Liquidsoap 2.5.0-rc2, a refusal reads `Connection failed: 409, Conflict`).
 The listener server (`icecast.server` in Liquidsoap 2.5.0-rc1) kept the mount as taken with nothing connected to it, and only a restart of the process cleared it.
-The cause is not known; the watchdog is the remedy until a later Liquidsoap fixes it.
+The cause is not known; the watchdog is the remedy until a later Liquidsoap fixes it. Liquidsoap 2.5.0-rc2 (1.4) rewrote the listener server; whether the fault is gone is not known, so the watchdog stays.
 
-**What counts as dead.** The listener process's own output to a mount (the Opus stream, each MP3 stream, each keyed stream) has been refused as already taken at least 10 times in a row over at least 90 seconds, with no connection, stop or start between, and the server still holds a source on that mount. The time is measured on the kernel's uptime clock, which a change of the wall clock does not move. If the output is refused that way while the server holds no source on the mount (a different fault), the watchdog does not restart: it says so in the log (`A STREAM MOUNT IS REFUSED`) as often as the held-back line below.
+**What counts as dead.** The listener process's own output to a mount (the Opus stream, each MP3 stream, each keyed stream) has been refused as already taken at least 10 times in a row over at least 90 seconds, with no connection, stop or start between, and the server still holds that mount (it lists it among its mounts). The time is measured on the kernel's uptime clock, which a change of the wall clock does not move. If the output is refused that way while the server holds no such mount (a different fault), the watchdog does not restart: it says so in the log (`A STREAM MOUNT IS REFUSED`) as often as the held-back line below.
 A mount left taken for a moment, by the keyed mounts going down and up at the end of a keyed show or by a dropped connection, frees itself within the server's 30-second source timeout, so it never counts.
 Other errors, such as the server not answering yet at start-up, end a run of refusals.
 The outgoing source to another Icecast server is never watched: a refusal from that server is its own business (see the next section).

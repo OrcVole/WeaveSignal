@@ -20,6 +20,12 @@ The room's modes (slow, hold new accounts, trusted-only links, influx) live in t
 The screener's switches reach the chat at `POST /api/v1/chat/modes`, and the chat passes them on to the control plane with the caller's own bearer, so the control plane's log names who switched a mode.
 The station's own chat settings (terms, the accountable person, the contact point, the minimum age, comments only, guests, whether chatters may upload pictures, whether trusted chatters may post pictures and documents, who sees evidence, blocked words, forbidden names) are kept in the database: `GET` and `PUT /api/v1/chat/admin/settings`.
 A `PUT` that leaves out `avatar_uploads`, `attachments` or `evidence_viewer` keeps what is stored for it; sending `null` clears it.
+From 1.4, `GET /api/v1/chat/admin/settings/file` (an admin's) says what the installation gives: `settings`, the defaults the chat starts with before anyone saves its settings (`[defaults]` in `chat.toml`), and `avatar_uploads` and `attachments`, the two switches' install values.
+To put a setting back to the installation's, `PUT` the settings with that one field as `settings` has it (or, for either switch, `null`, so the install setting decides again); the studio does this for the two switches (below).
+Putting `terms` back changes the terms' version, so every chatter is asked to agree again, as with any change to the terms.
+The studio has no screen for the other settings yet, so they go back through the API alone (the blocked words have their own editor).
+From 1.4 a `PUT` that leaves out `blocked_words` keeps the stored list too, and `"blocked_words": []` empties it; before 1.4 leaving it out emptied the list.
+The blocked words also have a route of their own, for an admin, a producer or a presenter: [Blocked words](#blocked-words).
 In comments-only mode a chatter cannot reply, and an @mention is plain text: the name stays in the message, but the player page does not highlight it or announce it to the person named (ADR-0147).
 
 ## Hours
@@ -71,15 +77,58 @@ A station in Quebec sets 14.
 | `GET /api/v1/chat/mod/kept-pictures` | the studio | the pictures the station keeps out of view, and who sees the evidence |
 | `GET /api/v1/chat/evidence`, `/evidence/{id}/picture`, `/evidence/{id}/export` | one named staff member | a picture kept as evidence, and its ZIP for a report |
 | `POST /api/v1/chat/modes` | the studio, or an API token with `chat:moderate` | a room mode, passed on to the control plane, which checks a token as on its own routes |
-| `GET` and `PUT /api/v1/chat/admin/settings`; `GET /admin/accounts/{id}/export`, `POST …/erase`, `GET /admin/holds`, `/admin/risk-assessment` | an admin | the station's chat settings, export, erasure, evidence holds, a risk-assessment template |
+| `GET` and `PUT /api/v1/chat/admin/settings`, `GET /api/v1/chat/admin/settings/file` (1.4); `GET /admin/accounts/{id}/export`, `POST …/erase`, `GET /admin/holds`, `/admin/risk-assessment` | an admin | the station's chat settings, export, erasure, evidence holds, a risk-assessment template |
+| `GET` and `POST /api/v1/chat/blocked-words` | an admin, a producer or a presenter | the station's [blocked words](#blocked-words), and nothing else of its settings |
 
 *The studio* is a staff session (`rss_…`) or the station key; *an admin* is a staff session with the `admin` role, or the station key.
+*An admin, a producer or a presenter* is a staff session with one of those roles, or the station key, which is an admin; a `screener`'s session is refused with 403.
 An API token (`rsa_…`) opens none of the chat's own routes; it reaches only `POST /api/v1/chat/modes`, which is the control plane's.
 These routes are not in the control plane's [API reference](/docs/reference/api/).
 
 The frames and shapes are in `packages/ui/chat.ts` and `crates/chat/src/wire.rs`.
 Every message carries the server's time and the sender's playhead (ADR-0038).
 A reconnecting page sends its epoch and offset and gets what it missed; a page that falls behind is closed with 4008 and recovers.
+
+## Blocked words
+
+The station's own list of words and phrases, `blocked_words` in its chat settings, beside the built-in filter (rustrict, ADR-0037).
+From 1.4 an admin, a producer or a presenter keeps it in the studio, in **Settings** → **Blocked words in the chat** ([Block words in the chat](/docs/how-to/block-words-in-the-chat/); ADR-0304).
+
+**What a match does.** A message from anyone but the station's staff and its moderators that matches an entry is stored held, with `flagged` set to `station word list`: staff and moderators get it as a `mod_held` frame with no time to release itself, its sender gets `state: "held"` in the answer, and nobody else gets anything until a moderator releases it (`{"op": "release", "id": …}`).
+The station's list is asked before rustrict; a message that neither flags is posted, or held a few seconds as a new account's or a guest's is.
+A message that another rule refuses (a link, the pace, a time-out) is refused and never reaches the filter.
+
+**How an entry matches.** Both sides are put in lower case first.
+
+- An entry with a space is a phrase: it matches where the message contains that run of text, inside longer words too (`on sale` is in *season sales*), and only as it is written, with one space between its words.
+- An entry of letters and digits alone must equal one of the message's words, which are its runs of letters and digits. So `numpty` matches *you numpty!* and not *numpties*.
+- From 1.4 an entry with punctuation in it (`half-wit`, `o'neill`, `f*ck`) matches as a phrase does: that run of text anywhere in the message, so `half-wit` also holds *half-witted*. The punctuation must be the character typed: `o'neill` does not hold *o’neill* with a curly apostrophe. Before 1.4 such an entry matched nothing.
+- An entry with no letter or digit (`!!`) would hold every message that has it: the route below refuses to add one, and one already in the list (set through the settings document) matches nothing.
+
+**The route.** `GET /api/v1/chat/blocked-words` answers `{"words": […], "limit": 2000, "entry_chars": 100}`: the list tidied (each entry trimmed, every run of whitespace one space, lower case), without repeats, in alphabetical order.
+It answers that and nothing else of the settings; the settings document stays an admin's.
+
+`POST /api/v1/chat/blocked-words` takes what an editor changed since it read the list, never the list itself:
+
+```json
+{"add": ["bampot", "on sale"], "remove": ["scab"]}
+```
+
+- `remove` is taken out of the list as it stands at that moment, then `add` is put in; entries are compared tidied, so `Scab` takes out `scab`. An entry in neither list is left as it is. Sending the same change twice changes nothing more.
+- So two people who edit at once both keep their words: each sends only what they changed. A whole-list `PUT` would have the second save undo the first.
+- Any other field in the body is refused (422): the route cannot carry another setting.
+- The answer is the list after the change, as `GET` gives it, with `added` and `removed`, the entries that came and went.
+- 422, with the sentence in `error`, and nothing changed: an added entry with no letter or digit, an added entry over `entry_chars`, or a list that would pass `limit`. An entry already in the list is never refused, so an old one does not block later saves.
+
+**What a save writes.** Only the `blocked_words` key of the station's settings in the database, so a setting changed meanwhile is never written over; and the copy in the chat's memory, which every message is judged against, so the next message meets the new list with no restart.
+A station whose chat settings were never saved gets its settings as they stand (the install's `[defaults]`) written with the words, so the install's choices are not lost at the next start.
+Every save of the settings, this route's and the document's, takes one lock from its reading to its writing.
+
+**The record.** Each change is a line `blocked_words` in the moderation record with who made it (the staff member's name, or `station admin` for the station key) and a note such as `2 added, 1 removed; 214 in the list`.
+The words are not written there: chatters the station made moderators read that record.
+
+**Not covered.** Display names are checked against `forbidden_names`, a separate list in the settings document, not against this one.
+Messages already shown are not looked at again.
 
 ## Avatars
 
@@ -104,6 +153,7 @@ A guest can choose one too.
 - A new upload replaces one still waiting; an approved picture stays in view until the new one is approved. `DELETE /api/v1/chat/me/avatar` deletes the chatter's own, waiting or approved, under an evidence hold too.
 
 **The switch.** Settings > Chat pictures in the studio turns uploads on and off at once (ADR-0259), for an admin. It is `avatar_uploads` in the chat's settings in the database (`GET` and `PUT /api/v1/chat/admin/settings`): `null` until it is used, so the install setting below decides; `true` or `false` after, and then the install setting is ignored. A change reaches every open page in the rules (`rules.avatar_uploads`), a new upload is refused with 403 from that moment, pictures already waiting or showing stay as they are, and the moderation record has a line `avatar_uploads_on` or `avatar_uploads_off` with who made it.
+From 1.4, while the switch differs from the install setting, a button beside it puts the install setting back, naming it (**Use the station file’s value (on)**): the switch is `null` again, so a later change to the install setting applies too. A line is written in the record only when that turns uploads on or off.
 
 **Settings**, in `chat.toml`:
 
@@ -142,7 +192,7 @@ A **trusted** chatter (the standing that may post links) signed in by email may 
 - **Report this**: `POST /api/v1/chat/reports` with `{"message_id": m, "attachment_id": a, "reason": …}` (the one the message carries, while it shows). The item carries `attachment`, its id while it still shows.
 - **Evidence, the wait and deletion** are the avatars': the evidence reasons withhold it, `suspected_csam` keeps it a year with its original (if it was still waiting) and the message's words in the snapshot, and the export has `original-upload.<ext>` and, for a picture, `picture-as-shown.<png|jpg>`; nobody deciding in `avatars.wait_days` deletes it with its message; `avatar_delete` deletes a kept one at once.
 
-**The switch** is `attachments` in the chat's settings, Settings > Chat pictures in the studio, as for avatars: `null` until used, so `attachments.uploads` decides; each change is `attachments_on` or `attachments_off` in the moderation record, and reaches open pages as `rules.attachments`. `GET /api/v1/chat/info` has `attachments`: `uploads`, the two caps, and `accept` (what the file chooser offers; the station checks the bytes).
+**The switch** is `attachments` in the chat's settings, Settings > Chat pictures in the studio, as for avatars: `null` until used, so `attachments.uploads` decides; each change is `attachments_on` or `attachments_off` in the moderation record, and reaches open pages as `rules.attachments`; from 1.4 it has the same button back to the install setting. `GET /api/v1/chat/info` has `attachments`: `uploads`, the two caps, and `accept` (what the file chooser offers; the station checks the bytes).
 
 **Settings**, in `chat.toml`:
 
@@ -165,6 +215,8 @@ Email addresses are kept only as a keyed hash (HMAC-SHA-256 under [the email key
 A sign-in code is kept as a keyed hash too, for ten minutes at most.
 Chat messages and moderation records follow the station's Jurisdiction setting (ADR-0113); under No retention, the default, messages go when the scheduled episode they were written in ends (6 hours after they were written, where no episode is scheduled; an episode's length is its own, or its series' or show's slot), moderation records when their 14-day review window closes, and IP addresses are not stored.
 A retention hold or an escalation keeps what it names until it is released (ADR-0116); an open report stays until it is decided.
+
+From 1.4 the control plane reads one more thing from the chat's tables. When a caller who is signed in to the chat calls from the player page, it reads whether that chat account is banned now, so the screener sees BANNED BEFORE (ADR-0304). It keeps only the ban's day and reason beside the call, in memory and for at most a day, and writes nothing. Erasing an account deletes its sessions, so it can no longer be matched ([Public pages](/docs/reference/public-pages/#callers-signed-in-to-the-chat)).
 
 A chatter's uploaded picture is kept for as long as it is their avatar, or is waiting to be, with the upload as it arrived (`<id>.orig`, never served) only while it waits: it is deleted when they delete or replace it, when staff refuse or remove it, and when their account is erased, which also forgets the shipped avatar they chose.
 A picture or document posted in the chat goes when its message goes, under the station's retention, at an erasure, or at once when it is refused or removed; a picture's original goes when it is approved. A picture withheld as evidence goes when its hold is released; one kept as evidence of suspected child sexual abuse material goes only after its year, and only if no hold names the account. The address a picture was uploaded from is kept with it only where the station's retention keeps addresses, and goes by the same rule. After each sweep the chat removes any file in `avatars.dir` and `attachments.dir` that has no record left.

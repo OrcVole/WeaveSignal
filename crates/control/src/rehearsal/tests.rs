@@ -1464,3 +1464,278 @@ async fn one_person_can_be_taken_out_and_their_link_is_ended_for_the_session() {
         StatusCode::CREATED
     );
 }
+
+// ---- the playlist in rehearsal (1.4; design note section 6, step 9) ----
+
+/// Steeped's own list on its desk: the station's ident, Steeped's sting, the ident again; the
+/// live mark on the first row. `play_through` as given. The list's ids and rows.
+fn steeped_list(w: &World, play_through: bool) -> (Uuid, Vec<Uuid>) {
+    let [station_cart, steeped_cart, _] = w.carts;
+    let steeped = Uuid::new_v4();
+    let id = Uuid::new_v4();
+    let rows: Vec<Uuid> = (0..3).map(|_| Uuid::new_v4()).collect();
+    let carts = [station_cart, steeped_cart, station_cart];
+    let list = weavesignal_model::playlists::Playlist {
+        id,
+        show_id: Some(steeped),
+        show: Some("steeped".into()),
+        name: "Friday set".into(),
+        play_through,
+        version: 1,
+        changed_by: String::new(),
+        rows: rows
+            .iter()
+            .zip(carts)
+            .map(|(r, c)| weavesignal_model::playlists::PlaylistRow {
+                id: *r,
+                cart: Some(c),
+                label: "row".into(),
+            })
+            .collect(),
+    };
+    let run = weavesignal_model::playlists::PlaylistRun {
+        show_id: Some(steeped),
+        show: Some("steeped".into()),
+        playlist: id,
+        next: Some(rows[0]),
+    };
+    w.state
+        .hub
+        .with_inner(|i| i.playlists.replace(vec![list], vec![run]));
+    (id, rows)
+}
+
+/// The live mark of Steeped's list, as the hub keeps it.
+fn live_mark(w: &World) -> Option<Uuid> {
+    w.state.hub.read_inner(|i| {
+        i.playlists
+            .runs
+            .iter()
+            .find(|r| r.show.as_deref() == Some("steeped"))
+            .and_then(|r| r.next)
+    })
+}
+
+async fn rehearsal_view(w: &World) -> Value {
+    let (code, v) = send(&w.app, "GET", "/api/v1/rehearsal", ADMIN, Value::Null).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    v
+}
+
+#[tokio::test]
+async fn next_stop_and_cue_play_the_rehearsed_shows_list_on_its_own_mark_and_never_the_live_one() {
+    let w = world();
+    let (list, rows) = steeped_list(&w, false);
+    let mut plays = w.state.hub.subscribe_plays();
+    open_steeped(&w).await;
+    let [station_cart, steeped_cart, _] = w.carts;
+
+    // The rehearsal view shows the list, from where the live mark stands.
+    let v = rehearsal_view(&w).await;
+    assert_eq!(v["playlist"]["playlist"], list.to_string(), "{v}");
+    assert_eq!(v["playlist"]["next"], rows[0].to_string());
+    assert_eq!(v["playlist"]["state"], "waits_for_next");
+    assert_eq!(v["playlist_words"], "In rehearsal the list waits for Next.");
+
+    // Next: the first row at the rehearsal desk, the rehearsal's mark down one.
+    let (code, v) = post(
+        &w.app,
+        "/api/v1/rehearsal/commands",
+        ADMIN,
+        json!({"op": "playlist_next", "expect": rows[0]}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!(v["playlist"]["next"], rows[1].to_string(), "{v}");
+    assert_eq!(v["playlist"]["playing"]["row"], rows[0].to_string());
+    {
+        let f = w.rehearsal.lock().unwrap();
+        let fire = f.lines.iter().rfind(|l| l["op"] == "cart_fire").unwrap();
+        assert_eq!(fire["cart"], station_cart.to_string());
+        assert_eq!(fire["cue"], false);
+    }
+    // A window that still showed the first row as NEXT starts nothing.
+    let (code, body) = post(
+        &w.app,
+        "/api/v1/rehearsal/commands",
+        ADMIN,
+        json!({"op": "playlist_next", "expect": rows[0]}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+
+    // Cue the next row into the ears: the mark does not move.
+    let (code, v) = post(
+        &w.app,
+        "/api/v1/rehearsal/commands",
+        ADMIN,
+        json!({"op": "playlist_cue"}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!(v["playlist"]["next"], rows[1].to_string());
+    {
+        let f = w.rehearsal.lock().unwrap();
+        let cue = f.lines.iter().rfind(|l| l["op"] == "cart_fire").unwrap();
+        assert_eq!(
+            (cue["cart"].clone(), cue["cue"].clone()),
+            (json!(steeped_cart.to_string()), json!(true))
+        );
+    }
+
+    // Next again: Steeped's sting starts and the ident before it fades.
+    let (code, v) = post(
+        &w.app,
+        "/api/v1/rehearsal/commands",
+        ADMIN,
+        json!({"op": "playlist_next", "expect": rows[1]}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!(v["playlist"]["playing"]["row"], rows[1].to_string());
+    {
+        let f = w.rehearsal.lock().unwrap();
+        let stop = f.lines.iter().rfind(|l| l["op"] == "cart_stop").unwrap();
+        assert_eq!(stop["cart"], station_cart.to_string());
+    }
+    // Stop fades it; the mark stays.
+    let (code, v) = post(
+        &w.app,
+        "/api/v1/rehearsal/commands",
+        ADMIN,
+        json!({"op": "playlist_stop"}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!(v["playlist"]["next"], rows[2].to_string());
+    {
+        let f = w.rehearsal.lock().unwrap();
+        let stop = f.lines.iter().rfind(|l| l["op"] == "cart_stop").unwrap();
+        assert_eq!(stop["cart"], steeped_cart.to_string());
+    }
+
+    // The live side saw none of it: its mark, its desk, its view and the per-play log.
+    assert_eq!(live_mark(&w), Some(rows[0]), "the live mark never moves");
+    assert!(
+        !sent(&w.live)
+            .iter()
+            .any(|op| op.starts_with("cart_") && op != "cart_plays"),
+        "{:?}",
+        sent(&w.live)
+    );
+    assert!(w.state.hub.cart_plays().is_empty());
+    assert!(
+        plays.try_recv().is_err(),
+        "nothing reached the per-play log"
+    );
+    assert!(
+        w.state
+            .hub
+            .view()
+            .playlist
+            .on_desk
+            .as_ref()
+            .is_none_or(|d| d.playing.is_none() && d.played.is_empty()),
+        "the studio's own list shows nothing played"
+    );
+}
+
+#[tokio::test]
+async fn in_rehearsal_nothing_follows_a_row_and_the_end_of_the_session_takes_the_mark() {
+    let w = world();
+    let (_, rows) = steeped_list(&w, true);
+    open_steeped(&w).await;
+    let r = w.state.hub.rehearsal.get().unwrap().clone();
+    let (code, v) = post(
+        &w.app,
+        "/api/v1/rehearsal/commands",
+        ADMIN,
+        json!({"op": "playlist_next"}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    // A list that plays through live still waits for Next here, and says so.
+    assert_eq!(v["playlist"]["state"], "waits_for_next");
+    assert_eq!(v["playlist_words"], "In rehearsal the list waits for Next.");
+    // The row runs out at the rehearsal desk: nothing follows it.
+    let fires = || {
+        sent(&w.rehearsal)
+            .iter()
+            .filter(|o| *o == "cart_fire")
+            .count()
+    };
+    assert_eq!(fires(), 1);
+    let play = w.rehearsal.lock().unwrap().last_play();
+    w.rehearsal.lock().unwrap().end_play(play, "ran_out");
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    r.poll_once(labels(&w.state.hub)).await;
+    r.sync_playlist(&w.state.hub);
+    r.poll_once(labels(&w.state.hub)).await;
+    assert_eq!(fires(), 1, "no play-through in rehearsal");
+    let v = rehearsal_view(&w).await;
+    assert!(v["playlist"]["playing"].is_null(), "{v}");
+    assert_eq!(v["playlist"]["next"], rows[1].to_string());
+
+    // The session ends: the mark goes with it. A new one starts at the live mark again.
+    let (code, _) = post(&w.app, "/api/v1/rehearsal/end", ADMIN, Value::Null).await;
+    assert_eq!(code, StatusCode::OK);
+    r.sync_playlist(&w.state.hub);
+    assert!(rehearsal_view(&w).await["playlist"].is_null());
+    open_steeped(&w).await;
+    r.sync_playlist(&w.state.hub);
+    assert_eq!(
+        rehearsal_view(&w).await["playlist"]["next"],
+        rows[0].to_string()
+    );
+    assert_eq!(live_mark(&w), Some(rows[0]));
+}
+
+#[tokio::test]
+async fn a_move_to_the_live_studio_carries_no_mark() {
+    let now = now_ms() as i64;
+    let w = world_airing(now + 600_000);
+    rehearsing(&w);
+    let (_, rows) = steeped_list(&w, false);
+    open_steeped(&w).await;
+    for expect in [rows[0], rows[1]] {
+        let (code, v) = post(
+            &w.app,
+            "/api/v1/rehearsal/commands",
+            ADMIN,
+            json!({"op": "playlist_next", "expect": expect}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{v}");
+    }
+    let (code, moved) = post(&w.app, "/api/v1/rehearsal/move", ADMIN, Value::Null).await;
+    assert_eq!(code, StatusCode::OK, "{moved}");
+    // The live studio's list stands where it stood; the rehearsal's mark is gone.
+    assert_eq!(live_mark(&w), Some(rows[0]));
+    let r = w.state.hub.rehearsal.get().unwrap().clone();
+    r.sync_playlist(&w.state.hub);
+    assert!(rehearsal_view(&w).await["playlist"].is_null());
+}
+
+#[tokio::test]
+async fn the_playlist_commands_need_a_list_on_the_desk() {
+    let w = world();
+    open_steeped(&w).await;
+    for op in ["playlist_next", "playlist_stop", "playlist_cue"] {
+        let (code, body) = post(
+            &w.app,
+            "/api/v1/rehearsal/commands",
+            ADMIN,
+            json!({ "op": op }),
+        )
+        .await;
+        assert_eq!(code, StatusCode::CONFLICT, "{op}: {body}");
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains("No playlist is on the desk"),
+            "{body}"
+        );
+    }
+    assert!(!sent(&w.rehearsal).iter().any(|o| o == "cart_fire"));
+}

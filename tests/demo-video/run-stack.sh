@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 The WeaveSignal contributors
 #
-# The demo video's stack on loopback: the M3 join stack (LiveKit 1.13.10, Liquidsoap 2.5.0-rc1
+# The demo video's stack on loopback: the M3 join stack (LiveKit 1.13.10, Liquidsoap 2.5.0-rc2
 # playout and icecast.server, the desk in its image, the control plane on the host, the public
 # pages on Vite) with the M2 stack's PostgreSQL (staff sign-in, ADR-0127) and the demo cart
 # pack, and playout's fallback set to the default loop so auto mode has something to play
@@ -28,7 +28,7 @@ CHAT_PORT=${CHAT_PORT:-28311}
 STUDIO_PORT=${STUDIO_PORT:-28420}
 WEB_PORT=${WEB_PORT:-28430}
 PG_PORT=${PG_PORT:-28432}
-LIQ_IMAGE=${LIQ_IMAGE:-docker.io/savonet/liquidsoap:v2.5.0-rc1}
+LIQ_IMAGE=${LIQ_IMAGE:-localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3}
 LK_IMAGE=${LK_IMAGE:-docker.io/livekit/livekit-server:v1.13.10}
 DESK_IMAGE=${DESK_IMAGE:-${WEAVESIGNAL_DESK_IMAGE:-localhost/weavesignal-desk-dev:current}}
 API_KEY=demovideo

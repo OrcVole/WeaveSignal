@@ -87,6 +87,8 @@
   /** The address a pull opens (1.2, PLAN 17b), and what the station lists of its key now. */
   const pullRow = $derived(rows.find((r) => r.key.pull_url) ?? null);
   const pullUrl = $derived(pullRow?.key.pull_url ?? null);
+  /** Its SRT passphrase as the station says it (1.4): kept, unreadable, or none. */
+  const pullPass = $derived(pullRow ? (pullRow.key.details?.pull?.passphrase ?? (pullRow.key.pull_passphrase ? 'kept' : null)) : null);
   const pullNow = $derived(pullRow ? (live.find((x) => x.key_id === pullRow.key.key_id) ?? null) : null);
   /** A show comes from one place: a host's keys end before a pull is made, and a pull before a host is set up. */
   const pushKeys = $derived(rows.filter((r) => !r.key.pull_url).length);
@@ -164,6 +166,7 @@
           {slug}
           {name}
           url={pullUrl}
+          passphrase={pullPass}
           now={pullNow}
           blocked={pushKeys ? `${name} comes from the host’s own studio now. A show comes from one place: end ${pushKeys === 1 ? 'the key' : 'each key'} below, then pull a stream.` : ''}
           onMade={load}

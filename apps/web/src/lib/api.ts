@@ -159,6 +159,9 @@ export interface CallInRequest {
   consent: { accepted: boolean; version: string } | null;
   /** The answered challenge (lib/challenge.ts); left out where the station turned it off. */
   challenge?: ChallengeAnswer;
+  /** The chat session, when the caller is signed in to the chat on this page (1.4, ADR-0304):
+   *  the studio sees whether that chat account is banned. The answer is the same either way. */
+  chat_session?: string;
 }
 
 /** Call-in's challenge (crates/control/src/challenge.rs). */

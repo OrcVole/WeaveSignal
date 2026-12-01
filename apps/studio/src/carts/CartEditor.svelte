@@ -391,6 +391,8 @@
         <div class="ask" role="group" aria-labelledby="ce-ask">
           <b id="ce-ask">Remove “{orig.label}” from {cartKey(orig.slot)}?</b>
           <span>The cart goes from {where}, and its sound is deleted from the station. This cannot be undone.</span>
+          <!-- A playlist that holds it keeps its row (1.4; ADR-0304): the removal says how many do. -->
+          {#if orig.playlists}<span data-testid="ce-playlists">{orig.playlists === 1 ? 'One playlist plays' : `${orig.playlists} playlists play`} it. Its row stays in {orig.playlists === 1 ? 'that list' : 'each'}, marked REMOVED, and is passed over until you take it out. To change the sound and keep the rows, replace the sound instead.</span>{/if}
           <div class="acts">
             <button id="ce-keep" type="button" class="btn primary" disabled={busy} onclick={() => (removing = false)}>Keep it</button>
             <button type="button" class="btn danger-hollow" disabled={busy} aria-busy={phase === 'removing' || undefined} onclick={remove}>Remove cart</button>

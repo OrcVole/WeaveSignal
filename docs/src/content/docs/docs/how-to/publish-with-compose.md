@@ -101,14 +101,24 @@ LiveKit tells browsers that TURN over TLS is on port 443 whatever port it listen
 
 ## Renewal
 
-Caddy renews the certificate about thirty days before it expires, and the proxy picks it up at once.
-**LiveKit reads its TURN certificate once, when it starts.** Within those thirty days, between shows, run:
+Caddy renews the certificate by itself some time before it expires, and the proxy picks it up at once.
+**LiveKit reads its TURN certificate once, when it starts**, so it keeps offering the old one until it is restarted. Updating the station with the script does not restart LiveKit when nothing about it changed. If nobody restarts it, the proxy and the room keep working; only TURN over TLS, for the guests who need it, fails once the old certificate expires.
+
+**To have it done for you** (from 1.4.0), add the line the script prints after a public install to your crontab (`crontab -e`). It runs daily:
+
+```text
+30 4 * * * XDG_RUNTIME_DIR=/run/user/1000 PATH=… /path/to/deploy/compose/weavesignal.sh --renew-turn --if-idle --engine podman --project weavesignal --env-file /path/to/.env >> …
+```
+
+Use the printed line, not this one: it carries your paths, your user's number and your `PATH`. `--renew-turn --if-idle` restarts LiveKit only when the certificate file is newer than LiveKit's start, **and** nobody is in the live room, a caller's line, a host's monitor page or the rehearsal studio, **and** the station does not report the desk on air (the `on_air` of what is playing now: a live show, a host in their own studio), **and** (from 1.4) the schedule has no show on air and nobody at the desk is on air, which it asks with the station key from the settings file, so a show from a host's own studio or a pull that has been quiet for a few seconds still holds it back; otherwise it does nothing and the next day's run tries again. A page left open in a room holds the restart back every day, and only the log says so. It needs `python3`. When it cannot read the certificate, ask what is on air or ask LiveKit who is there, it leaves LiveKit alone and fails, saying why in its log. Somebody who joins in the second between the question and the restart is dropped and has to join again. Only LiveKit is restarted; the desk keeps running and connects to it again, which has not been tried with a real desk under this renewal: look at the studio after the first one. The line runs only while this checkout and the settings file stay where they are. A [Quadlets station](/docs/how-to/run-with-quadlets/#renew-turns-certificate) has a timer instead.
+
+**By hand**, between shows:
 
 ```sh
 deploy/compose/weavesignal.sh --renew-turn
 ```
 
-It restarts LiveKit and drops everyone in the room, so do it off air. Updating the station with the script does not restart LiveKit when nothing about it changed. If you forget, the proxy and the room keep working; only TURN over TLS, for the guests who need it, fails once the old certificate expires.
+It restarts LiveKit at once and drops everyone in the room, so do it off air.
 
 ## Check it
 
@@ -119,7 +129,7 @@ curl -I https://station.example/programme.opus
 
 Open `https://station.example/` in a browser for the player. Call-in stays closed until `CONSENT_CONTACT` is set ([Open call-in](/docs/how-to/install-with-weavesignal-sh/#open-call-in)).
 
-`just public-check`, from the repository, runs the route's own test with no public domain: it renders the bundle, runs the generated proxy settings with Caddy's own certificate authority in front of stand-in services, and starts LiveKit on the certificate Caddy made.
+`just public-check`, from the repository, runs the route's own test with no public domain: it renders the bundle, runs the generated proxy settings with Caddy's own certificate authority in front of stand-in services, and starts LiveKit on the certificate Caddy made. `just turn-renew-check` swaps the certificate file under a running LiveKit and checks that `--renew-turn --if-idle` waits for an empty room and for the desk to be off air (a stand-in says what is on air) and that LiveKit then offers the new one; it runs no desk, and it has not been run against a certificate renewed by a real certificate authority.
 
 ## Where it has run
 

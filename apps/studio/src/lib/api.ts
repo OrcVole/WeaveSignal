@@ -10,6 +10,7 @@
 // the Authorization header.
 
 import type { CartMode, CartsView, Catalogue } from '../../../../packages/ui/carts.ts';
+import type { OnDesk, PlaylistCatalogue, PlaylistView, RowSave } from '../../../../packages/ui/playlist.ts';
 import type { StationMode } from '../../../../packages/ui/states.ts';
 import type { EpisodeView, ShowInput, ShowView } from './schedule.ts';
 import { markOwn, newChange, unmarkOwn } from './ruleNotice.ts';
@@ -86,7 +87,9 @@ export interface Caller {
   note: string;
   name_on_air: string;
   declined: { at_ms: number; reason: string } | null;
-  banned_before: { date: string; reason: string } | null;
+  /** BANNED BEFORE: the station's list, a phone number's ban, or (`chat`, 1.4, ADR-0304) a ban
+   *  in the chat on the chat account the caller was signed in to when they called. */
+  banned_before: { date: string; reason: string; chat?: boolean } | null;
   /** A phone caller's line (17f): the last four digits at most, never the number; absent or
    *  null for a browser caller. A withheld caller cannot be banned by number. */
   phone?: { number: string; withheld: boolean; can_ban: boolean } | null;
@@ -178,6 +181,9 @@ export interface View {
   };
   notices: Notice[];
   carts: CartsView;
+  /** The DJ's playlists (1.4): the version of the lists, and the list on the desk. Absent from
+   *  a station older than 1.4, which has none. */
+  playlist?: PlaylistView;
   /** How far behind listeners hear (ADR-0103, ADR-0272): the parts read live and the rest as
    *  the station's setting. */
   listener_delay: ListenerDelay;
@@ -190,6 +196,10 @@ export interface View {
    *  or null while no keyed show's window is open. */
   keyed?: {
     show: string;
+    /** The scheduled end of the window, in the station's clock (ms): what the desk sends after it
+     *  is public, so the desk counts down to it. Null when the show opens to everyone then, or
+     *  another keyed window follows directly. Absent from a station before 1.4. */
+    end_ms?: number | null;
     kept: boolean;
     /** Playout itself answered the station's last look (1.3.2). False while playout does not
      *  answer: `kept` and `public_hears` are then what the listener process does by design, not
@@ -442,7 +452,12 @@ export type ScreenerCommand =
 
 export type CartCommand =
   | { op: 'toggle' | 'fire' | 'stop' | 'cue'; cart: string }
-  | { op: 'stop_last' | 'fade_all' | 'clear_cue' };
+  | { op: 'stop_last' | 'fade_all' | 'clear_cue' }
+  /** The playlist on the desk (1.4): `F8` plays its NEXT row (`expect` is the row this window
+   *  shows as NEXT, so a second press that finds the mark moved starts nothing), `F9` fades the
+   *  row it started, `⇧F8` cues the NEXT row or takes it out of the cue. */
+  | { op: 'playlist_next'; expect: string | null }
+  | { op: 'playlist_stop' | 'playlist_cue' };
 
 export type ChatCommand =
   | { op: 'mode'; mode: 'slow' | 'hold_new' | 'links_trusted'; on: boolean }
@@ -892,11 +907,34 @@ async function stationFetch(input: RequestInfo | URL, init: RequestInit = {}): P
   const type = headerOf(init.headers, 'content-type');
   if (type) headers['x-station-content-type'] = type;
   const body = await bodyBytes(init.body);
-  const head = await invoke<Head>('station_fetch', body ?? new Uint8Array(), { headers });
+  const signal = init.signal ?? null;
+  const stopped = () => new DOMException('The request was stopped.', 'AbortError');
+  if (signal?.aborted) throw stopped();
+  const asked = invoke<Head>('station_fetch', body ?? new Uint8Array(), { headers });
+  // Stopped before the station answered (the follow loop gives up on a station that says
+  // nothing): the page is told at once. The Rust side has no id to stop yet, so an answer that
+  // still comes is stopped when it does; left alone, it would be an event stream read by nobody.
+  let early: (() => void) | null = null;
+  const head = await (signal
+    ? Promise.race([
+        asked,
+        new Promise<never>((_, reject) => {
+          early = () => {
+            done = true;
+            void asked.then((late) => invoke('station_stop', { id: late.id })).catch(() => {});
+            reject(stopped());
+          };
+          signal.addEventListener('abort', early, { once: true });
+        }),
+      ])
+    : asked);
+  if (early) signal?.removeEventListener('abort', early);
   id = head.id;
-  init.signal?.addEventListener('abort', () => {
+  signal?.addEventListener('abort', () => {
+    // An answer already read to its end has nothing left to stop.
+    if (done) return;
     void invoke('station_stop', { id: head.id });
-    finish(new DOMException('The request was stopped.', 'AbortError'));
+    finish(stopped());
   });
   const nullBody = head.status === 204 || head.status === 205 || head.status === 304;
   return new Response(nullBody ? null : stream, {
@@ -1093,6 +1131,31 @@ export async function catalogue(show: string | null = null): Promise<Catalogue> 
   return data as Catalogue;
 }
 
+// --- playlists (1.4; ADR-0304) -------------------------------------------------------------
+
+/** What a change to the lists answers: the lists, or a new list's id with them. */
+export type PlaylistAnswer = PlaylistCatalogue | { id: string; catalogue: PlaylistCatalogue };
+
+/** The station's playlists, and `show`'s own beside them, each with its rows in order; read
+ *  again when the view's `playlist.version` moves, or the window's show changes. */
+export const playlists = (show: string | null = null) => call<PlaylistCatalogue>('GET', `/api/v1/playlists${show ? `?show=${encodeURIComponent(show)}` : ''}`);
+
+/** Make an empty list for the station (`show` null) or a show. A refusal throws a `FieldError`
+ *  with the station's sentence (a name in use and a 21st list are 409). */
+export const makePlaylist = (name: string, show: string | null) => call<{ id: string; catalogue: PlaylistCatalogue }>('POST', '/api/v1/playlists', { name, show, play_through: false });
+
+/** Save the whole of a list at the version this window read: its name, the setting and every
+ *  row in its new order. 409 when someone saved it since, with who. */
+export const savePlaylist = (id: string, save: { version: number; name: string; play_through: boolean; rows: RowSave[] }) =>
+  call<PlaylistCatalogue>('PUT', `/api/v1/playlists/${encodeURIComponent(id)}`, save);
+
+/** Delete a list at the version this window read; its carts stay on the wall. */
+export const deletePlaylist = (id: string, version: number) => call<PlaylistCatalogue>('DELETE', `/api/v1/playlists/${encodeURIComponent(id)}?version=${version}`);
+
+/** Put one of an owner's lists on its desk, move the mark (`next`: Next from here; `restart`:
+ *  the first row), or take the owner's list off the desk (`playlist` null). Nothing starts. */
+export const runPlaylist = (run: { show: string | null; playlist: string | null; next?: string | null; restart?: boolean }) => call<PlaylistCatalogue>('PUT', '/api/v1/playlists/run', run);
+
 export type LinkState = 'connecting' | 'live' | 'lost';
 
 /** Follow the studio's view: `onView` on each event, `onLink` as the stream comes and goes.
@@ -1103,22 +1166,75 @@ export function follow(onView: (v: View) => void, onLink: (s: LinkState, why?: s
   return followEvents<View>('/api/v1/studio/events', onView, onLink);
 }
 
+/** How often the station says something on an event stream when it has nothing to say: a
+ *  keep-alive comment (`:` and an empty line) every 10 seconds on `/api/v1/studio/events` and
+ *  `/api/v1/rehearsal/events` (`KeepAlive::new().interval(…)` in crates/control `app.rs` and
+ *  `rehearsal.rs`; the timer starts again at every event, so no healthy stream is quiet for
+ *  longer). A view comes only when something changed, so a quiet station sends nothing else. */
+export const KEEP_ALIVE_MS = 10_000;
+
+/** How long an event stream may say nothing before the link is taken as gone: two keep-alives
+ *  missed, and half as long again for a slow link. A network that goes silent (Wi-Fi that drops
+ *  quietly, a VPN that stops passing packets) resets nothing, so without this the stream stays
+ *  open and the frame reads Connected over a stale desk for minutes (the Windows run of 1.3.4,
+ *  finding 1). The same limit bounds the wait for the answer's first line. */
+export const SILENCE_MS = 25_000;
+
+/** What the frame and the place of the desk say of a link ended for silence. */
+export const SILENT_WHY = `The station has sent nothing for ${SILENCE_MS / 1000} seconds.`;
+
+/** A clock for one try at a stream: once `SILENCE_MS` pass with no `heard()`, `gone` rejects
+ *  and `close` (whatever then ends the wait in hand) is called. Counted on bytes as they
+ *  arrive, not on events: a keep-alive is no event. */
+function silenceWatch(): { heard: () => void; gone: Promise<never>; silent: () => boolean; end: () => void; close: (() => void) | null } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let silent = false;
+  let trip!: (e: Error) => void;
+  const gone = new Promise<never>((_, reject) => (trip = reject));
+  // Nothing may be waiting on it when the try ends another way.
+  gone.catch(() => {});
+  const watch = {
+    heard: () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        silent = true;
+        trip(new Error(SILENT_WHY));
+        watch.close?.();
+      }, SILENCE_MS);
+    },
+    gone,
+    silent: () => silent,
+    end: () => clearTimeout(timer),
+    close: null as (() => void) | null,
+  };
+  watch.heard();
+  return watch;
+}
+
 /** Follow one of the control plane's event streams (`/api/v1/studio/events`,
  *  `/api/v1/rehearsal/events`): `onData` with each event's data as JSON, `onLink` as the stream
  *  comes and goes, reconnecting after a second as `follow` does. A refusal whose status is in
  *  `gone` ends the loop for good (a station too old for the route answers 404), as an ended
- *  sign-in does. Returns a stop function. */
+ *  sign-in does. A stream that says nothing for `SILENCE_MS` is closed and counted lost, with
+ *  `SILENT_WHY`, and tried again like any other loss. Returns a stop function. */
 export function followEvents<T>(path: string, onData: (v: T) => void, onLink: (s: LinkState, why?: string) => void, gone: readonly number[] = []): () => void {
   let stopped = false;
   let ctrl: AbortController | null = null;
   const run = async () => {
     while (!stopped) {
-      ctrl = new AbortController();
+      const mine = (ctrl = new AbortController());
+      const quiet = silenceWatch();
+      // Silence stops the request, whatever of it is in hand: the answer's first line, a
+      // refusal's body that never comes, the stream.
+      quiet.close = () => mine.abort();
       onLink('connecting');
       try {
-        const res = await netFetch(`${base()}${path}`, { headers: headers(false), signal: ctrl.signal });
+        // The wait for the answer is raced against the silence clock, not left to the abort
+        // alone: the loop goes on whether or not the request ends when it is stopped.
+        const res = await Promise.race([netFetch(`${base()}${path}`, { headers: headers(false), signal: mine.signal }), quiet.gone]);
         if (!res.ok || !res.body) {
-          const data = await res.json().catch(() => ({}));
+          // A refusal's body is waited for no longer than anything else.
+          const data = await Promise.race([res.json().catch(() => ({})), quiet.gone]);
           const why = data.error ?? `${res.status} ${res.statusText}`;
           if (sessionOver || gone.includes(res.status)) {
             stopped = true;
@@ -1127,12 +1243,20 @@ export function followEvents<T>(path: string, onData: (v: T) => void, onLink: (s
           }
           throw new Error(why);
         }
+        quiet.heard();
         onLink('live');
         const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+        // Silence ends the read in hand: a cancelled reader answers it as an ended stream
+        // (not one more waiter on the clock per read: a stream lasts hours and has thousands).
+        quiet.close = () => {
+          mine.abort();
+          void reader.cancel().catch(() => {});
+        };
         let buf = '';
         for (;;) {
           const { value, done } = await reader.read();
           if (done) break;
+          quiet.heard();
           buf += value;
           let cut: number;
           while ((cut = buf.indexOf('\n\n')) >= 0) {
@@ -1146,10 +1270,17 @@ export function followEvents<T>(path: string, onData: (v: T) => void, onLink: (s
             if (data) onData(JSON.parse(data) as T);
           }
         }
+        if (quiet.silent()) throw new Error(SILENT_WHY);
         onLink('lost', 'the control plane closed the stream');
       } catch (e) {
         if (stopped) return;
-        onLink('lost', e instanceof Error ? e.message : String(e));
+        // Silence is said as silence, whatever closing the stream then reported.
+        onLink('lost', quiet.silent() ? SILENT_WHY : e instanceof Error ? e.message : String(e));
+      } finally {
+        quiet.end();
+        // Close what is left of this try: after silence the request is still open, and a
+        // stream given up on must not be read on by the Rust side or the browser.
+        mine.abort();
       }
       await new Promise((r) => setTimeout(r, 1000));
     }
@@ -1718,8 +1849,11 @@ export interface ShowKey {
   key_id: string;
   /** How the host means to send: a hint, not a lock. `pull`: the station opens `pull_url` itself. */
   hint: SourceVia;
-  /** For a pull: the address the station opens while the slot's door is open. */
+  /** For a pull: the address the station opens while the slot's door is open (never with its
+   *  SRT passphrase, which the station keeps sealed). */
   pull_url?: string | null;
+  /** For an SRT pull (1.4): the station keeps a passphrase for it. Absent before 1.4. */
+  pull_passphrase?: boolean;
   created_by: string;
   created_ms: number;
   last_used_ms: number | null;
@@ -1752,7 +1886,7 @@ export interface SourceDetails {
   icecast: { port: number; mount: string; user: string; password: string };
   srt: { port: number; streamid: string; passphrase: string; pbkeylen: number; url: string | null };
   /** For a pull: what the station opens. Absent from a control plane older than 1.2. */
-  pull?: { url: string; kind: 'http' | 'hls' | 'srt' } | null;
+  pull?: { url: string; kind: 'http' | 'hls' | 'srt'; passphrase?: PullPassphrase } | null;
   /** WHIP (17d), as OBS asks for it: port 0 when the station has it off; `url` null when off or
    *  the station has no public address. */
   whip: { port: number; url: string | null; bearer_token: string };
@@ -1763,6 +1897,10 @@ export interface KeyRow extends ShowKey {
   last_refusal: SourceLogEntry | null;
   details: SourceDetails;
 }
+
+/** An SRT pull's passphrase as the station says it (1.4): kept, or kept and no longer readable
+ *  (the station's token key changed). Never the passphrase itself. */
+export type PullPassphrase = 'kept' | 'unreadable';
 
 /** A show's keys, live and ended, newest first, and where the show comes from. */
 export interface KeyList {
@@ -1955,6 +2093,12 @@ export interface RehearsalView {
   window?: HandoverWindow | null;
   /** Whether the person asking may run the open session (1.3.1); absent from an older station. */
   may_run?: boolean;
+  /** The rehearsed show's playlist on the rehearsal's own mark (1.4), in the shape of the studio
+   *  view's `playlist.on_desk`; its state is `waits_for_next` or `ended`. Null with no session or
+   *  no list on the desk; absent from an older station. */
+  playlist?: OnDesk | null;
+  /** While a playlist is shown: "In rehearsal the list waits for Next." (1.4). */
+  playlist_words?: string | null;
 }
 
 /** A switch or a cart at the rehearsal desk (`POST /api/v1/rehearsal/commands`). `on_air` is the
@@ -1964,7 +2108,11 @@ export type RehearsalCommand =
   | { op: 'talk_to'; identity: string; to: string; on: boolean }
   | { op: 'cart_fire'; cart: string; cue?: boolean }
   | { op: 'cart_stop'; cart: string }
-  | { op: 'cart_stop_all'; cue?: boolean | null };
+  | { op: 'cart_stop_all'; cue?: boolean | null }
+  /** 1.4: the rehearsed show's playlist, on the rehearsal's own mark (F8, F9, ⇧F8). */
+  | { op: 'playlist_next'; expect?: string | null }
+  | { op: 'playlist_stop' }
+  | { op: 'playlist_cue' };
 
 /** The rehearsal studio now. A station older than 1.3.0 answers 404 (`FieldError`). */
 export const getRehearsal = () => call<RehearsalView>('GET', '/api/v1/rehearsal');

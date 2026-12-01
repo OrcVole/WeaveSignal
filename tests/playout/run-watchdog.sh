@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: 2026 The WeaveSignal contributors
 #
 # The stream watchdog (1.3.4, ADR-0296 point 3) with the real playout/listeners.liq in Liquidsoap
-# 2.5.0-rc1. On published 1.3.2 stations a mount stayed taken with nothing of ours on it: the
+# 2.5.0-rc2 (rc1 until 1.4). On published 1.3.2 stations a mount stayed taken with nothing of ours on it: the
 # listener process's own output was refused "403, Mountpoint already taken" every 4 s and the mount
 # answered 404 for hours. Here the same refusal comes from the same icecast.server: a squatter (a
 # second Liquidsoap, with the source password, that never retries) logs in on a mount while the
@@ -37,13 +37,14 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
+. "$root/tests/lib/sound.sh"
 run="$here/run-watchdog"
 PLAYOUT_DIR=${PLAYOUT_DIR:-$root/playout}
 LISTENERS_PORT=${LISTENERS_PORT:-25612}
 FEED_PORT=${FEED_PORT:-25615}
 CLASH_PORT=${CLASH_PORT:-25622}
 CLASH_FEED_PORT=${CLASH_FEED_PORT:-25625}
-LIQ_IMAGE=${LIQ_IMAGE:-docker.io/savonet/liquidsoap:v2.5.0-rc1}
+LIQ_IMAGE=${LIQ_IMAGE:-localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3}
 SOURCE_PASSWORD=watchdog-test-only
 prefix=${WEAVESIGNAL_TEST_PREFIX:-p134}-watchdog
 base="http://127.0.0.1:$LISTENERS_PORT"
@@ -105,7 +106,7 @@ cleanup() {
   for p in "${caps[@]}"; do kill "$p" 2>/dev/null || true; done
   [ -n "${held:-}" ] && kill "$held" 2>/dev/null || true
   [ -n "${lease:-}" ] && kill "$lease" 2>/dev/null || true
-  [ -n "${stand:-}" ] && kill -KILL "$stand" 2>/dev/null || true
+  [ -n "${stand:-}" ] && kill -KILL -- "-$stand" 2>/dev/null || true
   for c in listeners clash playout squat; do
     podman logs "$prefix-$c" > "$run/$c.log" 2>&1 || true
     podman rm -f "$prefix-$c" >/dev/null 2>&1 || true
@@ -162,7 +163,9 @@ wait_log() {
 # kind mount: log in on the mount and stay; returns once the listener server holds it. The squatter's
 # own "successful" comes a second or two before the server has taken the source in, and a login made in
 # that gap is accepted too, after which the server drops both: the mount is then not held at all. So
-# wait for the server's line, then a moment more.
+# wait for the server's side, then a moment more: its log line (rc1 logs it at the level the listener
+# process shows; rc2 logs it only at a more verbose one) or, with rc2, the mount in its /status.json
+# (the squatted mount's own output is stopped or refused, so a listed mount is the squatter's).
 squat() {
   local i before login="Source logging in at mountpoint \"/$2\""
   podman rm -f "$prefix-squat" >/dev/null 2>&1 || true
@@ -170,7 +173,8 @@ squat() {
   podman run -d --name "$prefix-squat" "${common[@]}" -e "SQUAT_MOUNT=$2" "$LIQ_IMAGE" "/r/squat-$1.liq" >/dev/null
   for i in $(seq 1 60); do
     if podman logs "$prefix-squat" 2>&1 | grep -q "Connection setup was successful" &&
-      [ "$(count "$login")" -gt "$before" ]; then
+      { [ "$(count "$login")" -gt "$before" ] ||
+        curl -s --max-time 2 "$base/status.json" | grep -q "\"mount\":\"/$2\""; }; then
       sleep 3; return 0
     fi
     sleep 1
@@ -181,8 +185,10 @@ unsquat() { podman logs "$prefix-squat" > "$run/squat-$1.log" 2>&1 || true; podm
 tones() {   # mount: which of 300, 440 and 660 Hz the next 6 s of it carry, as JSON
   local f i
   # An output that has just connected is not served for a second or two: wait for the mount first.
+  # Then the mount answers but sends nothing until icecast.server holds its 12 s pre-buffer of the
+  # new source (1.4, Liquidsoap patch 0002; tests/lib/sound.sh): listen once it sends, within 30 s.
   for i in $(seq 1 60); do [ "$(code "$1")" = 200 ] && break; sleep 1; done
-  sleep 2
+  sound_wait "$base/$1" 30 || true
   f="$run/cap/$1-$(date +%s)"
   curl -s -N --max-time 6 -o "$f" "$base/$1" || true
   ffmpeg -v error -y -i "$f" -ac 1 -ar 16000 -f s16le "$f.s16" 2>/dev/null || true
@@ -193,7 +199,9 @@ restarts() { st 'len(d.get("restarts", []))'; }
 # The proof that a restart happened in place: Liquidsoap's own PID in the container (execv keeps
 # it), and the container's start time and restart count (no container restart).
 pid() { echo "$(podman top "$prefix-listeners" pid args 2>/dev/null | awk '$2 ~ /liquidsoap$/ {print $1; exit}') $(podman inspect -f '{{.State.StartedAt}} {{.RestartCount}}' "$prefix-listeners")"; }
-refused() { echo "\[$1:2\] Connection failed: 403, Mountpoint already taken"; }
+# The server's refusal of a taken mount: "409, Conflict" from Liquidsoap 2.5.0-rc2's icecast.server
+# (Icecast 2.5's reply), "403, Mountpoint already taken" from rc1's.
+refused() { echo "\[$1:2\] Connection failed: \(409, Conflict\|403, Mountpoint already taken\)"; }
 
 # ---- Up ----
 up 180 || die "the listener process did not come up"
@@ -278,7 +286,10 @@ for d in sorted(os.listdir(root)):
             print(f"{d}/{f}:{size}")
 PY2
 }
-before=$(logfiles before); after1=$(logfiles after); sleep 5; after2=$(logfiles after)
+# rc2's file output writes in 64 KiB pieces (8 s of the 64 kbit/s logger), rc1's more often: wait up
+# to 20 s for the next piece.
+before=$(logfiles before); after1=$(logfiles after)
+for i in $(seq 1 20); do sleep 1; after2=$(logfiles after); [ "$after2" != "$after1" ] && break; done
 check "the logger's file from before the restart is kept, not empty ($before)" '[[ $before == *:[1-9]* ]]'
 check "a new file begun after the restart grows ($after1 then $after2)" \
   '[ -n "$after2" ] && [ "${after2##*:}" -gt "${after1##*:}" ] 2>/dev/null'
@@ -292,18 +303,21 @@ helper="$run/deadline.sh"
 podman exec "$prefix-listeners" cat /tmp/weavesignal-watchdog-deadline.sh > "$helper" 2>/dev/null || true
 check "the listener process left a copy of the deadline's helper in its own /tmp" '[ -s "$helper" ]'
 gone() { [ ! -e "/proc/$1" ] || grep -q '^State:.*Z' "/proc/$1/status" 2>/dev/null; }
-env -i WEAVESIGNAL_LISTENERS_WATCHDOG_RESTARTS=100 bash -c 'sleep 600; :' listeners.liq 2>/dev/null & stand=$!
+# Each stand-in in a session of its own, ended as a whole: its `sleep 600` holds what the test inherited,
+# the stack lock included, and left alone it kept the lock for ten minutes after the test (2026-11-30).
+unstand() { kill -KILL -- "-$stand" 2>/dev/null || true; wait "$stand" 2>/dev/null || true; }
+setsid env -i WEAVESIGNAL_LISTENERS_WATCHDOG_RESTARTS=100 bash -c 'sleep 600; :' listeners.liq 2>/dev/null & stand=$!
 bash -c "$(cat "$helper")" watchdog-deadline "$stand" 12345 2; sleep 5
 check "the helper kills a run that has not executed again by its deadline" 'gone "$stand"'
-kill -KILL "$stand" 2>/dev/null || true; wait "$stand" 2>/dev/null || true
-env -i WEAVESIGNAL_LISTENERS_WATCHDOG_RESTARTS=100,12345 bash -c 'sleep 600; :' listeners.liq & stand=$!
+unstand
+setsid env -i WEAVESIGNAL_LISTENERS_WATCHDOG_RESTARTS=100,12345 bash -c 'sleep 600; :' listeners.liq & stand=$!
 bash -c "$(cat "$helper")" watchdog-deadline "$stand" 12345 2; sleep 5
 check "and spares one whose environment lists the restart (it has executed again)" '! gone "$stand"'
-kill -KILL "$stand" 2>/dev/null || true; wait "$stand" 2>/dev/null || true
-env -i WEAVESIGNAL_LISTENERS_WATCHDOG_RESTARTS=100 bash -c 'sleep 600; :' other.liq & stand=$!
+unstand
+setsid env -i WEAVESIGNAL_LISTENERS_WATCHDOG_RESTARTS=100 bash -c 'sleep 600; :' other.liq & stand=$!
 bash -c "$(cat "$helper")" watchdog-deadline "$stand" 12345 2; sleep 5
 check "and spares a process that is not the listener process" '! gone "$stand"'
-kill -KILL "$stand" 2>/dev/null || true; wait "$stand" 2>/dev/null || true; stand=""
+unstand; stand=""
 k=$(tones programme-keyed.opus)
 check "the keyed mount carries our keyed feed again (660 Hz $(echo "$k" | tone 660) s, squatter's 300 Hz $(echo "$k" | tone 300) s)" \
   '[ "$(echo "$k" | tone 300)" = 0 ] && python3 -c "import sys; sys.exit(0 if $(echo "$k" | tone 660) > 3 else 1)"'

@@ -19,9 +19,23 @@
 ARG BASE=docker.io/cloudron/base:6.0.1@sha256:7b1e729960c3ca312d26e886917ba89483241bba0219ff292858e10d9d5768ee
 ARG LIVEKIT=docker.io/livekit/livekit-server:v1.13.10@sha256:89ca9ce0791e18d6e03bf6e2c49ceb27e1c754eae8bd50c989386c1a5963791a
 ARG NODE=docker.io/library/node:24.22.1-bookworm-slim@sha256:2dd9a4f758e173b65fee15388f7706af6fb01ef50cf7a2c0538711d67a6981ae
+# Liquidsoap, built from its source without fdk-aac or any other non-free part
+# (deploy/images/liquidsoap; `just liquidsoap-image` builds this tag first). Savonet's .deb, used
+# until 1.3.4, carries an FFmpeg built `--enable-nonfree --enable-libfdk-aac`, which FFmpeg itself
+# calls "nonfree and unredistributable" (ADR-0105, ADR-0229).
+ARG LIQUIDSOAP_IMAGE=localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3
+# Fresh system packages (1.4, ADR-0306 O3): every apt step names PACKAGES_DATE, so a new date runs
+# each of them again (Ubuntu's newest packages, upgrades of the base image's own included), while
+# the same date takes them all from the cache, and a release build then gives the very image the
+# gates ran. Move the date to take security fixes; never `date` at build time. The final stage
+# installs in several steps, none near the registry's 100 MiB upload limit (one step made a 762 MB
+# layer before). What was installed, with versions, is written to
+# /usr/share/weavesignal/packages.txt.
+ARG PACKAGES_DATE=2026-11-30
 
 ########################################################################
 FROM ${LIVEKIT} AS livekit
+FROM ${LIQUIDSOAP_IMAGE} AS liquidsoap
 
 ########################################################################
 # The station's public pages (apps/web, M3 and M6): the player with call-in and the chat, the
@@ -51,9 +65,10 @@ ARG SRT_SHA256=017cd1e437ef2073a4dd10ddf7b55e86bc3d6ebac0393d13bd22f6a57055d32b
 ARG GST_RS_TAG=0.15.4+fixup
 ARG GST_RS_COMMIT=c164a6696fcb0408f72a108e5f35ec25eb047464
 ARG CARGO_C_VERSION=0.10.16
+ARG PACKAGES_DATE
 
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update \
+RUN echo "Ubuntu packages of ${PACKAGES_DATE}" && apt-get update && apt-get -y upgrade \
     && apt-get install -y --no-install-recommends \
         build-essential pkg-config cmake git curl ca-certificates tcl \
         libssl-dev libgnutls28-dev nettle-dev libgmp-dev \
@@ -71,8 +86,8 @@ RUN curl -fsSL -o /tmp/rustup-init \
     && rm /tmp/rustup-init
 
 # libsrt 1.5.7, built as Ubuntu builds it (GnuTLS, the library named srt-gnutls) so it drops in
-# for Ubuntu's 1.5.4 under the same soname; GStreamer's srt plugin then loads it. Liquidsoap's
-# .deb carries its own libsrt 1.5.7 (checked with `strings`), so playout needs nothing here.
+# for Ubuntu's 1.5.4 under the same soname; GStreamer's srt plugin and Liquidsoap (linked to
+# that soname, deploy/images/liquidsoap) then load it; the final stage checks both.
 RUN curl -fsSL -o /tmp/srt.tar.gz https://github.com/Haivision/srt/archive/refs/tags/v${SRT_VERSION}.tar.gz \
     && echo "${SRT_SHA256}  /tmp/srt.tar.gz" | sha256sum -c - \
     && mkdir /src && tar -C /src -xzf /tmp/srt.tar.gz && rm /tmp/srt.tar.gz \
@@ -148,22 +163,58 @@ RUN --mount=type=cache,target=/opt/cargo/registry \
 ########################################################################
 FROM ${BASE}
 ARG SRT_VERSION=1.5.7
-ARG LIQUIDSOAP_DEB=liquidsoap_2.5.0-ubuntu-resolute-ocaml5.5.1-1_amd64.deb
-ARG LIQUIDSOAP_TAG=v2.5.0-rc1
-ARG LIQUIDSOAP_SHA256=f19fd30cf82ce843ee6a8b924b2097e3259b8aa56887952609f09b4541ebeebb
+ARG LIQUIDSOAP_IMAGE
+ARG PACKAGES_DATE
 
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update \
+# The base image's own packages brought up to date, then the runtime's in steps of about 130 MB
+# installed: each of the first steps names the largest libraries of one part (GStreamer's
+# dependencies) and apt adds what they need. An anchor Ubuntu has renamed is skipped with a warning
+# (the last steps install it anyway, in a larger layer: release/check-big-layers.sh says so before
+# any push). Then GStreamer as before, then Liquidsoap's libraries, then Liquidsoap.
+RUN echo "Ubuntu packages of ${PACKAGES_DATE}" && apt-get update && apt-get -y upgrade \
+    && rm -rf /var/lib/apt/lists/*
+RUN echo "Ubuntu packages of ${PACKAGES_DATE}" && apt-get update \
+    && { apt-get install -y --no-install-recommends libllvm21 \
+         || echo "WARNING: libllvm21 is not in Ubuntu now: GStreamer's step installs its LLVM instead" >&2; } \
+    && rm -rf /var/lib/apt/lists/*
+RUN echo "Ubuntu packages of ${PACKAGES_DATE}" && apt-get update \
+    && { apt-get install -y --no-install-recommends mesa-libgallium libicu78 libdnnl3.6 \
+         || echo "WARNING: an anchor of this step is not in Ubuntu now: GStreamer's step installs it instead" >&2; } \
+    && rm -rf /var/lib/apt/lists/*
+RUN echo "Ubuntu packages of ${PACKAGES_DATE}" && apt-get update \
+    && { apt-get install -y --no-install-recommends libflite1 libonnxruntime1.23 libx265-215 \
+           libtensorflow-lite2.14.1 adwaita-icon-theme glycin-loaders \
+         || echo "WARNING: an anchor of this step is not in Ubuntu now: GStreamer's step installs it instead" >&2; } \
+    && rm -rf /var/lib/apt/lists/*
+RUN echo "Ubuntu packages of ${PACKAGES_DATE}" && apt-get update \
     && apt-get install -y --no-install-recommends \
         gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
         gstreamer1.0-nice gstreamer1.0-tools libsrt1.5-gnutls ca-certificates msmtp \
         gstreamer1.0-x libdav1d7 fontconfig \
-    && curl -fsSL -o /tmp/${LIQUIDSOAP_DEB} \
-        https://github.com/savonet/liquidsoap/releases/download/${LIQUIDSOAP_TAG}/${LIQUIDSOAP_DEB} \
-    && echo "${LIQUIDSOAP_SHA256}  /tmp/${LIQUIDSOAP_DEB}" | sha256sum -c - \
-    && apt-get install -y --no-install-recommends /tmp/${LIQUIDSOAP_DEB} \
-    && rm -f /tmp/${LIQUIDSOAP_DEB} \
     && rm -rf /var/lib/apt/lists/*
+# Liquidsoap (deploy/images/liquidsoap): first the Ubuntu packages its binary links, as that
+# image lists them (FFmpeg's libraries among them, Ubuntu's own build, GPL, never nonfree), then the
+# binary and its library. Its libsrt is this image's own 1.5.7 below.
+# FFmpeg's largest libraries first, in a layer of their own (an anchor Ubuntu has renamed is skipped
+# with a warning and installed by the next step), so neither layer nears 95 MiB compressed.
+RUN echo "Ubuntu packages of ${PACKAGES_DATE}" && apt-get update \
+    && { apt-get install -y --no-install-recommends libavcodec62 libavfilter11 libcodec2-1.2 libplacebo360 \
+           libsvtav1enc2 libaom3 \
+         || echo "WARNING: an anchor of this step is not in Ubuntu now: the next step installs it" >&2; } \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=liquidsoap /usr/share/weavesignal/liquidsoap-runtime-packages.txt /usr/share/weavesignal/
+RUN echo "Ubuntu packages of ${PACKAGES_DATE}" && apt-get update \
+    && xargs apt-get install -y --no-install-recommends < /usr/share/weavesignal/liquidsoap-runtime-packages.txt \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=liquidsoap /usr/bin/liquidsoap /usr/bin/liquidsoap
+COPY --from=liquidsoap /usr/share/liquidsoap /usr/share/liquidsoap
+COPY --from=liquidsoap /usr/share/doc/liquidsoap /usr/share/doc/liquidsoap
+COPY --from=liquidsoap /usr/share/weavesignal/liquidsoap-build-config.txt /usr/share/weavesignal/liquidsoap-opam.txt /usr/share/weavesignal/
+COPY deploy/images/liquidsoap/check-free.sh /usr/local/bin/check-free
+RUN { echo "# weavesignal-cloudron: Ubuntu packages of ${PACKAGES_DATE} (PACKAGES_DATE), installed $(date -u +%Y-%m-%dT%H:%MZ); Liquidsoap from ${LIQUIDSOAP_IMAGE} (built from source: liquidsoap-opam.txt)"; \
+         dpkg-query -W -f '${Package} ${Version} ${Architecture}\n' | LC_ALL=C sort; } \
+         > /usr/share/weavesignal/packages.txt
 
 # libsrt 1.5.7 in place of Ubuntu's 1.5.4, diverted so dpkg knows (ADR-0048).
 COPY --from=build /out/srt/libsrt-gnutls.so.${SRT_VERSION} /usr/lib/x86_64-linux-gnu/
@@ -172,7 +223,9 @@ RUN set -e; lib=/usr/lib/x86_64-linux-gnu; \
       [ -L "$f" ] || dpkg-divert --quiet --local --rename --add "$f"; \
     done; \
     ln -sf libsrt-gnutls.so.${SRT_VERSION} $lib/libsrt-gnutls.so.1.5; ldconfig; \
-    readlink -f $lib/libsrt-gnutls.so.1.5 | grep -q "${SRT_VERSION}$"
+    readlink -f $lib/libsrt-gnutls.so.1.5 | grep -q "${SRT_VERSION}$"; \
+    ldd /usr/bin/liquidsoap | grep -q "libsrt-gnutls.so.1.5 => $lib/libsrt-gnutls.so.1.5 "; \
+    CHECK_FREE_BUILT=$lib/libsrt-gnutls.so.${SRT_VERSION} check-free /usr/bin/liquidsoap
 
 COPY --from=build /out/gst/ /usr/lib/x86_64-linux-gnu/gstreamer-1.0/
 # The slate's text is drawn with Noto Sans (the desk asks pango for it by name); without it
@@ -228,7 +281,8 @@ RUN chmod 0755 /app/code/start.sh /app/code/station-sections.sh
 
 LABEL org.opencontainers.image.title="weavesignal-cloudron" \
       org.opencontainers.image.description="WeaveSignal release one as one Cloudron app: control plane, chat, desk, Liquidsoap 2.5 playout and listener process, LiveKit with TURN, public pages" \
-      org.opencontainers.image.licenses="AGPL-3.0-only"
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.weavesignal.packages-date="${PACKAGES_DATE}"
 
 WORKDIR /app/code
 CMD ["/app/code/start.sh"]

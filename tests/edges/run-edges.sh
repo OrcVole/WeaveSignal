@@ -50,7 +50,7 @@ RESTART_AT=${RESTART_AT:-40}
 TTL=${STEERING_TTL:-10}
 EDGE_IMAGE=${EDGE_IMAGE:-localhost/weavesignal-edge:m1}
 RELAY_IMAGE=${RELAY_IMAGE:-localhost/weavesignal-relay:m1}
-LIQ_IMAGE=${LIQ_IMAGE:-docker.io/savonet/liquidsoap:v2.5.0-rc1}
+LIQ_IMAGE=${LIQ_IMAGE:-localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3}
 SOURCE_PASSWORD=edges-test-only
 ADMIN=edges-test-admin
 prefix=${WEAVESIGNAL_TEST_PREFIX:-weavesignal-m1}-edges
@@ -86,7 +86,9 @@ until_ok() { # <tries of 0.25 s> <what> <command...>
 }
 code() { curl -s -o /dev/null -m 2 -w '%{http_code}' "$1" 2>/dev/null || true; }
 serves() { [ "$(code "$1")" = 200 ]; }
-streams() { curl -s -o /dev/null -m 1 "$1" 2>/dev/null; [ $? = 28 ]; } # still sending at 1 s
+# Still sending at 1 s, and sent stream bytes, not only an answer: a mount answers a new source at once
+# but sends it only once it holds 12 s of it (1.4, tests/lib/sound.sh).
+streams() { [ "$( { curl -sf -N -m 1 "$1" 2>/dev/null || true; } | head -c 1 | wc -c)" -ge 1 ]; }  # -f: not an error page
 
 # ---- The HLS origin: a live test stream, served by a stand-in nginx ----
 ffmpeg -v error -re -f lavfi -i "testsrc2=size=854x480:rate=30" -f lavfi -i "sine=frequency=440" \

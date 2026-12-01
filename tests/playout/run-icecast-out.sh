@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 The WeaveSignal contributors
 #
-# The outgoing Icecast source on the real stack (ADR-0226): Liquidsoap 2.5.0-rc1 (playout and the
+# The outgoing Icecast source on the real stack (ADR-0226): Liquidsoap 2.5.0-rc2 (playout and the
 # listener process), a stand-in desk (a 1 kHz tone over SRT, silenced while run/desk-quiet
 # exists), a throwaway PostgreSQL 18, the control plane (a release build), and Icecast 2.5 (the
 # relay image's) standing in for a DJ's AzuraCast: one mount that takes a source only with a user
@@ -33,7 +33,7 @@ PG_PORT=${PG_PORT:-22333}
 REMOTE_PORT=${REMOTE_PORT:-22300}
 # The Opus stream's constant rate (ADR-0233); the byte counts below follow it.
 OPUS_RATE=${OPUS_RATE:-96}
-LIQ_IMAGE=${LIQ_IMAGE:-docker.io/savonet/liquidsoap:v2.5.0-rc1}
+LIQ_IMAGE=${LIQ_IMAGE:-localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3}
 PG_IMAGE=${PG_IMAGE:-docker.io/library/postgres:18}
 RELAY_IMAGE=${RELAY_IMAGE:-localhost/weavesignal-relay:m1}
 SOURCE_PASSWORD=icecast-out-test-only
@@ -107,10 +107,14 @@ format = "json"
 TOML
 
 # A reader of our own listener stream: counts bytes in one-second bins and the longest wait
-# between reads, and prints one line at the end.
+# between reads, and prints one line at the end. Its clock starts at the mount's first stream bytes,
+# within 30 s (tests/lib/first_sound.py: a mount holds a new source 12 s before it sends it); a mount
+# that never sends ends it as "never_sounded".
 cat > "$run/monitor.py" <<'PY'
 import http.client, json, signal, sys, time
 port = int(sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+from first_sound import first_bytes
 class Stop(Exception):
     pass
 def stop(*_):
@@ -120,7 +124,7 @@ t0 = last = time.time(); gap = 0.0; bins = {}; eof = False
 try:
     while True:
         try:
-            c = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=35)
             c.request("GET", "/programme.opus")
             r = c.getresponse()
             if r.status == 200:
@@ -128,7 +132,12 @@ try:
         except OSError:
             pass
         time.sleep(0.5)
-    t0 = last = time.time()
+    try:
+        d, t0 = first_bytes(lambda: r.read1(65536))
+    except (TimeoutError, EOFError) as e:
+        print(json.dumps({"eof": True, "never_sounded": str(e), "max_gap_s": 0, "seconds": 0, "bins": []}))
+        sys.exit(0)
+    last = t0; bins[0] = len(d)
     while True:
         d = r.read1(65536)
         if not d:
@@ -224,7 +233,7 @@ grep -rq "$REMOTE_PASSWORD" "$run/control.log" "$run/control.toml" "$run/playout
 ok "status at the start (configured, auto, no password in it)"
 
 # A second listener reads our own stream for the whole of the failure tests below.
-python3 -I "$run/monitor.py" "$LISTENERS_PORT" > "$run/monitor.json" &
+python3 -I "$run/monitor.py" "$LISTENERS_PORT" "$root/tests/lib" > "$run/monitor.json" &
 monitor_pid=$!
 
 wait_for 90 "live with the desk on air: wanted and connected" '.wanted == true and .connected == true and .reason == "live with the desk on air"'

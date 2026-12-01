@@ -80,6 +80,7 @@ The rehearsal desk is the live desk's keys on a small desk.
 - **Carts fire here.** The glance shows the rehearsed show's banks and the station's.
   Another show's own bank does not fire, whatever is on air.
   What you fire is heard in the rehearsal only, and is never written to the per-play log ([Carts in the desk](/docs/reference/desk-carts/)).
+- **Your playlist plays here too** (from 1.4). Two lines under the carts show your show's list, and `F8`, `F9` and `Shift+F8` play it in the rehearsal, on a place in the list of the rehearsal's own: the live list does not move ([Play a playlist](/docs/how-to/play-a-playlist/#try-it-in-the-rehearsal-studio)).
 - **The window line** reads, for example, *On air at 14:05: move by then.*
   It is the handover window of your show.
   When the studio is open for a show that is next, the live desk's post line says *… rehearsing* beside it.

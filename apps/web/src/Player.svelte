@@ -18,7 +18,8 @@
   import { useStationIce } from './lib/turn.ts';
   import ChatPanel from './lib/chat/ChatPanel.svelte';
   import OnAirLine from './lib/chat/OnAirLine.svelte';
-  import { check, firstError, request, type LobbyErrors } from './lib/lobby.ts';
+  import { CHAT_BANS_CHECKED, check, firstError, request, withChatSession, type LobbyErrors } from './lib/lobby.ts';
+  import { loadSession } from './lib/chat/api.ts';
   import { CLOSED_WHILE_FILLING, NEEDS_HTTPS, closedLine, closedUnderForm, talkNeedsHttps } from './lib/lines.ts';
   import MicCheck from './lib/MicCheck.svelte';
   import * as store from './lib/store.ts';
@@ -414,7 +415,10 @@
     sendProblem = null;
     const lim = { name_max: info.call_in.name_max, topic_max: info.call_in.topic_max };
     errors = check({ name, topic, consent }, lim);
-    const req = request({ name, topic, consent }, lim, info.call_in.consent_version);
+    const form = request({ name, topic, consent }, lim, info.call_in.consent_version);
+    // A caller signed in to the chat sends the session with the call (ADR-0304), read as the
+    // call is sent so a sign-in or sign-out while the lobby was open counts.
+    const req = form && withChatSession(form, loadSession());
     if (!req) {
       const f = firstError(errors);
       if (f) document.getElementById(`f-${f}`)?.focus();
@@ -642,6 +646,8 @@
           </label>
           {#if errors.consent}<span class="err" id="consent-err"><svg aria-hidden="true"><use href="#g-fault" /></svg>{errors.consent}</span>{/if}
         </fieldset>
+
+        {#if chatOpen || loadSession()}<p class="small" data-chat-bans>{CHAT_BANS_CHECKED}</p>{/if}
 
         <MicCheck />
         <p class="note"><svg aria-hidden="true"><use href="#g-mic" /></svg><span>Headphones help: they stop the show echoing back through your microphone.</span></p>

@@ -251,6 +251,7 @@ export class HostStation extends Station {
       key_id: fixed(n, 8),
       hint: body.hint,
       pull_url: body.hint === 'pull' ? body.url : null,
+      pull_passphrase: false,
       created_by: by,
       created_ms: this.now * 1000 - (o.made_days_ago ?? 0) * 86_400_000,
       last_used_ms: o.last_used_days_ago !== undefined ? this.now * 1000 - o.last_used_days_ago * 86_400_000 + 6_480_000 : null,

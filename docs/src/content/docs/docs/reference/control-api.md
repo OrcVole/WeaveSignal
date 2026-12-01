@@ -128,6 +128,7 @@ On the pages that join by a pass:
 - The playout layer (automation, the schedule, the logs, now playing): [Playout](/docs/reference/playout/).
 - Content steering (`GET /api/v1/steering`, public; the edges' health, the station key only): [Content steering](/docs/reference/steering/).
 - The desk's own control socket, which the control plane's desk and cart commands call: [Desk control](/docs/reference/desk-control/).
+- The DJ's playlists of carts (from 1.4): `/api/v1/playlists`, `PUT /api/v1/playlists/run`, and Next, Stop and Cue as words of `POST /api/v1/carts/commands`: [Playlists](/docs/reference/playlists/).
 - Shows, series and episodes are under `/api/v1/shows`; `POST …/episodes/{episode}/corrections` corrects the public text of an aired episode (ADR-0177), and the log, which `GET` on the same path lists, names who made each correction (a username, `station key`, or `API token` and the token's name).
   A save whose card text holds characters the card fonts cannot draw answers 422 with the field named (ADR-0176).
   A show's `presenter`, `contact`, `links`, `commercial_music` and `presenter_account` (ADR-0214, ADR-0218, ADR-0219) are kept when a `PUT` leaves them out, so a client that does not know them never wipes a presenter's details; an empty value clears one. A member of staff who is not an admin may name only their own account as `presenter_account` (403 otherwise), and an API token may not set it.

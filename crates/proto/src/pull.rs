@@ -201,10 +201,69 @@ impl PullTarget {
         })
     }
 
+    /// Every value of `name` in the query, percent-decoded, in order (an SRT passphrase must be
+    /// given once: a second one is refused rather than guessed at).
+    pub fn query_values(&self, name: &str) -> Vec<String> {
+        let Some((_, query)) = self.path.split_once('?') else {
+            return Vec::new();
+        };
+        query
+            .split('&')
+            .filter_map(|pair| {
+                let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+                same_name(k, name).then(|| percent_decode(v))
+            })
+            .collect()
+    }
+
+    /// Whether the query has a part with no `=` (`…&passphrase=Glen7&2026xyz`): an `&` typed
+    /// inside a value, most likely, which splits it. With an SRT passphrase in the address the
+    /// station refuses one, so no part of a passphrase is left in the address it keeps.
+    pub fn has_bare_pair(&self) -> bool {
+        self.path
+            .split_once('?')
+            .is_some_and(|(_, q)| q.split('&').any(|p| !p.is_empty() && !p.contains('=')))
+    }
+
+    /// The normalised address with every `name=` pair taken out of its query (matched without
+    /// regard to case), and no `?` left when nothing else was in it. Used to keep an SRT
+    /// passphrase out of the address the station stores, shows and logs (1.4, ADR-0298).
+    pub fn url_without(&self, name: &str) -> String {
+        url_without(&self.url, name)
+    }
+
     /// The path to ask an HTTP server for: the path and query, without a fragment.
     pub fn request_path(&self) -> &str {
         let p = self.path.split('#').next().unwrap_or("/");
         if p.is_empty() { "/" } else { p }
+    }
+}
+
+/// Whether a query pair's name is `name`: percent-decoded, then without regard to case, so
+/// `Passphrase=` and `pass%70hrase=` are a passphrase too (1.4, review N2).
+fn same_name(raw: &str, name: &str) -> bool {
+    percent_decode(raw).eq_ignore_ascii_case(name)
+}
+
+/// `url` with every `name=` pair taken out of its query (the name percent-decoded and matched
+/// without regard to case), and no `?` left when nothing else was in it. For an address read
+/// back from the database too: a pull kept by 1.3.4 with `Passphrase=` in it is never shown,
+/// logged or handed on with it (1.4, review N2).
+pub fn url_without(url: &str, name: &str) -> String {
+    let Some((head, query)) = url.split_once('?') else {
+        return url.to_owned();
+    };
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|pair| {
+            let k = pair.split_once('=').map_or(*pair, |(k, _)| k);
+            !same_name(k, name)
+        })
+        .collect();
+    if kept.is_empty() {
+        head.to_owned()
+    } else {
+        format!("{head}?{}", kept.join("&"))
     }
 }
 
@@ -315,6 +374,74 @@ pub fn check_resolved(addrs: &[std::net::IpAddr], allow_private: bool) -> Result
 mod tests {
     use super::*;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    #[test]
+    fn a_passphrase_is_taken_out_of_the_address_wherever_it_stands() {
+        let t = parse_pull_url(
+            "srt://example.com:9000?streamid=kettle&Passphrase=correct%20horse&pbkeylen=32",
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            t.query_values("passphrase"),
+            vec!["correct horse".to_owned()]
+        );
+        assert_eq!(
+            t.url_without("passphrase"),
+            "srt://example.com:9000?streamid=kettle&pbkeylen=32"
+        );
+        let only = parse_pull_url("srt://example.com:9000?passphrase=abcdefghijkl", false).unwrap();
+        assert_eq!(only.url_without("passphrase"), "srt://example.com:9000");
+        let twice = parse_pull_url(
+            "srt://example.com:9000?passphrase=aaaaaaaaaa&passphrase=bbbbbbbbbb",
+            false,
+        )
+        .unwrap();
+        assert_eq!(twice.query_values("passphrase").len(), 2);
+        assert!(!twice.url_without("passphrase").contains("passphrase"));
+    }
+
+    // Review N2 (1.4): a name written with an escape is the same name, and an `&` inside a
+    // passphrase is seen. Fails before the fix: `pass%70hrase=` was neither read nor taken out.
+    #[test]
+    fn an_escaped_passphrase_name_is_taken_out_and_a_bare_pair_is_seen() {
+        let t = parse_pull_url(
+            "srt://example.com:9000?streamid=kettle&pass%70hrase=Glen7Affric2026",
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            t.query_values("passphrase"),
+            vec!["Glen7Affric2026".to_owned()]
+        );
+        assert_eq!(
+            t.url_without("passphrase"),
+            "srt://example.com:9000?streamid=kettle"
+        );
+        assert!(!t.has_bare_pair());
+        let split = parse_pull_url(
+            "srt://example.com:9000?streamid=kettle&passphrase=Glen7Affric&2026xyz",
+            false,
+        )
+        .unwrap();
+        assert!(split.has_bare_pair());
+        // An address read back from the database (as 1.3.4 kept it) loses it too.
+        assert_eq!(
+            url_without(
+                "srt://example.com:9000?PASSPHRASE=Glen7Affric2026&streamid=kettle",
+                "passphrase"
+            ),
+            "srt://example.com:9000?streamid=kettle"
+        );
+        assert_eq!(
+            url_without("srt://example.com:9000?streamid=kettle", "passphrase"),
+            "srt://example.com:9000?streamid=kettle"
+        );
+        assert_eq!(
+            url_without("http://example.com:8000/live", "passphrase"),
+            "http://example.com:8000/live"
+        );
+    }
 
     #[test]
     fn an_http_address_uses_its_default_port() {

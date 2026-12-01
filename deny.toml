@@ -36,3 +36,35 @@ allow = [
   "Zlib",
 ]
 # BSD-2-Clause: tiny-skia's `arrayref`, which resvg draws the show cards with (ADR-0053).
+
+# `just advisories` (tests/advisories/check.sh): `cargo deny check advisories` against the RustSec
+# database fails on any advisory not listed here. Each entry says why it is left in, as established
+# on 2026-11-30 by `cargo tree` and a text search of this repository and of the crates that call the
+# flagged one; "no caller found" is not a proof. Take an entry out when its crate is updated.
+[advisories]
+ignore = [
+  # cookie 0.18.2 (fixed in 0.18.3): repeated nonces in *private* cookies after a fork. Only the
+  # studio app has it (Tauri's webview cookies); its `private` feature is not enabled, so the code
+  # is not compiled, and the app does not fork.
+  { id = "RUSTSEC-2026-0594", reason = "cookie's private feature is not enabled (studio app only)" },
+  # crypto-bigint 0.5.5 (fixed in 0.7.6, which p256 0.13 cannot take): some operations meant to be
+  # constant-time were not. Server: crates/keyed uses p256 once per process, to check the secret
+  # derived from the token key and compute its public key; signing and verifying are ring's. Whether
+  # one such computation per start can be timed from outside is not established.
+  { id = "RUSTSEC-2026-0387", reason = "p256 computes the keyed-show public key once per process; no repeatable timing found" },
+  # url 2.5.8 (fixed in 2.5.9): Url::origin() overflows the stack on nested blob: addresses. In the
+  # servers and the studio app. No call of origin() found in this repository, or in sqlx, srt,
+  # reqwest, tauri, wry, tao, tower-http or urlpattern; other callers were not searched.
+  { id = "RUSTSEC-2026-0592", reason = "no caller of Url::origin() found" },
+  # rustix 1.1.5 (fixed in 1.1.6): unsound extended-attribute reads with an empty buffer. The one
+  # crate that calls them is xattr, under tar, under the studio app's updater, which unpacks without
+  # extended attributes and never reads or lists them. The server's own use of rustix has no such call.
+  { id = "RUSTSEC-2026-0486", reason = "no call reaches rustix's extended-attribute reads" },
+  # Not maintained any more; no flaw is claimed.
+  { id = "RUSTSEC-2026-0543", reason = "unmaintained: chrono, under icalendar (calendar files, the control plane)" },
+  { id = "RUSTSEC-2024-0436", reason = "unmaintained: paste, a build-time macro under lofty (tags in feeds)" },
+  { id = "RUSTSEC-2024-0370", reason = "unmaintained: proc-macro-error, a build-time macro under the studio app's GTK 3 bindings" },
+  { id = "RUSTSEC-2026-0371", reason = "unmaintained: zbus_names, under keyring (the studio app's keychain on Linux)" },
+  { id = "RUSTSEC-2026-0370", reason = "unmaintained: zvariant, under keyring (the studio app's keychain on Linux)" },
+  { id = "RUSTSEC-2026-0372", reason = "unmaintained: zvariant_derive, under keyring (the studio app's keychain on Linux)" },
+]

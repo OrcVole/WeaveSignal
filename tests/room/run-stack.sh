@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 The WeaveSignal contributors
 #
-# The stack tests: LiveKit 1.13.10 and Liquidsoap 2.5.0-rc1 (playout and icecast.server, each
+# The stack tests: LiveKit 1.13.10 and Liquidsoap 2.5.0-rc2 (playout and icecast.server, each
 # in its own process) on loopback, then one of the desk's ignored stack tests in the desk image:
 #   TEST=room     (default) three people in the room, found by role; tests/room.rs
 #   TEST=churn    people join and leave in cycles; the desk returns to its baseline; tests/churn.rs
@@ -67,7 +67,7 @@ if [ "$TEST" = browsercam ]; then
   : "${PLAYWRIGHT_CORE:?TEST=browsercam needs PLAYWRIGHT_CORE: an installed playwright-core with its Chromium}"
   WEAVESIGNAL_ROOM_VIDEO=1
 fi
-LIQ_IMAGE=${LIQ_IMAGE:-docker.io/savonet/liquidsoap:v2.5.0-rc1}
+LIQ_IMAGE=${LIQ_IMAGE:-localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3}
 LK_IMAGE=${LK_IMAGE:-docker.io/livekit/livekit-server:v1.13.10}
 DESK_IMAGE=${DESK_IMAGE:-${WEAVESIGNAL_DESK_IMAGE:-localhost/weavesignal-desk-dev:current}}
 API_KEY=m1test

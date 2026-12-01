@@ -16,7 +16,7 @@
 //! links), then how fast (the rate limit, slow mode, a repeat), then the hold (the word filter
 //! holds for a moderator; new accounts and guests are held for a few seconds).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
@@ -593,6 +593,13 @@ pub fn rustrict_flags(body: &str) -> bool {
 }
 
 /// The station's own blocked words, matched on whole words after lower-casing.
+///
+/// An entry with a space, or with anything but letters and digits in it (`half-wit`,
+/// `o'neill`), is a phrase (ADR-0304 point 10): it is looked for as that run of text anywhere
+/// in the message, inside longer words too (`on sale` is in `season sales`, `half-wit` in
+/// `half-witted`), and only as it is written (one space between its words, the punctuation
+/// the entry has and no other). An entry of letters and digits alone must equal one of the
+/// message's words, the runs of letters and digits.
 pub fn station_word(body: &str, words: &[String]) -> bool {
     if words.is_empty() {
         return false;
@@ -604,14 +611,145 @@ pub fn station_word(body: &str, words: &[String]) -> bool {
         .collect();
     words.iter().any(|w| {
         let w = w.trim().to_lowercase();
-        if w.is_empty() {
+        // An entry with no letter or digit (`***`, set through the settings document, which
+        // does not check entries) would hold every message that has it: it holds nothing, as
+        // before 1.4.
+        if !w.chars().any(char::is_alphanumeric) {
             return false;
         }
-        if w.contains(' ') {
+        if !w.chars().all(char::is_alphanumeric) {
             lower.contains(&w)
         } else {
             tokens.contains(&w.as_str())
         }
+    })
+}
+
+/// The most entries the station's list of blocked words holds.
+pub const MAX_STATION_WORDS: usize = 2_000;
+/// The longest entry the studio's editor adds, in characters: a word or a short phrase. An
+/// entry already in the list is never refused for its length.
+pub const MAX_STATION_ENTRY_CHARS: usize = 100;
+
+/// An entry of the station's list as the studio's editor keeps it: the outer spaces gone, every
+/// run of whitespace one space, lower case.
+///
+/// The single space is not tidiness alone. A phrase matches as it is written, so two words
+/// parted by a tab or a no-break space (as a list pasted from a spreadsheet has them), or by two
+/// spaces, would miss a message that has them parted by one space.
+pub fn tidy_station_entry(raw: &str) -> String {
+    raw.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// Whether the editor takes a tidied entry. Every entry with a letter or a digit in it can
+/// match: a word of letters and digits alone as a word, anything else (a space, `half-wit`,
+/// `o'neill`) as a phrase. An entry of punctuation alone (`!!`, `***`) would hold every message
+/// that has it, so it is not taken, as before 1.4; nor is a phrase of punctuation alone.
+pub fn station_entry_can_match(tidy: &str) -> bool {
+    tidy.chars().any(char::is_alphanumeric)
+}
+
+/// The station's list as the studio's editor reads it: each entry tidied
+/// ([`tidy_station_entry`]), the empty ones and the repeats gone, in alphabetical order.
+pub fn tidy_station_words(words: &[String]) -> Vec<String> {
+    words
+        .iter()
+        .map(|w| tidy_station_entry(w.as_str()))
+        .filter(|w| !w.is_empty())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// What a change to the station's list came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WordsChange {
+    /// The whole list after the change, tidied and in order.
+    pub words: Vec<String>,
+    /// Entries that were not in the list and now are.
+    pub added: usize,
+    /// Entries that were in the list and now are not.
+    pub removed: usize,
+}
+
+/// Apply an editor's change to the list as it stands now: take `remove` out, put `add` in.
+///
+/// A change, not a new list, so that two people who edit at once both keep their words: each
+/// sends what they added and what they took out since they read the list, and neither sends the
+/// entries they left alone. Entries are compared tidied, so `Scab` takes out `scab`. An entry
+/// both taken out and put in stays in.
+///
+/// Refused, with the sentence the editor shows: an added entry longer than
+/// [`MAX_STATION_ENTRY_CHARS`], an added entry with no letter or digit
+/// ([`station_entry_can_match`]), and a list that would pass [`MAX_STATION_WORDS`]. Nothing is
+/// changed then.
+pub fn change_station_words(
+    current: &[String],
+    add: &[String],
+    remove: &[String],
+) -> Result<WordsChange, String> {
+    let mut list: BTreeSet<String> = current
+        .iter()
+        .map(|w| tidy_station_entry(w.as_str()))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut removed = 0;
+    for r in remove {
+        if list.remove(&tidy_station_entry(r)) {
+            removed += 1;
+        }
+    }
+    let mut added = 0;
+    let mut never: Vec<String> = Vec::new();
+    for a in add {
+        let a = tidy_station_entry(a);
+        if a.is_empty() || list.contains(&a) {
+            continue;
+        }
+        if a.chars().count() > MAX_STATION_ENTRY_CHARS {
+            let start: String = a.chars().take(30).collect();
+            return Err(format!(
+                "An entry is at most {MAX_STATION_ENTRY_CHARS} characters. The one that starts “{start}” is longer."
+            ));
+        }
+        if !station_entry_can_match(&a) {
+            if !never.contains(&a) {
+                never.push(a);
+            }
+            continue;
+        }
+        list.insert(a);
+        added += 1;
+    }
+    if !never.is_empty() {
+        let named = never
+            .iter()
+            .take(5)
+            .map(|w| format!("“{w}”"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let named = match never.len().saturating_sub(5) {
+            0 => named,
+            more => format!("{named} and {more} more"),
+        };
+        return Err(format!(
+            "These have no letter or digit in them, so they would hold far too much: {named}. Remove them."
+        ));
+    }
+    if list.len() > MAX_STATION_WORDS {
+        return Err(format!(
+            "The list would hold {} entries, and it holds at most 2,000. Remove {} or more.",
+            list.len(),
+            list.len() - MAX_STATION_WORDS
+        ));
+    }
+    Ok(WordsChange {
+        words: list.into_iter().collect(),
+        added,
+        removed,
     })
 }
 
@@ -1068,6 +1206,233 @@ mod tests {
         assert!(station_word("what a scab!", &words));
         assert!(!station_word("he scabbed his knee", &words));
         assert!(!station_word("anything", &[]));
+    }
+
+    fn list(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| (*w).to_owned()).collect()
+    }
+
+    // What the studio's editor says of the list (Settings > Blocked words, 1.4) is held here:
+    // each sentence on the panel has its line.
+    #[test]
+    fn what_the_editor_says_of_a_match_is_what_the_filter_does() {
+        // "Capitals do not matter."
+        assert!(station_word("You NUMPTY!", &list(&["numpty"])));
+        assert!(station_word("you numpty!", &list(&["Numpty"])));
+        // "A single word matches a whole word": not a longer word that holds it.
+        assert!(!station_word("what numpties", &list(&["numpty"])));
+        assert!(!station_word("numptyish", &list(&["numpty"])));
+        // "A phrase matches that run of text wherever it appears, inside longer words too."
+        assert!(station_word("the season sales are on", &list(&["on sale"])));
+        // And only as it is written: punctuation or a second space between its words misses.
+        assert!(!station_word("on, sale", &list(&["on sale"])));
+        assert!(!station_word("on  sale", &list(&["on sale"])));
+    }
+
+    #[test]
+    fn a_member_and_a_trusted_chatter_are_held_and_staff_and_moderators_are_not() {
+        // "Staff and chat moderators are not filtered." The filter's answer is the same for all
+        // four; who posts decides whether it is asked.
+        let m = Modes::default();
+        let hit = |_: &str| Some(FilterHit::StationWord);
+        let flagged = Verdict::Hold(Hold::Flagged(FilterHit::StationWord));
+        assert_eq!(
+            judge(NOW, &m, &member(MIN * 60), &chat("numpty"), hit),
+            flagged
+        );
+        let trusted = Poster {
+            standing: Standing::Trusted,
+            ..member(MIN * 60)
+        };
+        assert_eq!(judge(NOW, &m, &trusted, &chat("numpty"), hit), flagged);
+        // A private message to the studio is a message too.
+        let lane = Draft {
+            kind: MessageKind::Studio,
+            body: "numpty",
+            reply: false,
+            attachment: false,
+        };
+        assert_eq!(judge(NOW, &m, &member(MIN * 60), &lane, hit), flagged);
+        for standing in [Standing::Moderator, Standing::Staff] {
+            let p = Poster {
+                standing,
+                ..member(MIN * 60)
+            };
+            assert_eq!(judge(NOW, &m, &p, &chat("numpty"), hit), Verdict::Post);
+        }
+        // Held for a moderator with no countdown, and the held item names the station's list.
+        if let Verdict::Hold(h) = flagged {
+            assert_eq!(h.auto_release_ms(), None);
+            assert_eq!(
+                h.why(0),
+                "Held: the word filter (station word list) flagged it."
+            );
+        }
+    }
+
+    #[test]
+    fn an_entry_is_tidied_so_that_it_can_match() {
+        assert_eq!(
+            tidy_station_entry("  Councillor   Smith "),
+            "councillor smith"
+        );
+        assert_eq!(tidy_station_entry("NUMPTY"), "numpty");
+        assert_eq!(tidy_station_entry(" \t "), "");
+        // Two words parted by a tab or a no-break space are a phrase with that character in it,
+        // which a message typed with a space does not have: untidied they miss, tidied they hold.
+        for parted in ["on\tsale", "on\u{a0}sale", "on  sale"] {
+            assert!(
+                !station_word("now on sale", &list(&[parted])),
+                "{parted:?} untidied"
+            );
+            assert!(
+                station_word("now on sale", &[tidy_station_entry(parted)]),
+                "{parted:?} tidied"
+            );
+        }
+    }
+
+    // ADR-0304 point 10: a blocked word with punctuation in it matches as a phrase does. Before
+    // 1.4 these entries matched nothing (the message is split at every character that is not a
+    // letter or a digit), so this test fails there at the first `half-wit`.
+    #[test]
+    fn a_blocked_word_with_punctuation_in_it_matches_as_a_phrase_does() {
+        let held = |body: &str, entry: &str| station_word(body, &list(&[entry]));
+        assert!(held("what a half-wit", "half-wit"));
+        assert!(held("ye HALF-WIT!", "half-wit"), "capitals do not matter");
+        assert!(
+            held("a half-witted idea", "half-wit"),
+            "inside a longer word, as a phrase"
+        );
+        assert!(held("ask o'neill about it", "o'neill"));
+        assert!(held("f*ck that", "f*ck"));
+        assert!(held("listen on kettle.fm now", "kettle.fm"));
+        // Only as it is written: the punctuation it has, and no other.
+        assert!(!held("what a half wit", "half-wit"));
+        assert!(!held("what a halfwit", "half-wit"));
+        assert!(
+            !held("ask o\u{2019}neill about it", "o'neill"),
+            "a curly apostrophe is another character"
+        );
+        assert!(!held("a half", "half-wit"));
+        // A word of letters and digits alone is still a whole word.
+        assert!(!held("what numpties", "numpty"));
+    }
+
+    #[test]
+    fn every_entry_with_a_letter_or_a_digit_can_match_and_punctuation_alone_is_not_taken() {
+        for can in [
+            "numpty",
+            "on sale",
+            "bampot 9",
+            "mr. smith",
+            "glaikit",
+            "half-wit",
+            "f*ck",
+            "don't",
+            "kettle.fm",
+            "@numpty",
+        ] {
+            assert!(station_entry_can_match(can), "{can}");
+            assert!(station_word(&format!("oh, {can}!"), &list(&[can])), "{can}");
+        }
+        for never in ["", "!!", "***", ". .", "-"] {
+            assert!(!station_entry_can_match(never), "{never:?}");
+            // One already stored (through the settings document) holds nothing.
+            assert!(
+                !station_word("oh *** !! . . - no", &list(&[never])),
+                "{never:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_list_is_read_tidied_without_repeats_and_in_order() {
+        assert_eq!(
+            tidy_station_words(&list(&[
+                "Scab",
+                "  ",
+                "numpty",
+                "scab",
+                "On   Sale",
+                "NUMPTY"
+            ])),
+            list(&["numpty", "on sale", "scab"])
+        );
+        assert!(tidy_station_words(&[]).is_empty());
+    }
+
+    #[test]
+    fn two_people_who_edit_at_once_both_keep_their_words() {
+        // Both read the same list.
+        let read = list(&["numpty", "scab"]);
+        // Rory adds two and takes one out; the list is now his.
+        let rory =
+            change_station_words(&read, &list(&["bampot", "on sale"]), &list(&["scab"])).unwrap();
+        assert_eq!(rory.words, list(&["bampot", "numpty", "on sale"]));
+        assert_eq!((rory.added, rory.removed), (2, 1));
+        // Elspeth, who still has the list as she read it, adds one. She sends only what she
+        // changed, so Rory's two stay and the one he took out stays out.
+        let elspeth = change_station_words(&rory.words, &list(&["glaikit"]), &[]).unwrap();
+        assert_eq!(
+            elspeth.words,
+            list(&["bampot", "glaikit", "numpty", "on sale"])
+        );
+        assert_eq!((elspeth.added, elspeth.removed), (1, 0));
+        // The same change sent twice (a retry after a lost answer) changes nothing more.
+        let again = change_station_words(&elspeth.words, &list(&["glaikit"]), &[]).unwrap();
+        assert_eq!(again.words, elspeth.words);
+        assert_eq!((again.added, again.removed), (0, 0));
+    }
+
+    #[test]
+    fn a_change_compares_entries_tidied_and_tidies_what_was_there() {
+        // A list set through the settings document may hold capitals, repeats and spaces.
+        let stored = list(&["Scab", "scab ", "Councillor  Smith", ""]);
+        let c =
+            change_station_words(&stored, &list(&["NUMPTY", "numpty"]), &list(&["SCAB"])).unwrap();
+        assert_eq!(c.words, list(&["councillor smith", "numpty"]));
+        assert_eq!((c.added, c.removed), (1, 1));
+        // Taking out what is not there, and adding what is, are not changes.
+        let c = change_station_words(&c.words, &list(&["numpty"]), &list(&["bampot"])).unwrap();
+        assert_eq!((c.added, c.removed), (0, 0));
+        // Taken out and put in by the same change: it stays in.
+        let c = change_station_words(&list(&["scab"]), &list(&["scab"]), &list(&["scab"])).unwrap();
+        assert_eq!(c.words, list(&["scab"]));
+    }
+
+    #[test]
+    fn a_change_is_refused_whole_for_an_entry_that_cannot_match_one_too_long_or_a_list_too_long() {
+        let stored = list(&["numpty"]);
+        let e = change_station_words(&stored, &list(&["bampot", "!!", "***"]), &[]).unwrap_err();
+        assert!(e.contains("“!!”") && e.contains("“***”"), "{e}");
+        assert!(e.contains("no letter or digit"), "{e}");
+        assert!(!e.contains("bampot"), "{e}");
+        // An entry with punctuation in it is taken (ADR-0304 point 10).
+        let c = change_station_words(&stored, &list(&["half-wit", "o'neill"]), &[]).unwrap();
+        assert_eq!(c.words, list(&["half-wit", "numpty", "o'neill"]));
+        let seven: Vec<String> = (0..7).map(|i| "-".repeat(i + 1)).collect();
+        let e = change_station_words(&stored, &seven, &[]).unwrap_err();
+        assert!(e.contains("“-----” and 2 more"), "{e}");
+
+        let long = "a".repeat(MAX_STATION_ENTRY_CHARS + 1);
+        let e = change_station_words(&stored, std::slice::from_ref(&long), &[]).unwrap_err();
+        assert!(e.contains("at most 100 characters"), "{e}");
+        assert!(change_station_words(&stored, &["a".repeat(MAX_STATION_ENTRY_CHARS)], &[]).is_ok());
+        // An entry already there is never refused for its length or its punctuation: the cap is
+        // on what is added, so an old entry does not stop every later save.
+        let old = vec![long, "!!".to_owned()];
+        let c = change_station_words(&old, &list(&["bampot"]), &[]).unwrap();
+        assert_eq!(c.words.len(), 3);
+
+        assert_eq!(MAX_STATION_WORDS, 2_000, "the refusal says 2,000");
+        let full: Vec<String> = (0..MAX_STATION_WORDS).map(|i| format!("w{i}")).collect();
+        let e = change_station_words(&full, &list(&["bampot", "glaikit"]), &[]).unwrap_err();
+        assert!(e.contains("would hold 2002 entries"), "{e}");
+        assert!(e.contains("Remove 2 or more"), "{e}");
+        // Room made by the same change counts.
+        let c = change_station_words(&full, &list(&["bampot"]), &list(&["w0"])).unwrap();
+        assert_eq!(c.words.len(), MAX_STATION_WORDS);
     }
 
     #[test]

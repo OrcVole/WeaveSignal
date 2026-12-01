@@ -293,6 +293,26 @@ In a short window (1,440 × 900 with video on) the panel scrolls inside itself: 
 The glance: the top row of the show's cart bank, fired with `F1` to `F6` from any tab.
 The cart wall is the Carts tab (`⌃3`): see [Cart wall](/docs/reference/surfaces/carts/) (ADR-0020).
 
+## `desk.playlist`
+
+From 1.4. The playlist on the desk in two lines, inside the carts panel and under the six carts; drawn only while a playlist is on the desk ([Play a playlist](/docs/how-to/play-a-playlist/)).
+
+- The head: the list's name and its word, **WAITS FOR NEXT**, **PLAYS THROUGH**, **HELD** or **ENDED**.
+- The first line: the track that plays, with its number, its second line and its time left. When the list is HELD the station's reason stands here instead.
+- The second line: **NEXT** with its key, `F8`, and the track it plays. The line is a button: the same press as the key.
+
+The two lines take about 56 px from the right column. Its last cell, where a toast and the chat share a place, keeps its floor of 120 px; the panel above it (Picture, or Callers) gives up the room and scrolls sooner.
+In the one-column desk (a window at most 1,400 px wide, or a large text size) the carts are below the fold, so the status bar gains one item: *Playlist Salt Road −1:12 · next F8 Haul Away*.
+The word NEXT here is the playlist's track; [`desk.next`](#desknext) is the next DJ's seat. The playlist's NEXT is drawn only inside the playlist's own panels, and always with its key.
+
+**At the rehearsal desk** (`rehearsal.playlist`, from 1.4) the same two lines stand under the rehearsal's carts, for the rehearsed show's list: the list the live desk would play for that show (its own on its desk, else the station's), on a mark of the rehearsal's own.
+The mark starts where the live one stands and ends with the rehearsal. `F8`, `F9` and `⇧F8` there go to the rehearsal and never to the live desk; the live mark does not move, nothing is heard on air, and nothing goes in the per-play log.
+
+- The list always says **WAITS FOR NEXT** there, even one that plays through on air: nothing follows a track by itself in a rehearsal, and the first line says so (*In rehearsal the list waits for Next.*) while nothing plays.
+- `F9` and `⇧F8` have no button there; a line under the two says them. A second `⇧F8` takes the track out of the cue **and every other cart cued at the rehearsal desk with it**.
+- A window that only watches someone else's rehearsal has the NEXT line switched off, with the reason, and its keys send nothing.
+- With no playlist on the show's desk or the station's, nothing is drawn and `F8` says so. At a station older than 1.4 the keys say that its rehearsal studio has no playlist. In both cases nothing is sent, to either desk.
+
 ## `desk.chat`
 
 The chat to read, at every step: the room's last messages, newest at the foot.

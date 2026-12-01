@@ -12,7 +12,7 @@ import App from './App.svelte';
 import DeskB from './desk/DeskB.svelte';
 import StepControl from './lib/StepControl.svelte';
 import { readyCaller, run, tellOff } from './lib/actions.ts';
-import { look, setShowAll, studio, takeView } from './lib/studio.svelte.ts';
+import { look, setShowAll, studio, takeLink, takeView } from './lib/studio.svelte.ts';
 import { chat } from './lib/chat.svelte.ts';
 import { STEPS, STEP_WORD } from './lib/steps.ts';
 import type { Caller, DeskPerson, ShowStep, Source, StepView, View } from './lib/api.ts';
@@ -137,7 +137,7 @@ describe('the registry', () => {
     for (const name of ['studio.step', 'studio.step.menu', 'studio.step.banner', 'desk.step-note', 'desk.callers', 'calendar.show-step', 'sandbox.steps']) {
       expect(PANELS[name], name).toBeTruthy();
     }
-    expect(STUDIO.map((p) => p.name)).toEqual(['studio.frame', 'studio.step', 'studio.step.menu', 'studio.step.banner', 'studio.prepare', 'studio.prepare.menu', 'studio.prepare.banner']);
+    expect(STUDIO.map((p) => p.name)).toEqual(['studio.frame', 'studio.step', 'studio.step.menu', 'studio.step.banner', 'studio.prepare', 'studio.prepare.menu', 'studio.prepare.banner', 'studio.notice']);
     expect(DESK_B.map((p) => p.name)).toContain('desk.callers');
     expect(CALENDAR.map((p) => p.name)).toContain('calendar.show-step');
     expect(SANDBOX.map((p) => p.name)).toContain('sandbox.steps');
@@ -209,20 +209,26 @@ describe('the frame at each step', () => {
   });
 
   it('says Connected while the link is good, and the full words whenever it is not', () => {
-    studio.view = view('solo');
-    studio.link = 'live';
+    // As the follow loop tells the store (lib/api.ts): the station takes the request, then its view.
+    takeLink('live');
+    takeView(view('solo'));
     let link = render(App).body.match(/<span class="link[^"]*"[\s\S]*?<\/span>/)![0];
     expect(link).toMatch(/<b[^>]*>Connected<\/b>/);
     expect(link).not.toMatch(/Control plane <b/);
     expect(link).toContain('title="Control plane connected"');
     expect(link).toContain('data-link="live"');
-    studio.link = 'lost';
-    studio.linkWhy = 'the control plane closed the stream';
+    takeLink('lost', 'the control plane closed the stream');
     link = render(App).body.match(/<span class="link[^"]*"[\s\S]*?<\/span>/)![0];
     expect(link).toMatch(/Control plane <b[^>]*>not connected<\/b>/);
-    expect(link).toContain('title="the control plane closed the stream"');
-    studio.link = 'connecting';
-    expect(render(App).body).toMatch(/Control plane <b[^>]*>connecting<\/b>/);
+    expect(link).toContain('data-link="lost"');
+    expect(link).toContain('title="The last try failed: the control plane closed the stream. The app tries again every second."');
+    // The words stay while the app tries again, and until the station has answered (1.4).
+    takeLink('connecting');
+    expect(render(App).body).toMatch(/Control plane <b[^>]*>not connected<\/b>/);
+    takeLink('live');
+    expect(render(App).body).toMatch(/Control plane <b[^>]*>not connected<\/b>/);
+    takeView(view('solo'));
+    expect(render(App).body).toMatch(/<b[^>]*>Connected<\/b>/);
   });
 
   it('lists the four steps in the dialog, the one in force marked now', () => {

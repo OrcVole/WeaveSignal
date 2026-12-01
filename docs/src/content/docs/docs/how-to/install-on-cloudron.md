@@ -77,10 +77,12 @@ The login cannot be added to an app already installed, which is why the package 
 To build the image yourself, from the repository's root:
 
 ```sh
-podman build -t registry.station.example/weavesignal-cloudron:1.3.4 -f deploy/cloudron/Dockerfile .
-podman push registry.station.example/weavesignal-cloudron:1.3.4
+podman build -t localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3 deploy/images/liquidsoap
+podman build -t registry.station.example/weavesignal-cloudron:1.4.0 -f deploy/cloudron/Dockerfile .
+podman push registry.station.example/weavesignal-cloudron:1.4.0
 ```
 
+The first command builds Liquidsoap from its source, without fdk-aac or any other part that is not free software (about 30 to 40 minutes the first time); the Cloudron image copies it from that tag.
 The Dockerfile needs the repository's root as its context and uses build caches, so it is built on your machine, not by Cloudron.
 Push it to a registry the Cloudron can pull from (a private one needs a read-only token in Cloudron's private-registry settings), then install with `--image` and that name.
 
@@ -118,6 +120,7 @@ A later package adds any setting new to it to `weavesignal.env` with its default
 
 Settings that differ from the Compose bundle:
 
+- **`DESK_BUFFER_S` is 1 s**, against 0.5 s elsewhere: playout's cushion of the desk's sound ([Playout](/docs/reference/playout/#the-desks-cushion)). Each second is a second more delay from the desk to listeners.
 - **`FEED_BUFFER_S` is 1.5 s**, against 0.5 s elsewhere: the listener process's cushion of playout's feed. Each second is a second more listener delay; on a quiet server 0.5 s holds.
 - **`MAIL_MODE` is `cloudron`**: sign-in codes go out through Cloudron's mail, or into `/app/data/chat-outbox` as files if the addon gives no mail server. `outbox` and `off` are the other values.
 - **`VIDEO` is `false`**: the desk's video path is off until you turn it on ([Video](#video)).

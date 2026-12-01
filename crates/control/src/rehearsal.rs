@@ -17,7 +17,10 @@
 //! - its commands come through `POST /api/v1/rehearsal/commands` only, which takes the nine
 //!   requests a rehearsal desk takes and no other;
 //! - carts fire from the rehearsed show's banks and the station's, by the session's show, never
-//!   the show on air; their plays are never read for the per-play log.
+//!   the show on air; their plays are never read for the per-play log;
+//! - the rehearsed show's playlist (1.4, [`playlist`]) is read from the hub's lists and plays
+//!   on a mark of the rehearsal's own: nothing of the lists, their runs or the live mark is
+//!   written from here.
 //!
 //! One session (one show) at a time, kept in the database so a restart keeps it. Who may open,
 //! drive and end it: whoever may change the show's step (its presenter, a producer, an admin,
@@ -470,6 +473,15 @@ pub struct RehearsalView {
     /// show's step. False with no session open. It is the asker's own, filled in for each
     /// request and each event.
     pub may_run: bool,
+    /// The rehearsed show's playlist (1.4): the list the live desk would play for that show
+    /// (its own on its desk, else the station's), with the rehearsal's own mark, which starts
+    /// where the live mark stood and ends with the session. The same shape as the studio view's
+    /// `playlist.on_desk`; `state` is never `plays_through` or `held` here. `null` with no
+    /// session, or no list on the desk.
+    pub playlist: Option<crate::playlists::OnDesk>,
+    /// What the list says while a playlist is shown: play-through does not run in rehearsal
+    /// ("In rehearsal the list waits for Next.").
+    pub playlist_words: Option<String>,
 }
 
 /// The rehearsal desk's link.
@@ -557,6 +569,8 @@ struct Inner {
     labels: BTreeMap<String, String>,
     /// Each person's strip while the desk lists them (see [`RehearsalPerson::slot`]).
     slots: BTreeMap<String, u16>,
+    /// The rehearsal's own place in the rehearsed show's playlist (1.4), for this session.
+    mark: Option<playlist::RehearsalMark>,
 }
 
 /// Give each person the desk lists a strip: those already placed keep theirs, those who have
@@ -597,6 +611,8 @@ pub struct Rehearsal {
     /// Held while openings are applied, so the look every second and a press never apply one
     /// twice.
     applying: tokio::sync::Mutex<()>,
+    /// Held across each playlist command (1.4), so two presses of Next start one row.
+    list_gate: tokio::sync::Mutex<()>,
 }
 
 /// How often the session is read again from the database (a show deleted meanwhile, another
@@ -635,11 +651,13 @@ impl Rehearsal {
                 empty_since_ms: None,
                 labels: BTreeMap::new(),
                 slots: BTreeMap::new(),
+                mark: None,
             }),
             tx: watch::channel(Arc::new(view)).0,
             sessions: tokio::sync::Mutex::new(()),
             moves: Mutex::new(Vec::new()),
             applying: tokio::sync::Mutex::new(()),
+            list_gate: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -721,6 +739,8 @@ impl Rehearsal {
             max_people: self.config.max_people,
             window: inner.window.clone(),
             may_run: false,
+            playlist: inner.mark.as_ref().map(|m| m.on_desk(inner.desk.as_ref())),
+            playlist_words: inner.mark.as_ref().map(|_| REHEARSAL_WORDS.to_owned()),
         };
         self.tx.send_if_modified(|old| {
             if **old == view {
@@ -1021,6 +1041,7 @@ pub fn spawn_poller(hub: Arc<Hub>) {
                 }
             }
             r.poll_once(labels(&hub)).await;
+            r.sync_playlist(&hub);
         }
     });
 }
@@ -1090,7 +1111,11 @@ fn current(state: &AppState, actor: &Actor) -> RehearsalView {
         .hub
         .rehearsal
         .get()
-        .map_or_else(Rehearsal::off_view, |r| seen_by(r, actor))
+        .map_or_else(Rehearsal::off_view, |r| {
+            // The rehearsed show's playlist as it stands now, not at the last look at the desk.
+            r.sync_playlist(&state.hub);
+            seen_by(r, actor)
+        })
 }
 
 fn store_problem(e: &StoreError) -> Response {
@@ -1252,7 +1277,9 @@ async fn open(
     {
         return resp;
     }
-    match r.open(&show, &crate::steps::mover_name(&actor)).await {
+    let opened = r.open(&show, &crate::steps::mover_name(&actor)).await;
+    r.sync_playlist(&state.hub);
+    match opened {
         Ok(Opened::New(_)) => (StatusCode::CREATED, Json(seen_by(r, &actor))).into_response(),
         Ok(Opened::Already(_)) => Json(seen_by(r, &actor)).into_response(),
         Ok(Opened::Busy(other)) => problem(
@@ -1309,10 +1336,21 @@ pub enum RehearsalCommand {
         #[serde(default)]
         cue: Option<bool>,
     },
+    /// `F8` (1.4): play the rehearsal list's NEXT row at the rehearsal desk and fade the row of
+    /// it that sounds; the rehearsal's own mark moves, never the live one. `expect` is the row
+    /// the window shows as NEXT: if the mark has moved since, nothing starts (409).
+    PlaylistNext {
+        #[serde(default)]
+        expect: Option<Uuid>,
+    },
+    /// `F9` (1.4): fade the row the rehearsal's list started. The mark stays.
+    PlaylistStop,
+    /// `⇧F8` (1.4): cue the NEXT row into the presenters' ears, or take the cue out.
+    PlaylistCue,
 }
 
 /// The ops the route takes, as the refusal names them.
-const OPS: [&str; 8] = [
+const OPS: [&str; 11] = [
     "on_air",
     "mute",
     "cue",
@@ -1321,6 +1359,9 @@ const OPS: [&str; 8] = [
     "cart_fire",
     "cart_stop",
     "cart_stop_all",
+    "playlist_next",
+    "playlist_stop",
+    "playlist_cue",
 ];
 
 /// A body as a command, or the 422 that names what is wrong with it.
@@ -1360,7 +1401,7 @@ fn parse_command(body: serde_json::Value) -> Result<RehearsalCommand, Response> 
     operation_id = "rehearsal_command",
     tag = "rehearsal",
     summary = "A switch or a cart at the rehearsal desk",
-    description = "The rehearsal desk's switches (`on_air`: into the rehearsal's mix, never the air; `mute`, `cue`, `talk`, `talk_to`) and its carts (`cart_fire`, `cart_stop`, `cart_stop_all`). Nothing else: any other op, `dump` and `picture` among them, is 422 naming it. These never reach the live desk. A cart fires from the rehearsed show's own banks or the station's, whatever show is on air; another show's is 409, and its plays are not in the per-play log. Whoever may run the session's show (403 otherwise), from a live or a preparing window. 409 with no session open. Answers with the rehearsal view.",
+    description = "The rehearsal desk's switches (`on_air`: into the rehearsal's mix, never the air; `mute`, `cue`, `talk`, `talk_to`) and its carts (`cart_fire`, `cart_stop`, `cart_stop_all`), and from 1.4 the rehearsed show's playlist (`playlist_next` with the row it `expect`s, `playlist_stop`, `playlist_cue`): the list the live desk would play for that show, on a mark of the rehearsal's own that starts where the live mark stands and ends with the session. The live mark never moves, nothing reaches the per-play log, and nothing follows a row by itself (play-through does not run in rehearsal); 409 when no list is on the desk, the list has ended, nothing from NEXT on can play, the mark moved since `expect` was read, or nothing the list started is sounding. Nothing else: any other op, `dump` and `picture` among them, is 422 naming it. These never reach the live desk. A cart fires from the rehearsed show's own banks or the station's, whatever show is on air; another show's is 409, and its plays are not in the per-play log. Whoever may run the session's show (403 otherwise), from a live or a preparing window. 409 with no session open. Answers with the rehearsal view.",
     request_body = RehearsalCommand,
     responses(
         (status = 200, description = "The rehearsal view after the command.", body = RehearsalView),
@@ -1427,12 +1468,49 @@ async fn command(
         }
         RehearsalCommand::CartStop { cart } => desk.cart_stop(cart).await.map(|_| ()),
         RehearsalCommand::CartStopAll { cue } => desk.cart_stop_all(cue).await.map(|_| ()),
+        RehearsalCommand::PlaylistNext { expect } => {
+            let by = crate::playlists::who(&actor);
+            return playlist_answer(
+                &state,
+                r,
+                &actor,
+                r.playlist_next(&state.hub, &session, expect, &by).await,
+            )
+            .await;
+        }
+        RehearsalCommand::PlaylistStop => {
+            return playlist_answer(&state, r, &actor, r.playlist_stop(&state.hub).await).await;
+        }
+        RehearsalCommand::PlaylistCue => {
+            return playlist_answer(
+                &state,
+                r,
+                &actor,
+                r.playlist_cue(&state.hub, &session).await,
+            )
+            .await;
+        }
     };
     if let Err(e) = sent {
         return desk_problem(&e);
     }
     r.poll_once(labels(&state.hub)).await;
     Json(seen_by(r, &actor)).into_response()
+}
+
+/// The answer to a playlist command in rehearsal: the refusal, or the rehearsal view after it.
+async fn playlist_answer(
+    state: &AppState,
+    r: &Rehearsal,
+    actor: &Actor,
+    done: Result<(), crate::playlists::PlaylistProblem>,
+) -> Response {
+    if let Err(e) = done {
+        return crate::playlists::playlist_problem(&e);
+    }
+    r.poll_once(labels(&state.hub)).await;
+    r.sync_playlist(&state.hub);
+    Json(seen_by(r, actor)).into_response()
 }
 
 #[utoipa::path(
@@ -1501,6 +1579,7 @@ async fn end(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response
         None => {}
     }
     r.poll_once(labels(&state.hub)).await;
+    r.sync_playlist(&state.hub);
     Json(seen_by(r, &actor)).into_response()
 }
 
@@ -1826,6 +1905,9 @@ pub async fn apply_openings(state: &AppState, moment: model::Moment, show: Optio
     }
     applied
 }
+
+mod playlist;
+pub use playlist::REHEARSAL_WORDS;
 
 #[cfg(test)]
 mod tests;

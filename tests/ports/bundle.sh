@@ -13,6 +13,7 @@
 # its volumes.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
+. "$root/tests/lib/sound.sh"
 # shellcheck source=tests/oom-score-adj.sh
 . "$root/tests/oom-score-adj.sh"
 run="$root/tests/room/run"; mkdir -p "$run"
@@ -40,6 +41,10 @@ sed -e 's/^STATION_ID=.*/STATION_ID=3d0b7a52-1f7e-4a8b-9a51-0d2b6a4e9c11/' \
     -e "s/^LIVEKIT_HTTP_PORT=.*/LIVEKIT_HTTP_PORT=${LK_PORT:-17880}/" \
     -e "s/^LIVEKIT_MEDIA_PORT=.*/LIVEKIT_MEDIA_PORT=${LK_UDP_PORT:-17882}/" \
     "$root/deploy/compose/.env.example" > "$env"
+# The Liquidsoap the tests run (LIQUIDSOAP_IMAGE, else the justfile's LIQ_IMAGE), not the published
+# default in compose.yaml: this machine's own build of deploy/images/liquidsoap.
+liq=${LIQUIDSOAP_IMAGE:-${LIQ_IMAGE:-}}
+[ -z "$liq" ] || echo "LIQUIDSOAP_IMAGE=$liq" >> "$env"
 . <(grep -E '^[A-Z_]+_PORT=' "$env")
 compose() { (cd "$root/deploy/compose" && podman compose --env-file "$env" -p "$project" "$@"); }
 down() { compose down -v >/dev/null 2>&1 || true; rm -f "$env"; }
@@ -175,6 +180,8 @@ rm -f "$run/compat.mp3"
 # The Opus stream at the rate set (ADR-0233; OPUS_RATE, 128 here, not the default 96): constant
 # bit rate, so 8 s of it after the burst icecast.server sends a new listener carries the rate's
 # bytes, within 10 % (Ogg's pages add about 1 %).
+# Timed from the mount's first stream bytes (a new source is held 12 s first; tests/lib/sound.sh).
+sound_wait "http://127.0.0.1:$LISTENERS_PORT/programme.opus" 30 || { echo "the Opus mount answered but sent no stream" >&2; exit 1; }
 curl -s --max-time 12 "http://127.0.0.1:$LISTENERS_PORT/programme.opus" -o "$run/rate.opus" -w '%{size_download}\n' >/dev/null || true
 python3 -I -c '
 import subprocess, sys
@@ -212,6 +219,9 @@ echo "default loop: playout plays it, the studio is told"
 # every mount (M4), so none may end, stall or (Opus) start a new chained Ogg stream, which
 # icecast.server would drop every listener for (the third fault).
 held=()
+for mount in programme.opus programme.mp3 programme-high.mp3; do
+  sound_wait "http://127.0.0.1:$LISTENERS_PORT/$mount" 30 || { echo "the $mount mount answered but sent no stream" >&2; exit 1; }
+done
 for mount in programme.opus programme.mp3 programme-high.mp3; do
   curl -s -N --max-time 600 "http://127.0.0.1:$LISTENERS_PORT/$mount" -o "$run/held-$mount" &
   held+=("$!")

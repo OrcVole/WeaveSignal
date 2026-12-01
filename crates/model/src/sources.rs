@@ -321,6 +321,9 @@ pub struct ShowKey {
     /// For a pull (migration 0042): the address the station opens while the slot's door is open,
     /// as it was saved (plain HTTP, an HLS playlist, or an SRT listener with its stream id).
     pub pull_url: Option<String>,
+    /// For a pull from an SRT listener (migration 0074, 1.4): whether the station keeps a
+    /// passphrase for it. The passphrase itself is sealed and never shown back.
+    pub pull_passphrase: bool,
     pub created_by: String,
     pub created_ms: i64,
     pub last_used_ms: Option<i64>,
@@ -335,6 +338,24 @@ pub struct ShowKey {
     pub key_salt: Vec<u8>,
     #[serde(skip)]
     pub monitor_hash: Vec<u8>,
+    /// The pull's passphrase, sealed: `(nonce, sealed)`. Never serialised, never in a log
+    /// (`Debug` shows only whether there is one).
+    #[serde(skip)]
+    pub pull_pass: Option<SealedPass>,
+}
+
+/// A pull's passphrase as the database keeps it: the nonce and the sealed bytes. Its `Debug`
+/// says only that it is there.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SealedPass {
+    pub nonce: Vec<u8>,
+    pub sealed: Vec<u8>,
+}
+
+impl std::fmt::Debug for SealedPass {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SealedPass(..)")
+    }
 }
 
 impl ShowKey {
@@ -355,17 +376,26 @@ pub struct NewShowKey<'a> {
     pub hint: &'a str,
     /// Only for `hint` `pull`, checked by the caller (`crate::pull`).
     pub pull_url: Option<&'a str>,
+    /// Only for a pull from an SRT listener with a passphrase: `(nonce, sealed)`, sealed by the
+    /// caller (migration 0074).
+    pub pull_pass: Option<(&'a [u8; 12], &'a [u8])>,
     pub created_by: &'a str,
     pub created_ms: i64,
 }
 
 macro_rules! key_columns {
     () => {
-        "id, show_id, label, staff_id, key_id, hint, pull_url, created_by, created_ms, last_used_ms, revoked_ms, ends_on_disconnect, turned_away_until_ms, turned_away_by, key_salt, monitor_hash"
+        "id, show_id, label, staff_id, key_id, hint, pull_url, created_by, created_ms, last_used_ms, revoked_ms, ends_on_disconnect, turned_away_until_ms, turned_away_by, key_salt, monitor_hash, pull_pass_nonce, pull_pass_sealed"
     };
 }
 
 fn key_of(r: &sqlx::postgres::PgRow) -> Result<ShowKey, sqlx::Error> {
+    let nonce: Option<Vec<u8>> = r.try_get("pull_pass_nonce")?;
+    let sealed: Option<Vec<u8>> = r.try_get("pull_pass_sealed")?;
+    let pull_pass = match (nonce, sealed) {
+        (Some(nonce), Some(sealed)) => Some(SealedPass { nonce, sealed }),
+        _ => None,
+    };
     Ok(ShowKey {
         id: r.try_get("id")?,
         show_id: r.try_get("show_id")?,
@@ -373,7 +403,11 @@ fn key_of(r: &sqlx::postgres::PgRow) -> Result<ShowKey, sqlx::Error> {
         staff_id: r.try_get("staff_id")?,
         key_id: r.try_get("key_id")?,
         hint: r.try_get("hint")?,
-        pull_url: r.try_get("pull_url")?,
+        // Never a passphrase: one kept in the address by 1.3.4 (`Passphrase=`, which it did not
+        // take out) is left out on the way out of the database (1.4, review N2).
+        pull_url: r
+            .try_get::<Option<String>, _>("pull_url")?
+            .map(|u| crate::pull::url_without(&u, "passphrase")),
         created_by: r.try_get("created_by")?,
         created_ms: r.try_get("created_ms")?,
         last_used_ms: r.try_get("last_used_ms")?,
@@ -383,6 +417,8 @@ fn key_of(r: &sqlx::postgres::PgRow) -> Result<ShowKey, sqlx::Error> {
         turned_away_by: r.try_get("turned_away_by")?,
         key_salt: r.try_get("key_salt")?,
         monitor_hash: r.try_get("monitor_hash")?,
+        pull_passphrase: pull_pass.is_some(),
+        pull_pass,
     })
 }
 
@@ -404,8 +440,8 @@ pub async fn create_key(
     k: &NewShowKey<'_>,
 ) -> Result<ShowKey, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let row = sqlx::query(concat!("INSERT INTO show_key (id, station_id, show_id, label, staff_id, key_id, key_salt, monitor_hash, hint, created_by, created_ms, pull_url)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING ",
+    let row = sqlx::query(concat!("INSERT INTO show_key (id, station_id, show_id, label, staff_id, key_id, key_salt, monitor_hash, hint, created_by, created_ms, pull_url, pull_pass_nonce, pull_pass_sealed)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING ",
         key_columns!(),
         ""))
     .bind(k.id)
@@ -420,6 +456,8 @@ pub async fn create_key(
     .bind(k.created_by)
     .bind(k.created_ms)
     .bind(k.pull_url)
+    .bind(k.pull_pass.map(|(n, _)| n.to_vec()))
+    .bind(k.pull_pass.map(|(_, s)| s.to_vec()))
     .fetch_one(&mut *tx)
     .await?;
     sqlx::query(SHOW_SOURCE_AGAIN)
@@ -955,6 +993,8 @@ mod tests {
             turned_away_by: None,
             key_salt: vec![0; 16],
             monitor_hash: vec![0; 32],
+            pull_passphrase: false,
+            pull_pass: None,
         }
     }
 

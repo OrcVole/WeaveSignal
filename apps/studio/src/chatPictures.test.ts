@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { panel } from '../../../packages/ui/panels.ts';
 import ChatPictures from './settings/ChatPictures.svelte';
 import { SOR_CSAM, SOR_REASONS, reasonLabel, sorReasonsFor, statementPreview } from './lib/chatModel.ts';
-import { EVIDENCE_DELETE_WORDS, keptWords, setUploads, uploadsView, uploadsWords, viewerWords, type Kept, type KeptPicture } from './lib/chatPictures.ts';
+import { EVIDENCE_DELETE_WORDS, keptWords, resetSwitch, setUploads, uploadsView, uploadsWords, viewerWords, type Kept, type KeptPicture } from './lib/chatPictures.ts';
 
 describe('the switch', () => {
   it('follows the install setting until it is used', () => {
@@ -28,22 +28,57 @@ describe('the switch', () => {
 describe('a change', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('reads the whole document and puts it back with one field changed', async () => {
-    const doc = { terms: 'Be kind.', accountable_person: 'Rory Bruce', guests: true, blocked_words: ['x'], avatar_uploads: null };
+  const doc = { terms: 'Be kind.', accountable_person: 'Rory Bruce', guests: true, blocked_words: ['numpty'], avatar_uploads: null };
+
+  /** A station that answers the settings document, and the blocked words' own route (1.4) or,
+   *  older than that, a 404 there. */
+  function station(hasWordsRoute: boolean) {
     const calls: { method: string; url: string; body?: unknown }[] = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
         const body = init?.body ? JSON.parse(String(init.body)) : undefined;
         calls.push({ method: init?.method ?? 'GET', url, body });
+        if (url.includes('/api/v1/chat/blocked-words')) {
+          return hasWordsRoute ? new Response(JSON.stringify({ words: ['numpty'], limit: 2000, entry_chars: 100 }), { status: 200 }) : new Response('', { status: 404 });
+        }
         return new Response(JSON.stringify(body ?? doc), { status: 200 });
       }),
     );
+    return calls;
+  }
+
+  it('reads the document and puts it back with one field changed, the blocked words left out for the station to keep', async () => {
+    // A presenter may have saved the word list since this window read the document (1.4): the
+    // switch must not put an old list back.
+    const calls = station(true);
     const v = await setUploads(false);
     expect(v).toEqual({ on: false, chosen: true });
-    expect(calls.map((c) => c.method)).toEqual(['GET', 'PUT']);
-    expect(calls[1]!.url).toContain('/api/v1/chat/admin/settings');
-    expect(calls[1]!.body).toEqual({ ...doc, avatar_uploads: false });
+    const put = calls.filter((c) => c.method === 'PUT');
+    expect(put).toHaveLength(1);
+    expect(put[0]!.url).toContain('/api/v1/chat/admin/settings');
+    expect(put[0]!.body).toEqual({ terms: 'Be kind.', accountable_person: 'Rory Bruce', guests: true, avatar_uploads: false });
+    // Nothing but the two readings came before it.
+    expect(calls.map((c) => c.method)).toEqual(['GET', 'GET', 'PUT']);
+  });
+
+  // The merge of p14-small and p14-words (words.md section 8): putting a switch back to the file's
+  // value is a read-then-put too, and leaves the word list out as the switches do.
+  it('puts a switch back to the file with the word list left out', async () => {
+    const calls = station(true);
+    const v = await resetSwitch('attachments', true);
+    expect(v).toEqual({ on: true, chosen: false });
+    const put = calls.filter((c) => c.method === 'PUT');
+    expect(put).toHaveLength(1);
+    expect(put[0]!.body).toEqual({ terms: 'Be kind.', accountable_person: 'Rory Bruce', guests: true, avatar_uploads: null, attachments: null });
+  });
+
+  it('puts the whole document back to a station older than 1.4, which would empty a list that is left out', async () => {
+    const calls = station(false);
+    await setUploads(false);
+    const put = calls.filter((c) => c.method === 'PUT');
+    expect(put).toHaveLength(1);
+    expect(put[0]!.body).toEqual({ ...doc, avatar_uploads: false });
   });
 });
 

@@ -71,6 +71,7 @@ const key = (over: Partial<KeyRow> = {}): KeyRow => ({
   staff_id: null,
   key_id: 'MREQM2YS',
   hint: 'srt',
+  pull_passphrase: false,
   created_by: 'Shona Campbell',
   created_ms: NOW - 21 * 86_400_000,
   last_used_ms: null,

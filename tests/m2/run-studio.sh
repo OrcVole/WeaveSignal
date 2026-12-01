@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 The WeaveSignal contributors
 #
-# The studio app against the real desk on loopback (M2): LiveKit 1.13.10, Liquidsoap 2.5.0-rc1
+# The studio app against the real desk on loopback (M2): LiveKit 1.13.10, Liquidsoap 2.5.0-rc2
 # (playout and icecast.server), the desk in its image with its control socket, PostgreSQL, the
 # control plane on the host with the demo pack as its cart banks (the desk plays them from the
 # media worker's files), synthetic people in the room (the desk B and screener pages' names,
@@ -29,7 +29,7 @@ FEED_PORT=${FEED_PORT:-27815}
 CONTROL_PORT=${CONTROL_PORT:-27310}
 STUDIO_PORT=${STUDIO_PORT:-27420}
 PG_PORT=${PG_PORT:-27432}
-LIQ_IMAGE=${LIQ_IMAGE:-docker.io/savonet/liquidsoap:v2.5.0-rc1}
+LIQ_IMAGE=${LIQ_IMAGE:-localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3}
 LK_IMAGE=${LK_IMAGE:-docker.io/livekit/livekit-server:v1.13.10}
 DESK_IMAGE=${DESK_IMAGE:-${WEAVESIGNAL_DESK_IMAGE:-localhost/weavesignal-desk-dev:current}}
 API_KEY=m2studio

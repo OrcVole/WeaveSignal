@@ -1,0 +1,221 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 The WeaveSignal contributors
+#
+# Liquidsoap 2.5.0-rc2 built from its source, with nothing that is not free software (1.4, lane E).
+#
+# Why: every Liquidsoap 2.5.0 package Savonet publishes (the .deb files for Ubuntu and Debian, and
+# the savonet/liquidsoap image) is one binary with a static FFmpeg configured `--enable-nonfree
+# --enable-libfdk-aac`, which FFmpeg itself then calls "nonfree and unredistributable". ADR-0105 and
+# ADR-0229 keep fdk-aac out of what WeaveSignal ships. This recipe builds the same release from its
+# source against Ubuntu 26.04's own FFmpeg (built by Ubuntu with --enable-gpl, never --enable-nonfree)
+# and codec libraries, with the fdk-aac module removed from the source tree before the build.
+#
+# What it makes: one image, `weavesignal-liquidsoap`, that runs Liquidsoap as the Compose bundle
+# runs upstream's (entrypoint /usr/bin/liquidsoap), and that the Cloudron image copies its
+# Liquidsoap from (deploy/cloudron/Dockerfile, LIQUIDSOAP_IMAGE): /usr/bin/liquidsoap,
+# /usr/share/liquidsoap, and the list of Ubuntu packages the binary links
+# (/usr/share/weavesignal/liquidsoap-runtime-packages.txt), which the Cloudron stage installs.
+#
+# Build (from anywhere; the context is this folder only):
+#   podman build -t localhost/weavesignal-liquidsoap:2.5.0-rc2-1 deploy/images/liquidsoap
+# `just liquidsoap-image` does it. About 30 to 40 minutes the first time (the OCaml compiler and
+# about 150 OCaml packages); the same PACKAGES_DATE then takes every step from the cache.
+#
+# Everything it downloads is pinned by checksum: the Liquidsoap release's source, the OCaml
+# compiler's source (the patched 5.5.2 Liquidsoap's own builds use), a snapshot of
+# opam-repository at one commit (whose opam files carry each OCaml package's checksum), and
+# libsrt 1.5.7 (ADR-0048). The OCaml packages are installed at the exact versions in opam.lock.
+# Ubuntu's packages are what Ubuntu had on PACKAGES_DATE. The build stage keeps every source it
+# fetched (/dl and opam's download cache, $OPAMROOT/download-cache) for `--target build` to export. SOURCES_MIRROR, when set, is a second
+# address for the four pinned files (by file name), tried when the first fails; the checksum is
+# checked whichever answers. A copy of every source this build downloaded is kept beside the
+# release (see NOTICES.md, "Liquidsoap"), so it can be rebuilt after upstream removes anything.
+#
+# Checks at the end of the build stage, and again in the final image: --build-config says
+# FDK-AAC: no; no file says `--enable-nonfree`, "unredistributable" or `libfdk`; nothing linked
+# comes from Ubuntu's multiverse or restricted; and Ubuntu's FFmpeg says it is GPL, not nonfree.
+
+ARG BASE=docker.io/library/ubuntu:26.04@sha256:cd21a4f68a617580279d4b091cb18e3af9fa8a87500665f0ae5f7f757d17d367
+ARG PACKAGES_DATE=2026-11-30
+
+########################################################################
+FROM ${BASE} AS build
+ARG PACKAGES_DATE
+ARG LIQUIDSOAP_TAG=v2.5.0-rc2
+ARG LIQUIDSOAP_SHA256=2cbdfa5e3e43cfa81b25ddf9b85a166a9a8c2cbc02ae2b9a2f4e9e6096fb91a8
+# The compiler Liquidsoap's own builds use (.github/docker/setup-ocaml.sh at the tag): OCaml 5.5.2
+# with ocaml/ocaml#15027's global-root checks, flambda on, dune 3.24.2.
+ARG OCAML_VERSION=5.5.2
+ARG OCAML_SRC_COMMIT=c95d4f7feccc120ca394523a7ba1b9d844631268
+ARG OCAML_SRC_SHA256=3569e70c1c5925b8a6907f0a68233bf20067714cae1e9a39b3ba500b30a84f4c
+ARG OPAM_REPOSITORY_COMMIT=884e666f91a4e452ae71c9f7512ca7681928366d
+ARG OPAM_REPOSITORY_SHA256=e8527f92187a2a7cae05669bd6a8ce3dcf8065b45720fea922306c57afba1c3b
+ARG SRT_VERSION=1.5.7
+ARG SRT_SHA256=017cd1e437ef2073a4dd10ddf7b55e86bc3d6ebac0393d13bd22f6a57055d32b
+ARG SOURCES_MIRROR=
+
+ENV DEBIAN_FRONTEND=noninteractive
+# The C libraries Liquidsoap's optional modules link, Ubuntu's: FFmpeg (decoding, and the
+# Matroska and MPEG-TS the desk sends over SRT), Ogg, Opus, Vorbis, FLAC, Speex, Theora, LAME,
+# shine, MAD, libsamplerate, SoundTouch, OpenSSL, curl, SQLite. Not fdk-aac (Ubuntu has it in
+# multiverse: it is never installed, and the check below fails the build if it is), and no sound
+# card or plugin hosts (ALSA, AO, JACK, PortAudio, PulseAudio, LADSPA, LV2, DSSI, frei0r), which
+# a server never uses.
+RUN echo "Ubuntu packages of ${PACKAGES_DATE}" && apt-get update && apt-get -y upgrade \
+    && apt-get install -y --no-install-recommends \
+        build-essential pkg-config m4 unzip patch git curl ca-certificates rsync opam \
+        cmake tcl libgnutls28-dev \
+        libavcodec-dev libavformat-dev libavfilter-dev libavdevice-dev libavutil-dev \
+        libswresample-dev libswscale-dev \
+        libogg-dev libvorbis-dev libopus-dev libflac-dev libspeex-dev libtheora-dev \
+        libmp3lame-dev libshine-dev libmad0-dev libsamplerate0-dev libsoundtouch-dev \
+        libssl-dev libcurl4-gnutls-dev libsqlite3-dev libgmp-dev libffi-dev zlib1g-dev \
+    && { ! dpkg-query -W -f '${Package}\n' | grep -i fdk; } \
+    && rm -rf /var/lib/apt/lists/*
+
+# fetch NAME URL SHA256: the file from its address, else from SOURCES_MIRROR/NAME; checked.
+RUN printf '%s\n' '#!/bin/sh' 'set -e' 'n=$1; u=$2; s=$3; mkdir -p /dl' \
+      'for a in "$u" ${SOURCES_MIRROR:+"$SOURCES_MIRROR/$n"}; do' \
+      '  rm -f "/dl/$n"; curl -fsSL --retry 2 -o "/dl/$n" "$a" && echo "$s  /dl/$n" | sha256sum -c - && exit 0' \
+      '  echo "$n: $a failed or did not match its checksum" >&2' \
+      'done; exit 1' > /usr/local/bin/fetch && chmod 0755 /usr/local/bin/fetch
+
+# libsrt 1.5.7 (ADR-0048), built as Ubuntu builds it (GnuTLS, the library named srt-gnutls), so
+# Liquidsoap links `libsrt-gnutls.so.1.5`: in the Cloudron image that name is its own 1.5.7.
+RUN SOURCES_MIRROR="${SOURCES_MIRROR}" fetch srt-${SRT_VERSION}.tar.gz \
+        https://github.com/Haivision/srt/archive/refs/tags/v${SRT_VERSION}.tar.gz ${SRT_SHA256} \
+    && mkdir -p /src && tar -C /src -xzf /dl/srt-${SRT_VERSION}.tar.gz \
+    && cmake -S /src/srt-${SRT_VERSION} -B /src/srt-build -DCMAKE_BUILD_TYPE=Release \
+         -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_INSTALL_LIBDIR=lib \
+         -DUSE_ENCLIB=gnutls -DTARGET_srt=srt-gnutls \
+         -DENABLE_APPS=OFF -DENABLE_STATIC=OFF -DENABLE_SHARED=ON -DENABLE_UNITTESTS=OFF \
+    && cmake --build /src/srt-build -j"$(nproc)" && cmake --install /src/srt-build \
+    && ldconfig && pkg-config --modversion srt | grep -qx "${SRT_VERSION}"
+
+# opam from Ubuntu, on a snapshot of opam-repository at one commit; the compiler from its pinned
+# source. opam checks every OCaml package's archive against the checksum in its opam file; when the
+# first address has gone, opam's own cache at opam.ocaml.org serves the same file by checksum.
+ENV OPAMROOT=/opt/opam OPAMYES=1 OPAMCONFIRMLEVEL=unsafe-yes OPAMCOLOR=never OPAMDOWNLOADJOBS=4
+RUN SOURCES_MIRROR="${SOURCES_MIRROR}" fetch opam-repository-${OPAM_REPOSITORY_COMMIT}.tar.gz \
+        https://github.com/ocaml/opam-repository/archive/${OPAM_REPOSITORY_COMMIT}.tar.gz ${OPAM_REPOSITORY_SHA256} \
+    && SOURCES_MIRROR="${SOURCES_MIRROR}" fetch ocaml-${OCAML_SRC_COMMIT}.tar.gz \
+        https://github.com/toots/ocaml/archive/${OCAML_SRC_COMMIT}.tar.gz ${OCAML_SRC_SHA256} \
+    && mkdir -p /opt/opam-repository /src/ocaml \
+    && tar -C /opt/opam-repository --strip-components=1 -xzf /dl/opam-repository-${OPAM_REPOSITORY_COMMIT}.tar.gz \
+    && tar -C /src/ocaml --strip-components=1 -xzf /dl/ocaml-${OCAML_SRC_COMMIT}.tar.gz \
+    && opam init --bare -n --disable-sandboxing default /opt/opam-repository \
+    && opam option --global 'archive-mirrors=["https://opam.ocaml.org/cache"]' \
+    && opam switch create ${OCAML_VERSION} --empty \
+    && opam pin add -yn dune 3.24.2 \
+    && opam pin add -yn ocaml-compiler.${OCAML_VERSION} /src/ocaml \
+    && opam install -j"$(nproc)" ocaml-variants.${OCAML_VERSION}+options ocaml-option-flambda \
+    && opam exec -- ocamlopt -config | grep -qx 'flambda: true' \
+    && opam clean --logs
+
+# Liquidsoap's source at the release, then the modules this build leaves out, removed from the
+# tree so nothing can build or link them: fdk-aac (not free software), NDI and StereoTool (bindings
+# that load a proprietary library at run time), and the sound card and plugin modules.
+RUN SOURCES_MIRROR="${SOURCES_MIRROR}" fetch liquidsoap-${LIQUIDSOAP_TAG}.tar.gz \
+        https://github.com/savonet/liquidsoap/archive/refs/tags/${LIQUIDSOAP_TAG}.tar.gz ${LIQUIDSOAP_SHA256} \
+    && mkdir -p /src/liquidsoap \
+    && tar -C /src/liquidsoap --strip-components=1 -xzf /dl/liquidsoap-${LIQUIDSOAP_TAG}.tar.gz \
+    && cd /src/liquidsoap \
+    && rm -rf src/modules/synced/fdkaac src/core/optionals/fdkaac \
+              src/modules/ndi src/core/optionals/ndi src/modules/stereotool src/core/optionals/stereotool \
+              src/modules/synced/alsa src/modules/synced/ao src/modules/synced/jack \
+              src/modules/synced/portaudio src/modules/synced/pulseaudio src/modules/synced/ladspa \
+              src/modules/synced/lilv src/modules/synced/dssi src/modules/synced/frei0r src/modules/synced/lo \
+    && test ! -e src/modules/synced/fdkaac && { ! grep -r -l -i 'fdk' --include=dune src; }
+
+# The OCaml packages, at the versions in opam.lock (name.version, one a line): Liquidsoap's
+# in-tree modules are pinned from the tree; everything else comes from the snapshot.
+COPY opam.lock /src/opam.lock
+RUN cd /src/liquidsoap \
+    && for d in src/modules/synced/*/; do opam pin add -yn "$d"; done \
+    && opam pin add -yn . \
+    && opam install -j"$(nproc)" --no-depexts $(grep -v '^#' /src/opam.lock | xargs) \
+    && opam install -j"$(nproc)" --no-depexts --deps-only liquidsoap liquidsoap-lang duppy \
+         tls-liquidsoap prometheus-liquidsoap ffmpeg ogg vorbis opus flac speex theora lame mad \
+         samplerate shine soundtouch srt mm metadata mem_usage miniyaml \
+    && opam clean --logs
+
+# Liquidsoap itself, as its own Debian package builds it (.github/debian/rules): the posix layout,
+# so the binary finds its library in /usr/share/liquidsoap, and as a release (IS_SNAPSHOT=false: the
+# version reads 2.5.0, not 2.5.0+dev; nothing else changes). Only the packages this build wants are
+# built from the tree (not the JavaScript, SDL or editor-mode packages). First the patches in
+# patches/ (upstream fixes made after the release, and our own changes, each named in its own header
+# and in NOTICES.md):
+# applied here, not to the tree above, so the OCaml packages' long step stays in the cache.
+COPY patches/ /src/patches/
+RUN cd /src/liquidsoap && for p in /src/patches/*.patch; do echo "applying $p"; patch -p1 --forward < "$p" || exit 1; done \
+    && grep -q 'def icecast.server.mounts.on_server_clock' src/libs/extra/icecast_server/mount_outputs.liq \
+    && grep -q '| `Ended -> Generator.length self#buffer > 0' src/core/optionals/ffmpeg/lib/io/harbor_dynamic.ml \
+    && rm -rf _build \
+    && IS_SNAPSHOT=false LIQUIDSOAP_BUILD_TARGET=posix LIQUIDSOAP_INSTALL_NO_OPTIONAL_FAIL=true \
+       opam exec -- dune build @install --release -j"$(nproc)" --only-packages \
+         liquidsoap,liquidsoap-lang,duppy,tls-liquidsoap,prometheus-liquidsoap,ffmpeg,ffmpeg-av,ffmpeg-avcodec,ffmpeg-avdevice,ffmpeg-avfilter,ffmpeg-avutil,ffmpeg-swresample,ffmpeg-swscale,flac,ogg,opus,speex,theora,vorbis,lame,mad,mem_usage,metadata,miniyaml,mm,samplerate,shine,soundtouch,srt \
+    && opam exec -- dune install --prefix /usr --destdir /stage liquidsoap liquidsoap-lang \
+    && install -D -m 0755 /stage/usr/bin/liquidsoap /out/usr/bin/liquidsoap \
+    && mkdir -p /out/usr/share/liquidsoap && cp -a /stage/usr/share/liquidsoap-lang/libs /out/usr/share/liquidsoap/libs \
+    && install -D -m 0644 COPYING /out/usr/share/doc/liquidsoap/COPYING
+
+# What was built and with what: the build's configuration, every OCaml package and version, and
+# the Ubuntu packages the binary links (the final stage and the Cloudron image install exactly these).
+RUN mkdir -p /out/usr/share/weavesignal \
+    && /out/usr/bin/liquidsoap --build-config > /out/usr/share/weavesignal/liquidsoap-build-config.txt \
+    && { echo "# Liquidsoap ${LIQUIDSOAP_TAG} (source sha256 ${LIQUIDSOAP_SHA256}), OCaml ${OCAML_VERSION} (toots/ocaml ${OCAML_SRC_COMMIT}), opam-repository ${OPAM_REPOSITORY_COMMIT}, libsrt ${SRT_VERSION}; Ubuntu packages of ${PACKAGES_DATE}; patches: $(cd /src/patches && ls *.patch | tr '\n' ' ')"; \
+         opam list --installed --columns=name,version,pin --short --separator=' ' ; } \
+         > /out/usr/share/weavesignal/liquidsoap-opam.txt \
+    && ldd /out/usr/bin/liquidsoap | awk '/=> \//{print $3}' | xargs -r readlink -f | grep -v '^/usr/local/' \
+         | xargs -r dpkg -S | cut -d: -f1 | LC_ALL=C sort -u \
+         > /out/usr/share/weavesignal/liquidsoap-runtime-packages.txt \
+    && test -s /out/usr/share/weavesignal/liquidsoap-runtime-packages.txt \
+    && install -D -m 0644 /usr/local/lib/libsrt-gnutls.so.${SRT_VERSION} /out-srt/usr/local/lib/libsrt-gnutls.so.${SRT_VERSION}
+COPY check-free.sh /usr/local/bin/check-free
+RUN /usr/local/bin/check-free /out/usr/bin/liquidsoap
+
+########################################################################
+# The image the Compose bundle runs, as upstream's: Liquidsoap as the entrypoint, a `liquidsoap`
+# user (the bundle runs it as 999:999 anyway), /var/cache/liquidsoap and /var/log/liquidsoap.
+FROM ${BASE}
+ARG PACKAGES_DATE
+ARG SRT_VERSION=1.5.7
+ENV DEBIAN_FRONTEND=noninteractive
+# The libraries in three steps, each layer well under the registry's 95 MiB compressed (one step
+# made a 131 MiB layer): the first two name the largest packages (FFmpeg's codecs and filters' own
+# dependencies) and apt adds what they need; an anchor Ubuntu has renamed is skipped with a warning
+# and installed by the last step instead. Then exactly the packages the build stage listed.
+RUN echo "Ubuntu packages of ${PACKAGES_DATE}" && apt-get update && apt-get -y upgrade \
+    && { apt-get install -y --no-install-recommends libflite1 libx265-215 libcodec2-1.2 glycin-loaders \
+           libplacebo360 librsvg2-2 \
+         || echo "WARNING: an anchor of this step is not in Ubuntu now: the last step installs it" >&2; } \
+    && rm -rf /var/lib/apt/lists/*
+RUN echo "Ubuntu packages of ${PACKAGES_DATE}" && apt-get update \
+    && { apt-get install -y --no-install-recommends libavcodec62 libsvtav1enc2 libaom3 libhwy1t64 \
+           libjxl0.11 librav1e0.8 libvpx12 \
+         || echo "WARNING: an anchor of this step is not in Ubuntu now: the last step installs it" >&2; } \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/usr/share/weavesignal/liquidsoap-runtime-packages.txt /usr/share/weavesignal/
+RUN echo "Ubuntu packages of ${PACKAGES_DATE}" && apt-get update \
+    && xargs apt-get install -y --no-install-recommends ca-certificates \
+         < /usr/share/weavesignal/liquidsoap-runtime-packages.txt \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /out-srt/ /
+COPY --from=build /out/ /
+COPY check-free.sh /usr/local/bin/check-free
+RUN ldconfig \
+    && ldd /usr/bin/liquidsoap | grep -q "libsrt-gnutls.so.1.5 => /usr/local/lib/libsrt-gnutls.so.1.5 " \
+    && /usr/local/bin/check-free /usr/bin/liquidsoap \
+    && groupadd --system liquidsoap \
+    && useradd --system --gid liquidsoap --home-dir /var/cache/liquidsoap --shell /usr/sbin/nologin liquidsoap \
+    && install -d -o liquidsoap -g liquidsoap -m 0775 /var/cache/liquidsoap /var/log/liquidsoap \
+    && liquidsoap --version | head -1 \
+    && { echo "# weavesignal-liquidsoap: Ubuntu packages of ${PACKAGES_DATE} (PACKAGES_DATE), installed $(date -u +%Y-%m-%dT%H:%MZ)"; \
+         dpkg-query -W -f '${Package} ${Version} ${Architecture}\n' | LC_ALL=C sort; } \
+         > /usr/share/weavesignal/packages.txt
+USER liquidsoap
+LABEL org.opencontainers.image.title="weavesignal-liquidsoap" \
+      org.opencontainers.image.description="Liquidsoap 2.5.0-rc2 built from source against Ubuntu 26.04's FFmpeg and codec libraries, without fdk-aac or any other non-free part" \
+      org.opencontainers.image.licenses="GPL-2.0-or-later" \
+      org.weavesignal.packages-date="${PACKAGES_DATE}"
+ENTRYPOINT ["/usr/bin/liquidsoap"]

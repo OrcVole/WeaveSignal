@@ -6,6 +6,7 @@
 
 import { ApiError, headers, netFetch } from './api.ts';
 import { chatBase } from './chat.svelte.ts';
+import { keepsWordsLeftOut } from './chatWords.ts';
 
 /** The chat's settings document as the station returns it; only the fields this panel touches
  *  are named, and the rest is carried through a change untouched, so a switch never clobbers the
@@ -14,6 +15,8 @@ export interface ChatSettings {
   avatar_uploads?: boolean | null;
   /** Pictures and documents in the chat (ADR-0262): null until the switch is used. */
   attachments?: boolean | null;
+  /** The station's blocked words, which presenters keep from Settings > Blocked words (1.4). */
+  blocked_words?: string[];
   [field: string]: unknown;
 }
 
@@ -50,11 +53,51 @@ export async function readUploads(): Promise<UploadsView> {
   return uploadsView(settings, info.avatars?.uploads ?? false);
 }
 
+/** Change one field of the settings: read the document, change the field, put it back.
+ *
+ *  The blocked words are not put back where the station keeps them without being told (1.4):
+ *  they are a presenter's to change from their own panel, and the list this window read a moment
+ *  ago may already be an old one. A station older than that empties a list that is left out, so
+ *  it is sent the document whole, as it always was. */
+async function change(field: Partial<ChatSettings>): Promise<ChatSettings> {
+  const [current, keeps] = await Promise.all([getSettings(), keepsWordsLeftOut()]);
+  const doc: ChatSettings = { ...current, ...field };
+  if (keeps) delete doc.blocked_words;
+  return putSettings(doc);
+}
+
 /** Turn uploads on or off at once: read the document, change one field, put it back. */
 export async function setUploads(on: boolean): Promise<UploadsView> {
-  const current = await getSettings();
-  const saved = await putSettings({ ...current, avatar_uploads: on });
+  const saved = await change({ avatar_uploads: on });
   return uploadsView(saved, on);
+}
+
+// ---- the installation's values (1.4, ADR-0298) ----
+
+/** The chat's settings as the installation gives them (`GET /api/v1/chat/admin/settings/file`):
+ *  the defaults the station starts with, and the two switches' install values. */
+export interface FileSettings {
+  settings: ChatSettings;
+  avatar_uploads: boolean;
+  attachments: boolean;
+}
+
+/** The installation's values, or null from a chat older than 1.4 (which offers nothing back). */
+export async function readFile(): Promise<FileSettings | null> {
+  try {
+    return await call<FileSettings>('GET', '/api/v1/chat/admin/settings/file');
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 404 || e.status === 405)) return null;
+    throw e;
+  }
+}
+
+/** Put one switch back to the install setting: `null` in the settings, so the install setting
+ *  decides again (through `change`, so the blocked words are left out as for the switches). `file` is the install
+ *  setting's value, which is then in force. */
+export async function resetSwitch(field: 'avatar_uploads' | 'attachments', file: boolean): Promise<UploadsView> {
+  const saved = await change({ [field]: null });
+  return field === 'avatar_uploads' ? uploadsView(saved, file) : attachmentsView(saved, file);
 }
 
 // ---- pictures and documents posted in the chat (ADR-0262) ----
@@ -72,8 +115,7 @@ export async function readAttachments(): Promise<UploadsView> {
 
 /** Turn pictures and documents on or off at once: read the document, change one field, put it back. */
 export async function setAttachments(on: boolean): Promise<UploadsView> {
-  const current = await getSettings();
-  const saved = await putSettings({ ...current, attachments: on });
+  const saved = await change({ attachments: on });
   return attachmentsView(saved, on);
 }
 
@@ -133,8 +175,7 @@ export const deleteKept = (avatar: string, why: string, confirm: boolean) =>
 
 /** Name who sees the evidence, or `null` for the first admin again. */
 export async function setEvidenceViewer(id: string | null): Promise<ChatSettings> {
-  const current = await getSettings();
-  return putSettings({ ...current, evidence_viewer: id });
+  return change({ evidence_viewer: id });
 }
 
 /** What deleting a picture kept as evidence says before it asks to be confirmed (the station's

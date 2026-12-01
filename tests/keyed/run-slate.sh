@@ -8,7 +8,7 @@
 # (-91 dB) for the whole keyed show, because the slate chose the fallback folder for existing and
 # never fell through to the default loop.
 #
-# The real playout/weavesignal.liq and playout/listeners.liq in Liquidsoap 2.5.0-rc1 and a
+# The real playout/weavesignal.liq and playout/listeners.liq in Liquidsoap 2.5.0-rc2 and a
 # stand-in desk (1 kHz over SRT), no control plane: this script sends playout's commands. One
 # listener process for the whole run; playout is started again for each station:
 #   loop    no slate file, an empty fallback folder, the default loop (the shipped file): default_loop
@@ -32,12 +32,13 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../lib/sound.sh"
 root=$(cd "$here/../.." && pwd)
 run="$here/run-slate"
 LISTENERS_PORT=${LISTENERS_PORT:-26612}
 FEED_PORT=${FEED_PORT:-26615}
 SRT_PORT=${SRT_PORT:-26614}
-LIQ_IMAGE=${LIQ_IMAGE:-docker.io/savonet/liquidsoap:v2.5.0-rc1}
+LIQ_IMAGE=${LIQ_IMAGE:-localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3}
 NEGATIVE=${NEGATIVE:-0}
 STATIONS=${STATIONS:-loop junk files slate}
 [ "$NEGATIVE" = 1 ] && STATIONS=none
@@ -132,8 +133,10 @@ for s in $STATIONS; do
     [ "$i" = 1200 ] && { echo "station $s: the stack did not come up ($(say playout programme.status 2>&1))" >&2; exit 1; }
   done
   say playout "programme.mode live" >/dev/null
-  # The desk on the public mount before the capture starts (the mount runs about 13 s behind).
+  # The desk on the public mount before the capture starts (the mount runs about 13 s behind), and
+  # the mount sending, not only answering (tests/lib/sound.sh).
   sleep 15
+  sound_wait "$base/programme.opus" 30 || { echo "station $s: the public mount answered but sent no stream" >&2; exit 1; }
   cap="$run/cap/$s.opus"
   curl -s -N --max-time 48 -o "$cap" "$base/programme.opus" || true &
   caps=($!)

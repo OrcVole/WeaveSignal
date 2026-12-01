@@ -123,6 +123,13 @@ pub struct PhoneStatus {
     pub default_voice: super::words::PhoneVoice,
     /// The description of `default_voice`, for the studio beside its choice.
     pub default_voice_help: String,
+    /// The installation's `phone.consent_words` (`PHONE_CONSENT_WORDS`), which applies while no
+    /// admin has changed it in the studio, and again after `reset` (1.4, ADR-0298). Absent with
+    /// the line off.
+    pub consent_words_file: Option<bool>,
+    /// The installation's `phone.default_voice` (`PHONE_DEFAULT_VOICE`), as `consent_words_file`
+    /// is for the words. Absent with the line off.
+    pub default_voice_file: Option<super::words::PhoneVoice>,
     /// Where the line's inbound trunk and dispatch rule stand in LiveKit: a call reaches the
     /// line only once they are `made` (the station makes them at start and checks them every
     /// 30 s). Absent with the line off.
@@ -256,6 +263,8 @@ async fn phone_status(state: &AppState) -> Json<PhoneStatus> {
             consent_words: false,
             default_voice: super::words::PhoneVoice::default(),
             default_voice_help: super::words::DEFAULT_VOICE_HELP.to_owned(),
+            consent_words_file: None,
+            default_voice_file: None,
             trunk: None,
         });
     };
@@ -295,6 +304,8 @@ async fn phone_status(state: &AppState) -> Json<PhoneStatus> {
         consent_words: line.consent_words(ctx.settings),
         default_voice: line.default_voice(ctx.settings),
         default_voice_help: super::words::DEFAULT_VOICE_HELP.to_owned(),
+        consent_words_file: Some(line.config.consent_words),
+        default_voice_file: Some(line.config.default_voice),
         trunk: Some(line.trunk.get()),
     })
 }
@@ -475,6 +486,31 @@ pub struct PhoneConsentChange {
     /// (`phone.default_voice`): `alba`, `edinburgh` or `own`.
     #[serde(default)]
     pub default_voice: Option<PhoneVoice>,
+    /// Settings to put back to the installation's (1.4, ADR-0298): `consent_words`,
+    /// `default_voice`, or both. A setting named here is forgotten, so the installation's
+    /// (`PHONE_CONSENT_WORDS`, `PHONE_DEFAULT_VOICE`) applies again from the next call. A setting
+    /// cannot be both changed and put back in one request.
+    #[serde(default)]
+    pub reset: Vec<String>,
+}
+
+/// Which settings a change puts back: `(consent_words, default_voice)`, or why not.
+fn resets_of(req: &PhoneConsentChange) -> Result<(bool, bool), String> {
+    let mut words = false;
+    let mut voice = false;
+    for r in &req.reset {
+        match r.as_str() {
+            "consent_words" => words = true,
+            "default_voice" => voice = true,
+            _ => {
+                return Err("`reset` names `consent_words`, `default_voice`, or both.".to_owned());
+            }
+        }
+    }
+    if (words && req.consent_words.is_some()) || (voice && req.default_voice.is_some()) {
+        return Err("A setting is either changed or put back, not both at once.".to_owned());
+    }
+    Ok((words, voice))
 }
 
 #[utoipa::path(
@@ -483,7 +519,7 @@ pub struct PhoneConsentChange {
     operation_id = "phone_consent_set",
     tag = "phone",
     summary = "Change whether the consent words play, and which shipped voice",
-    description = "Change `consent_words` (play the words before a caller joins the queue) or `default_voice` (`alba`, `edinburgh` or `own`: which shipped recording plays until the station records its own), or both; a field left out stays as it is. Each wins over the installation's setting (`PHONE_CONSENT_WORDS`, `PHONE_DEFAULT_VOICE`) from the next call, and is kept in the database. The station's own recording, once made, plays instead of either voice; `own` with no recording closes the line while the words are on. An admin's.",
+    description = "Change `consent_words` (play the words before a caller joins the queue) or `default_voice` (`alba`, `edinburgh` or `own`: which shipped recording plays until the station records its own), or both; a field left out stays as it is. Each wins over the installation's setting (`PHONE_CONSENT_WORDS`, `PHONE_DEFAULT_VOICE`) from the next call, and is kept in the database. `reset` (1.4) names settings to put back to the installation's instead, which then applies again; `GET /api/v1/phone` says what the installation's are (`consent_words_file`, `default_voice_file`). The station's own recording, once made, plays instead of either voice; `own` with no recording closes the line while the words are on. An admin's.",
     request_body = PhoneConsentChange,
     responses(
         (status = 200, description = "The line with its new settings.", body = PhoneStatus),
@@ -507,10 +543,14 @@ async fn put_consent(
     let Some(line) = line(&state) else {
         return problem(StatusCode::CONFLICT, "The phone line is off.");
     };
-    if req.consent_words.is_none() && req.default_voice.is_none() {
+    let (reset_words, reset_voice) = match resets_of(&req) {
+        Ok(r) => r,
+        Err(why) => return problem(StatusCode::UNPROCESSABLE_ENTITY, why),
+    };
+    if req.consent_words.is_none() && req.default_voice.is_none() && !reset_words && !reset_voice {
         return problem(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "Say what to change: `consent_words`, `default_voice`, or both.",
+            "Say what to change: `consent_words`, `default_voice`, or both, or what to put back with `reset`.",
         );
     }
     // The settings as kept; the line's context is read after the database answers, so a
@@ -520,22 +560,49 @@ async fn put_consent(
             consent_words: req.consent_words,
             default_voice: req.default_voice.map(|v| voice_name(v).to_owned()),
         };
-        match weavesignal_model::phone::put_settings(
-            pool,
-            state.station.id,
-            &change,
-            &actor.label(),
-        )
-        .await
-        {
-            Ok(kept) => settings_of(&kept),
-            Err(e) => {
-                tracing::error!(error = %e, "cannot keep the phone line's settings");
-                return problem(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "The station could not save the setting.",
-                );
+        let mut kept = None;
+        if change.consent_words.is_some() || change.default_voice.is_some() {
+            match weavesignal_model::phone::put_settings(
+                pool,
+                state.station.id,
+                &change,
+                &actor.label(),
+            )
+            .await
+            {
+                Ok(k) => kept = Some(k),
+                Err(e) => {
+                    tracing::error!(error = %e, "cannot keep the phone line's settings");
+                    return problem(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "The station could not save the setting.",
+                    );
+                }
             }
+        }
+        if reset_words || reset_voice {
+            match weavesignal_model::phone::reset_settings(
+                pool,
+                state.station.id,
+                reset_words,
+                reset_voice,
+                &actor.label(),
+            )
+            .await
+            {
+                Ok(k) => kept = Some(k),
+                Err(e) => {
+                    tracing::error!(error = %e, "cannot put the phone line's settings back");
+                    return problem(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "The station could not put the setting back.",
+                    );
+                }
+            }
+        }
+        match kept {
+            Some(k) => settings_of(&k),
+            None => line.context().settings,
         }
     } else {
         let mut s = line.context().settings;
@@ -544,6 +611,12 @@ async fn put_consent(
         }
         if let Some(v) = req.default_voice {
             s.default_voice = Some(v);
+        }
+        if reset_words {
+            s.consent_words = None;
+        }
+        if reset_voice {
+            s.default_voice = None;
         }
         s
     };
@@ -554,6 +627,7 @@ async fn put_consent(
         by = %actor.label(),
         consent_words = line.consent_words(ctx.settings),
         default_voice = voice_name(line.default_voice(ctx.settings)),
+        put_back = ?req.reset,
         "the phone line's consent settings changed"
     );
     phone_status(&state).await.into_response()
@@ -880,5 +954,47 @@ async fn takedown(
                 "The station could not search its calls.",
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn change(json: &str) -> PhoneConsentChange {
+        serde_json::from_str(json).expect("a change")
+    }
+
+    #[test]
+    fn a_setting_is_put_back_by_name_and_never_changed_in_the_same_breath() {
+        // 1.4 (ADR-0298): `reset` names what goes back to the installation's setting.
+        assert_eq!(
+            resets_of(&change(r#"{"reset":["consent_words"]}"#)),
+            Ok((true, false))
+        );
+        assert_eq!(
+            resets_of(&change(r#"{"reset":["default_voice","consent_words"]}"#)),
+            Ok((true, true))
+        );
+        // Changing one and putting back the other is fine.
+        assert_eq!(
+            resets_of(&change(
+                r#"{"consent_words":false,"reset":["default_voice"]}"#
+            )),
+            Ok((false, true))
+        );
+        // A name it does not know, or the same setting changed and put back, is refused.
+        assert!(resets_of(&change(r#"{"reset":["stun"]}"#)).is_err());
+        assert!(
+            resets_of(&change(
+                r#"{"consent_words":true,"reset":["consent_words"]}"#
+            ))
+            .is_err()
+        );
+        // A change from before 1.4, without `reset`, reads as before: nothing put back.
+        assert_eq!(
+            resets_of(&change(r#"{"default_voice":"edinburgh"}"#)),
+            Ok((false, false))
+        );
     }
 }

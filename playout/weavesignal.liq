@@ -36,7 +36,7 @@ end
 let json.parse (data :
   {
     station_id : string,
-    srt : {host : string, port : int, format : string?},
+    srt : {host : string, port : int, format : string?, buffer_s : float?},
     listeners : {host : string, feed_port : int},
     desk_feed : {host : string, port : int, enabled : bool?}?,
     control_socket : string,
@@ -70,30 +70,39 @@ boot = string(time())
 event_seq = ref(0)
 event_ring = ref([])
 
+# Atomic: Liquidsoap 2.5.0-rc2 runs script code on several cores at once, and two events emitted
+# together (a track starting while a socket command runs) must not share a number or lose one.
 def emit(kind, ~uid="", ~item="", ~name="", ~detail="") =
-  event_seq := event_seq() + 1
-  e =
-    json.stringify(
-      compact=true,
-      {
-        seq=event_seq(),
-        at=time(),
-        kind=kind,
-        id=uid,
-        item=item,
-        name=name,
-        detail=detail
-      }
-    )
-  event_ring := list.prefix(500, list.cons((event_seq(), e), event_ring()))
+  atomic(
+    fast=true,
+    fun () ->
+      begin
+        event_seq := event_seq() + 1
+        e =
+          json.stringify(
+            compact=true,
+            {
+              seq=event_seq(),
+              at=time(),
+              kind=kind,
+              id=uid,
+              item=item,
+              name=name,
+              detail=detail
+            }
+          )
+        event_ring := list.prefix(500, list.cons((event_seq(), e), event_ring()))
+      end
+  )
 end
 
 # `events.since <n>`: {"boot": ..., "seq": <latest>, "events": [...]} with the events after n,
 # oldest first.
 def events_since(arg) =
   n = int_of_string(default=0, string.trim(arg))
-  fresh = list.rev(list.filter(fun (e) -> fst(e) > n, event_ring()))
-  "{\"boot\":\"#{boot}\",\"seq\":#{event_seq()},\"events\":[#{
+  let (seq, ring) = atomic(fast=true, fun () -> (event_seq(), event_ring()))
+  fresh = list.rev(list.filter(fun (e) -> fst(e) > n, ring))
+  "{\"boot\":\"#{boot}\",\"seq\":#{seq},\"events\":[#{
     string.concat(separator=",", list.map(snd, fresh))
   }]}"
 end
@@ -122,6 +131,14 @@ dead_air = ref(false)
 # name, across three playout restarts and a desk restart). Liquidsoap 2.5 refuses FFmpeg's
 # own options here (`analyzeduration`, `probesize`: "Invalid mime type arguments").
 # `srt.format` is for test-onair's stand-in desk, which sends MPEG-TS; the desk sends Matroska.
+#
+# Not self-synced (1.4): in Liquidsoap 2.5.0-rc2 an SRT input that paces playout's clock made the
+# clock catch up at once when the desk connected, and playout sent the listener process 8 to 67 s of
+# programme in its first two seconds (MPEG-TS and Matroska stand-in desks; 2.5.0-rc1 sent real
+# time), which the listener process kept as delay up to its feed buffer's 10 s and then dropped
+# (test-onair: "the feed buffer reads 6600 ms", 2026-11-30; tools/1.4/lB/fb). Playout's clock now
+# keeps real time by itself; the desk is on the same host's clock, and the input's own buffer
+# (up to 10 s) takes up any difference.
 srt_format = data.srt.format ?? "matroska"
 desk =
   input.srt(
@@ -129,13 +146,46 @@ desk =
     port=data.srt.port,
     mode="caller",
     polling_delay=1.0,
+    self_sync=false,
     content_type="application/ffmpeg;format=#{srt_format}"
   )
 # Not a number never leaves the desk's input: `clip` turns NaN into 0. The first frames decoded
 # from a fresh SRT connection can carry NaN, and a moment of it left the limiter below at NaN
 # for good, so playout sent digital silence until a restart (staging, 2026-11-01; reproduced
 # with tests/playout/nan.liq).
-desk = clip(desk)
+# A quarter of a second in hand (1.4): with the input no longer pacing playout's clock (above), a
+# packet arriving a moment late left the desk's input empty for a frame, the programme fell to the
+# fallback and came straight back ("Switch to fallback_files at track boundary"; 3 to 6 times in a
+# stack test, against none on r140), and each return to the desk told the control plane the live
+# show had ended and skipped automation's next item. Behind this buffer: 1 in 5 minutes, at the
+# end (tools/1.4/lB/fb, cmpB). `srt.buffer_s` sets it (`DESK_BUFFER_S`): 0.5 s unless set, 1 s in the
+# Cloudron package. Under a parallel compile at 3.2 runnable tasks per core (load 103 on 32 cores,
+# 2026-11-30, tools/1.4/lB/fb load2 and load3), 0.25 s dropped the desk once in 40 minutes of stand-in
+# desks and 0.5 s and 1 s never did; at load 41 none did. It adds that much to the desk's way to
+# listeners, and may hold a second more.
+desk_buffer_s = data.srt.buffer_s ?? 0.5
+# Whether the desk's SRT connection is up (1.4, below).
+desk_linked = ref(false)
+ignore(desk.on_connect(synchronous=true, fun () -> desk_linked := true))
+ignore(desk.on_disconnect(synchronous=true, fun () -> desk_linked := false))
+# While the desk is connected, a cushion that ran dry is a moment of silence, never a switch to the
+# fallback: on a busy host playout can stall for a second or two, then catch up faster than the desk
+# arrives, and the cushion empties. Until 2026-12-01 that took the desk off the air four times in an
+# hour on the test station ("dead air" while live). A desk that really goes (the connection drops) is
+# left at once, and one connected but silent is dead air after `dead_air_s`, as always.
+# (`just test-stall` freezes the processes and fails without this.)
+desk =
+  clip(
+    fallback(
+      id="desk_held",
+      [
+        buffer(
+          id="desk_buffer", buffer=desk_buffer_s, max=desk_buffer_s + 1., fallible=true, desk
+        ).{track_sensitive = {false}},
+        source.available(id="desk_gap", blank(), {desk_linked()}).{track_sensitive = {false}}
+      ]
+    )
+  )
 
 # The desk always sends (a silent bed from its first moment), so a connected desk is not on
 # air by itself: after `dead_air_s` under `dead_air_db` it counts as away until it sounds again.
@@ -177,7 +227,7 @@ autodj_queue.on_track(
     begin
       item = m["weavesignal_item"]
       autodj_current := item
-      autodj_items := list.filter(fun (i) -> i != item, autodj_items())
+      atomic(fast=true, fun () -> autodj_items := list.filter(fun (i) -> i != item, autodj_items()))
       emit(m["weavesignal_kind"], uid=m["weavesignal_id"], item=item)
     end
 )
@@ -224,7 +274,7 @@ def autodj_push(arg) =
     then
       "error missing #{name}"
     else
-      autodj_items := list.append(autodj_items(), [item])
+      atomic(fast=true, fun () -> autodj_items := list.append(autodj_items(), [item]))
       autodj_queue.push(
         request.create(
           "annotate:weavesignal_item=\"#{item}\",weavesignal_kind=\"#{kind}\",weavesignal_id=\"#{
@@ -257,7 +307,7 @@ end
 
 def autodj_clear(_) =
   autodj_queue.set_queue([])
-  autodj_items := []
+  atomic(fast=true, fun () -> autodj_items := [])
   "ok"
 end
 
@@ -655,7 +705,8 @@ def keyed_mute_command(arg) =
   then
     "error mute takes 0 to 60 seconds"
   else
-    keyed_mute_frames := int_of_float(ceil(s / settings.frame.duration()))
+    frames = int_of_float(ceil(s / settings.frame.duration()))
+    atomic(fast=true, fun () -> keyed_mute_frames := frames)
     "ok muted #{s}"
   end
 end
@@ -689,8 +740,14 @@ programme = source.drop.metadata_track_marks(programme)
 # the control plane serves a keyed show's segments only on its keyed path (1.3.2 spike).
 keyed_out = source.drop.metadata_track_marks(keyed_programme)
 # The keyed feed alone carries the mute (the video's sound does not).
+# Atomic with `keyed.mute`, which runs on another core in rc2: a mute set between this read and
+# write would otherwise be lost.
 def keyed_mute_tick() =
-  if keyed_mute_frames() > 0 then keyed_mute_frames := keyed_mute_frames() - 1 end
+  atomic(
+    fast=true,
+    fun () ->
+      if keyed_mute_frames() > 0 then keyed_mute_frames := keyed_mute_frames() - 1 end
+  )
 end
 keyed_feed =
   amplify(

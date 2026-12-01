@@ -55,6 +55,9 @@
     removeWords,
     saveStationContact,
     setConsent,
+    consentBacks,
+    voiceName,
+    type ConsentSetting,
     stationContact,
     voiceInForce,
     wordsLine,
@@ -63,6 +66,7 @@
     type PhoneBan,
     type PhoneStatus,
   } from '../lib/phone.ts';
+  import { backToFile, onOff } from '../lib/fileValue.ts';
   import { canRecord, record, type Recorder } from '../lib/wav.ts';
   import { whenWords } from '../lib/hosts.ts';
   import { sched } from '../lib/schedule.svelte.ts';
@@ -131,12 +135,15 @@
   const voice = $derived(status ? voiceInForce(status) : null);
   const NOT_HERE = $derived(status?.closed === 'off' ? 'The phone line is off: once it is on, this is changed here.' : `It is not changed here on this station’s version. ${SET_AT_INSTALL}`);
   let setting = $state(false);
-  async function change(c: { consent_words?: boolean; default_voice?: ConsentVoice }, done: string) {
+  /** The settings that differ from the installation's, and what each would go back to (1.4). */
+  const backs = $derived(consentBacks(status));
+  async function change(c: { consent_words?: boolean; default_voice?: ConsentVoice; reset?: ConsentSetting[] }, done: string) {
     if (setting) return;
     switchNote = '';
-    const say = (m: string) => (c.consent_words !== undefined ? (switchNote = m) : (playNote = m));
+    const words = c.consent_words !== undefined || !!c.reset?.includes('consent_words');
+    const say = (m: string) => (words ? (switchNote = m) : (playNote = m));
     playNote = '';
-    if (!settable) return void say(c.consent_words !== undefined ? `This switch shows the setting. ${NOT_HERE} Its name is PHONE_CONSENT_WORDS.` : `This shows which recording plays. ${NOT_HERE}`);
+    if (!settable) return void say(words ? `This switch shows the setting. ${NOT_HERE} Its name is PHONE_CONSENT_WORDS.` : `This shows which recording plays. ${NOT_HERE}`);
     setting = true;
     try {
       status = await setConsent(c);
@@ -410,6 +417,10 @@
               >
             {/if}
           </div>
+          {#if backs.words !== null}
+            <!-- 1.4 (ADR-0298): the installation's setting back, named, while this one differs. -->
+            <button type="button" class="btn sm back" data-testid="phone-words-back" disabled={setting} onclick={() => change({ reset: ['consent_words'] }, `The words follow the station’s settings file again: ${backs.words ? 'on' : 'off'}.`)}>{backToFile(onOff(backs.words))}</button>
+          {/if}
           <p id="ph-switch-why" class="hint" class:why={!!lock}>{lock?.why === 'line_off' ? lock.how : `${wordsLine(status)}${lock ? ` ${lock.how}` : ''}`}</p>
           {#if switchNote}<p class="hint note" role="status">{switchNote}</p>{/if}
           {#if status.words && status.words.kind !== 'off'}
@@ -494,6 +505,10 @@
                 </div>
               </div>
             </div>
+            {#if backs.voice !== null}
+              <!-- 1.4 (ADR-0298): the installation's voice back, named, while the one chosen differs. -->
+              <button type="button" class="btn sm back" data-testid="phone-voice-back" disabled={setting} onclick={() => change({ reset: ['default_voice'] }, `The voice follows the station’s settings file again: ${voiceName(backs.voice!)}.`)}>{backToFile(voiceName(backs.voice))}</button>
+            {/if}
             {#if status.recording && status.default_voice}<p class="hint" data-testid="phone-fallback">{status.default_voice === 'own' ? 'If the station’s recording is removed, neither voice plays, and the line takes no calls while the words are on.' : `If the station’s recording is removed, ${DEFAULT_VOICES.find((d) => d.voice === status!.default_voice)?.name ?? status.default_voice} plays.`}</p>{/if}
             {#if voice === null}<p class="hint" data-testid="phone-voice-unknown">This station’s version does not say which of the two voices it plays. Choosing one here comes with its next version.</p>{/if}
             {#if typeof status.closed === 'object' && status.closed?.words === 'default_missing'}<p class="hint">The two voices are missing from this installation, so the line stays closed until the station records its own.</p>{/if}
@@ -929,6 +944,11 @@
     gap: var(--s-2);
     align-items: center;
     flex-wrap: wrap;
+  }
+  .btn.back {
+    justify-self: start;
+    align-self: start;
+    margin-top: var(--s-1);
   }
   .btn.file {
     cursor: pointer;

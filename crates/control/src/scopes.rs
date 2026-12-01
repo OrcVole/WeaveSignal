@@ -32,14 +32,17 @@ pub const SCOPES: &[(&str, &str)] = &[
         "chat:moderate",
         "Change the chat's modes (slow mode, hold new, links). The chat's own moderation routes are not reachable with a token.",
     ),
-    ("carts:read", "Read the cart wall's banks and carts."),
+    (
+        "carts:read",
+        "Read the cart wall's banks and carts, and the playlists.",
+    ),
     (
         "carts:fire",
-        "Fire, stop and cue carts; stop the last; fade all.",
+        "Fire, stop and cue carts; stop the last; fade all; Next, Stop and Cue of the playlist on the desk.",
     ),
     (
         "carts:write",
-        "Make and rename banks; load, change and empty cart slots; load the default pack.",
+        "Make and rename banks; load, change and empty cart slots; load the default pack; make, change and delete the station's playlists (a show's are a person's).",
     ),
     (
         "schedule:read",
@@ -114,6 +117,13 @@ pub const TABLE: &[(&str, &str, &str)] = &[
         "/api/v1/carts/banks/{bank}/slots/{slot}",
         "carts:write",
     ),
+    // The DJ's playlists (1.4): reading any; changing the station's only (the handlers refuse a
+    // token a show's list, as a show's own banks are a person's).
+    ("GET", "/api/v1/playlists", "carts:read"),
+    ("POST", "/api/v1/playlists", "carts:write"),
+    ("PUT", "/api/v1/playlists/{id}", "carts:write"),
+    ("DELETE", "/api/v1/playlists/{id}", "carts:write"),
+    ("PUT", "/api/v1/playlists/run", "carts:write"),
     ("GET", "/api/v1/video/still", "video:read"),
     ("GET", "/api/v1/video/still/image", "video:read"),
     ("GET", "/api/v1/video/thumbs", "video:read"),
@@ -451,6 +461,7 @@ mod tests {
     fn every_registered_route_is_either_scoped_or_never() {
         let sources = [
             ("app.rs", include_str!("app.rs")),
+            ("playlists.rs", include_str!("playlists.rs")),
             ("onair_api.rs", include_str!("onair_api.rs")),
             ("shows.rs", include_str!("shows.rs")),
             ("rules.rs", include_str!("rules.rs")),

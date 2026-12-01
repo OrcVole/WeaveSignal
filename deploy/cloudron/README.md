@@ -12,7 +12,7 @@ carries, is in `CHANGELOG.md`.
 
 | File | What it is |
 |---|---|
-| `Dockerfile` | Built from the repository's root. Every Rust and runtime stage is `cloudron/base` 6.0.1 (Ubuntu 26.04): GStreamer 1.28.2 from Ubuntu, gst-plugins-rs 0.15.4+fixup's webrtc plugin (LiveKit) built against it with its `isobmff`, `hlssink3` and `dav1d` plugins for the video path (ADR-0227; `hlscmafsink` is the HLS writer, SVT-AV1 is Ubuntu's `svtav1enc`), libsrt 1.5.7 from source in place of Ubuntu's 1.5.4, Liquidsoap 2.5.0-rc1 from upstream's Ubuntu 26.04 package (it carries libsrt 1.5.7), LiveKit 1.13.10's binary, msmtp from Ubuntu. The public pages (`apps/web`) are built in a Node 24 stage with pnpm 10.30.2. Sources are pinned by hash, except pnpm itself (by version; the pages' dependencies by its lockfile). |
+| `Dockerfile` | Built from the repository's root. Every Rust and runtime stage is `cloudron/base` 6.0.1 (Ubuntu 26.04): GStreamer 1.28.2 from Ubuntu, gst-plugins-rs 0.15.4+fixup's webrtc plugin (LiveKit) built against it with its `isobmff`, `hlssink3` and `dav1d` plugins for the video path (ADR-0227; `hlscmafsink` is the HLS writer, SVT-AV1 is Ubuntu's `svtav1enc`), libsrt 1.5.7 from source in place of Ubuntu's 1.5.4, Liquidsoap 2.5.0-rc2 copied from the `weavesignal-liquidsoap` image (`deploy/images/liquidsoap`, built first with `just liquidsoap-image`; `LIQUIDSOAP_IMAGE` names it): built from the release's source against Ubuntu 26.04's own FFmpeg, without fdk-aac or any other non-free part, and checked for that in this image too (`check-free`); it links this image's libsrt 1.5.7, LiveKit 1.13.10's binary, msmtp from Ubuntu. The public pages (`apps/web`) are built in a Node 24 stage with pnpm 10.30.2. Sources are pinned by hash, except pnpm itself (by version; the pages' dependencies by its lockfile). |
 | `CloudronManifest.json` | Ports, domains, addons, the memory limit. The `id` is `top.weavesignal.cloudronapp` since 1.0.0. |
 | `CHANGELOG.md` | What each package version changed. |
 | `start.sh` | Writes every service's settings from Cloudron's environment on each start, appends settings new to this version to `weavesignal.env`, generates the station identifier and secrets on the first start, and checks the control plane's settings and ports before supervisord starts. |
@@ -161,6 +161,7 @@ any other control character; `tests/wizard/start-sh.sh` reads the line back with
 ## Build and run locally
 
 ```sh
+just liquidsoap-image                  # Liquidsoap from source, once (about 30 to 40 minutes)
 podman build -t localhost/weavesignal-cloudron:0.2.0-local -f deploy/cloudron/Dockerfile .
 deploy/cloudron/test-local.sh          # needs localhost/weavesignal-desk-dev:m1 for the tone guest
 deploy/cloudron/memory-gate.sh         # then, with the app still running

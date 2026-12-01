@@ -273,8 +273,10 @@ describe('Settings and who is looking', () => {
   it('tells a presenter that retention and holds are an admin’s, with no refused request', () => {
     const { body } = render(Settings, { props: { me: asFraser, initial: null, initialHolds: null } });
     const drawn = [...body.matchAll(/<(\w+)[^>]*?data-panel="([^"]+)"/g)].filter((m) => m[1] !== 'dialog').map((m) => m[2]);
-    // A member of staff signed in as themselves gets Your show (ADR-0218) and nothing of the admin's.
-    expect(drawn).toEqual(['settings.player', 'settings.my-show']);
+    // A member of staff signed in as themselves gets Your show (ADR-0218) and nothing of the
+    // admin's; a presenter also keeps the chat's blocked words (1.4), the one chat setting that
+    // is not an admin's alone.
+    expect(drawn).toEqual(['settings.player', 'settings.chat-words', 'settings.my-show']);
     expect(body).toContain('Only an admin changes how long the station keeps its records');
     expect(body).not.toContain('Loading retention settings');
   });

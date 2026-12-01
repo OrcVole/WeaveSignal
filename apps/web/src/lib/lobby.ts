@@ -39,6 +39,17 @@ export function request(f: LobbyForm, lim: Limits, version: string): CallInReque
   return { name: f.name.trim(), topic: f.topic.trim(), consent: { accepted: true, version } };
 }
 
+/** What the lobby says while the station has a chat (1.4, ADR-0304): a caller signed in to it
+ *  sends their chat session with the call, and the studio sees whether that chat account is
+ *  banned in the chat. It never stops a call. */
+export const CHAT_BANS_CHECKED =
+  "If you're signed in to the chat on this page, your call is checked against the chat's bans: the studio can see whether your chat account is banned.";
+
+/** The request with the chat session added, when there is one (ADR-0304); never an empty one. */
+export function withChatSession(req: CallInRequest, session: string | null): CallInRequest {
+  return session ? { ...req, chat_session: session } : req;
+}
+
 /** The field to move focus to after a failed submit: the first in reading order. */
 export function firstError(e: LobbyErrors): keyof LobbyForm | null {
   return (['name', 'topic', 'consent'] as const).find((k) => e[k]) ?? null;

@@ -16,6 +16,7 @@ pub mod listener_keys_db;
 pub mod passes;
 pub mod phone;
 pub mod planner;
+pub mod playlists;
 pub mod playout;
 pub mod post;
 pub mod pull;

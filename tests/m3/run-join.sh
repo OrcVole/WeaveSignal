@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: 2026 The WeaveSignal contributors
 #
 # The join pages against the real desk on loopback (M3): the M2 stack (LiveKit 1.13.10,
-# Liquidsoap 2.5.0-rc1 playout and icecast.server, the desk in its image, the control plane on
+# Liquidsoap 2.5.0-rc2 playout and icecast.server, the desk in its image, the control plane on
 # the host) on ports 32000-32999, with a presenter and a screener in the room as synthetic
 # people (ADR-0071's names), the studio app on Vite (admin bearer added by its proxy), and the
 # public pages on Vite (no bearer: only the public routes and passes). Then it waits: open the
@@ -32,7 +32,7 @@ FEED_PORT=${FEED_PORT:-32815}
 CONTROL_PORT=${CONTROL_PORT:-32310}
 STUDIO_PORT=${STUDIO_PORT:-32420}
 WEB_PORT=${WEB_PORT:-32430}
-LIQ_IMAGE=${LIQ_IMAGE:-docker.io/savonet/liquidsoap:v2.5.0-rc1}
+LIQ_IMAGE=${LIQ_IMAGE:-localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3}
 LK_IMAGE=${LK_IMAGE:-docker.io/livekit/livekit-server:v1.13.10}
 DESK_IMAGE=${DESK_IMAGE:-${WEAVESIGNAL_DESK_IMAGE:-localhost/weavesignal-desk-dev:current}}
 API_KEY=m3join

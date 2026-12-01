@@ -436,7 +436,7 @@
           "public"
         ],
         "summary": "Call the studio",
-        "description": "A listener's call from the player page, with their consent to record (the words from `GET /api/v1/player`) and the answered challenge. Answers with a pass and a room token for the caller's booth. 409 (`field` `consent`) when the words have changed since the page loaded; 429 over the per-address limit.",
+        "description": "A listener's call from the player page, with their consent to record (the words from `GET /api/v1/player`) and the answered challenge. A listener signed in to the chat on the player page also sends `chat_session`: the station checks that chat account against the chat's bans and, if it is banned, the screener sees BANNED BEFORE with the ban's day and reason (ADR-0304); the answer is the same either way, and the call is never refused for it. Answers with a pass and a room token for the caller's booth. 409 (`field` `consent`) when the words have changed since the page loaded; 429 over the per-address limit.",
         "operationId": "public_call_in",
         "requestBody": {
           "content": {
@@ -1157,7 +1157,7 @@
           "carts"
         ],
         "summary": "Fire, stop or cue a cart",
-        "description": "`toggle`, `fire`, `stop`, `cue` a cart; `stop_last`; `fade_all`; `clear_cue`. Carts sound in the desk (ADR-0117). A cart in a show's own bank starts only while that show is the one the station's step comes from (409 otherwise); anything sounding can be stopped. Answers with the new studio view.",
+        "description": "`toggle`, `fire`, `stop`, `cue` a cart; `stop_last`; `fade_all`; `clear_cue`. Carts sound in the desk (ADR-0117). A cart in a show's own bank starts only while that show is the one the station's step comes from (409 otherwise); anything sounding can be stopped. From 1.4, the playlist on the desk (the show's own if that show has one on the desk, else the station's): `playlist_next` plays its NEXT row, passing over rows that are REMOVED or FILE MISSING, and fades the row of it that sounds; `expect` is the row the window shows as NEXT, and if the mark has moved since (another press, or play-through) nothing starts (409, saying who). A press within a second of a start by play-through, or with no `expect` within a second of any start, is taken as the same press (409). A row that will not start stays NEXT and the list is HELD. `playlist_stop` fades the row the list started; the mark stays. `playlist_cue` cues the NEXT row into the presenters' ears, or takes it out. Answers with the new studio view.",
         "operationId": "cart_command",
         "requestBody": {
           "content": {
@@ -5098,7 +5098,7 @@
           "phone"
         ],
         "summary": "Change whether the consent words play, and which shipped voice",
-        "description": "Change `consent_words` (play the words before a caller joins the queue) or `default_voice` (`alba`, `edinburgh` or `own`: which shipped recording plays until the station records its own), or both; a field left out stays as it is. Each wins over the installation's setting (`PHONE_CONSENT_WORDS`, `PHONE_DEFAULT_VOICE`) from the next call, and is kept in the database. The station's own recording, once made, plays instead of either voice; `own` with no recording closes the line while the words are on. An admin's.",
+        "description": "Change `consent_words` (play the words before a caller joins the queue) or `default_voice` (`alba`, `edinburgh` or `own`: which shipped recording plays until the station records its own), or both; a field left out stays as it is. Each wins over the installation's setting (`PHONE_CONSENT_WORDS`, `PHONE_DEFAULT_VOICE`) from the next call, and is kept in the database. `reset` (1.4) names settings to put back to the installation's instead, which then applies again; `GET /api/v1/phone` says what the installation's are (`consent_words_file`, `default_voice_file`). The station's own recording, once made, plays instead of either voice; `own` with no recording closes the line while the words are on. An admin's.",
         "operationId": "phone_consent_set",
         "requestBody": {
           "content": {
@@ -5369,6 +5369,383 @@
         ]
       }
     },
+    "/api/v1/playlists": {
+      "get": {
+        "tags": [
+          "carts"
+        ],
+        "summary": "The playlists",
+        "description": "The station's playlists, which any show may use, and with `show` that show's own beside them, each with its rows in order. A row is a cart of the wall: it says REMOVED (`removed`) once its cart was taken off the wall, and FILE MISSING (`missing`) as the wall does; such rows are passed over when the list plays. A studio window asks for the same show as for the carts. Fetch it again when the studio view's `playlist.version` moves.",
+        "operationId": "playlists_list",
+        "parameters": [
+          {
+            "name": "show",
+            "in": "query",
+            "description": "A show's slug: its own lists come beside the station's. Left out, the station's alone.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The lists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistCatalogue"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ScopeMissing"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
+          },
+          {
+            "api_token": [
+              "carts:read"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "carts"
+        ],
+        "summary": "Make a playlist",
+        "description": "An empty list for the station (`show` left out) or a show. A station's list holds the station's carts and may be put on the desk by any show; a show's holds its own carts and the station's. Who may: for the station's, any member of staff or an API token with `carts:write`; for a show's, its presenter, a producer or an admin, a preparing window too, and never a token (403). A name already used by the owner is 409, as is a 21st list.",
+        "operationId": "playlists_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPlaylist"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The list made, and the lists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistMade"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ScopeMissing"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "description": "The playlists failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
+          },
+          {
+            "api_token": [
+              "carts:write"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/playlists/run": {
+      "put": {
+        "tags": [
+          "carts"
+        ],
+        "summary": "Put a playlist on the desk, or move its mark",
+        "description": "Which of an owner's lists is on the desk, and the mark (NEXT): the row Next plays. Each owner, the station and each show, has one list on the desk at most; Next plays the show's own while that show is the one the station's step comes from, else the station's. With `next`, the mark goes to that row (Next from here); with `restart`, to the first row; with neither, it stays where it was if the list was already on the desk, and is the first row if not. `playlist` left out takes the owner's list off the desk. Nothing starts. Who may: as for changing the owner's lists; for the station's desk and for the desk of the show the step comes from, a live window only (a preparing window is 409), so the next DJ chooses their list while preparing.",
+        "operationId": "playlists_put_run",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The lists of the owner, with the station's, and their runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistCatalogue"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ScopeMissing"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "description": "The playlists failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
+          },
+          {
+            "api_token": [
+              "carts:write"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/playlists/{id}": {
+      "put": {
+        "tags": [
+          "carts"
+        ],
+        "summary": "Change a playlist",
+        "description": "Saves the whole list: its `name`, `play_through` and every row in its new order, each a row it has (`id`) or a new row (`cart`); rows left out go. A row whose cart is the station's or the list's own show's may be added, the same cart more than once; a station list takes station carts only. `version` is the version the window read: if anyone saved the list since, the save is refused (409, naming who) and the window reads it again. If the row the mark is on goes, the mark moves to the row after it; rows put at the end of a list that has ended are next. Who may: as for making it.",
+        "operationId": "playlists_save",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The list's id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaylistSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The lists of its owner, with the station's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistCatalogue"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ScopeMissing"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "description": "The playlists failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
+          },
+          {
+            "api_token": [
+              "carts:write"
+            ]
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "carts"
+        ],
+        "summary": "Delete a playlist",
+        "description": "Deletes the list and its rows at the version the window read (409 if anyone saved it since). If it was on its owner's desk, that owner then has no list on the desk; a row of it that is sounding plays out, and nothing follows it. The carts stay on the wall. Who may: as for making it.",
+        "operationId": "playlists_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The list's id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "The version the window read.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The lists of its owner, with the station's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistCatalogue"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ScopeMissing"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "description": "The playlists failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
+          },
+          {
+            "api_token": [
+              "carts:write"
+            ]
+          }
+        ]
+      }
+    },
     "/api/v1/playout": {
       "get": {
         "tags": [
@@ -5634,7 +6011,7 @@
           "playout"
         ],
         "summary": "The station's time zone",
-        "description": "The station's zone and whether anyone has chosen it (ADR-0189). The studio asks an admin to choose once, with the configuration's zone offered; any signed-in staff may read it.",
+        "description": "The station's zone and whether anyone has chosen it (ADR-0189), and the settings file's zone (`settings_value`, 1.4). The studio asks an admin to choose once, with the configuration's zone offered, and offers the file's zone back beside a zone that differs from it; any signed-in staff may read it.",
         "operationId": "get_zone",
         "responses": {
           "200": {
@@ -6217,7 +6594,7 @@
           "rehearsal"
         ],
         "summary": "A switch or a cart at the rehearsal desk",
-        "description": "The rehearsal desk's switches (`on_air`: into the rehearsal's mix, never the air; `mute`, `cue`, `talk`, `talk_to`) and its carts (`cart_fire`, `cart_stop`, `cart_stop_all`). Nothing else: any other op, `dump` and `picture` among them, is 422 naming it. These never reach the live desk. A cart fires from the rehearsed show's own banks or the station's, whatever show is on air; another show's is 409, and its plays are not in the per-play log. Whoever may run the session's show (403 otherwise), from a live or a preparing window. 409 with no session open. Answers with the rehearsal view.",
+        "description": "The rehearsal desk's switches (`on_air`: into the rehearsal's mix, never the air; `mute`, `cue`, `talk`, `talk_to`) and its carts (`cart_fire`, `cart_stop`, `cart_stop_all`), and from 1.4 the rehearsed show's playlist (`playlist_next` with the row it `expect`s, `playlist_stop`, `playlist_cue`): the list the live desk would play for that show, on a mark of the rehearsal's own that starts where the live mark stands and ends with the session. The live mark never moves, nothing reaches the per-play log, and nothing follows a row by itself (play-through does not run in rehearsal); 409 when no list is on the desk, the list has ended, nothing from NEXT on can play, the mark moved since `expect` was read, or nothing the list started is sounding. Nothing else: any other op, `dump` and `picture` among them, is 422 naming it. These never reach the live desk. A cart fires from the rehearsed show's own banks or the station's, whatever show is on air; another show's is 409, and its plays are not in the per-play log. Whoever may run the session's show (403 otherwise), from a live or a preparing window. 409 with no session open. Answers with the rehearsal view.",
         "operationId": "rehearsal_command",
         "requestBody": {
           "content": {
@@ -10600,7 +10977,7 @@
           "sources"
         ],
         "summary": "Make a show key",
-        "description": "A key for one person to send to this show from their own software (ADR-0284). The reply holds the key's secret, the monitor link's secret and the details for Icecast and SRT: **shown this once**; the station keeps neither in a readable form. The show then comes from the host's own studio (`source: push`).\n\nWith `hint` `pull` and a `url`, the station opens the stream itself while the slot's door is open (`source: pull`): `http://` or `https://` (Icecast or any HTTP audio in MP3, AAC, Ogg or FLAC), an HLS playlist (`.m3u8`, MPEG-TS, AAC or MP3 segments), or `srt://host:port` with any `streamid=` (the station calls the listener; MPEG-TS). The address may hold no user name, password or SRT passphrase (422). Its name is resolved when it is saved, and an address inside the station's own network is refused (422) unless the installation sets `WEAVESIGNAL_PULL_ALLOW_PRIVATE`. The reply's secret is unused for a pull; its monitor link works as any key's. For an admin, a producer or the show's presenter; an API token never.",
+        "description": "A key for one person to send to this show from their own software (ADR-0284). The reply holds the key's secret, the monitor link's secret and the details for Icecast and SRT: **shown this once**; the station keeps neither in a readable form. The show then comes from the host's own studio (`source: push`).\n\nWith `hint` `pull` and a `url`, the station opens the stream itself while the slot's door is open (`source: pull`): `http://` or `https://` (Icecast or any HTTP audio in MP3, AAC, Ogg or FLAC), an HLS playlist (`.m3u8`, MPEG-TS, AAC or MP3 segments), or `srt://host:port` with any `streamid=` (the station calls the listener; MPEG-TS), and from 1.4 a `passphrase=` (10 to 79 characters, once) and `pbkeylen=` (16, 24 or 32) when the listener needs one: the passphrase is taken out of the address, sealed, and never shown again (`details.pull.passphrase` says `kept`). The address may hold no user name or password (422). Its name is resolved when it is saved, and an address inside the station's own network is refused (422) unless the installation sets `WEAVESIGNAL_PULL_ALLOW_PRIVATE`. The reply's secret is unused for a pull; its monitor link works as any key's. For an admin, a producer or the show's presenter; an API token never.",
         "operationId": "sources_keys_make",
         "parameters": [
           {
@@ -14663,6 +15040,10 @@
           "reason"
         ],
         "properties": {
+          "chat": {
+            "type": "boolean",
+            "description": "The ban was made in the chat, on the chat account the caller was signed in to on the\nplayer page when they called (1.4, ADR-0304). False for the station's `studio.banned`\nsetting and for a phone number's ban. Only staff see a chat ban: an API token's view\nleaves it out ([`View::without_chat_bans`])."
+          },
           "date": {
             "type": "string",
             "description": "The day it was made, as the screener reads it (`2026-09-12`)."
@@ -14941,6 +15322,14 @@
                 "type": "null"
               }
             ]
+          },
+          "chat_session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The caller's chat session, when they are signed in to the chat on the player page (1.4,\nADR-0304): the station checks that chat account against the chat's bans, and the\nscreener sees BANNED BEFORE if it is banned. It never refuses a call, and the answer is\nthe same either way. Left out, or not a session of this station's chat: not matched.",
+            "writeOnly": true
           },
           "consent": {
             "oneOf": [
@@ -15451,6 +15840,58 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "`F8` (1.4): play the NEXT row of the playlist on the desk, and fade the row of it that\nsounds. `expect` is the row the window shows as NEXT: if the mark has moved since (another\npress, or play-through), nothing starts (409).",
+            "required": [
+              "op"
+            ],
+            "properties": {
+              "expect": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "op": {
+                "type": "string",
+                "enum": [
+                  "playlist_next"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "`F9` (1.4): fade the row the playlist started. The mark stays; nothing follows it.",
+            "required": [
+              "op"
+            ],
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "playlist_stop"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "`⇧F8` (1.4): cue the playlist's NEXT row into the presenters' ears, or take it out.",
+            "required": [
+              "op"
+            ],
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "playlist_cue"
+                ]
+              }
+            }
           }
         ],
         "description": "What the studio app asks of the wall (`POST /api/v1/carts/commands`)."
@@ -15658,11 +16099,17 @@
           {
             "type": "object",
             "required": [
-              "missing"
+              "missing",
+              "playlists"
             ],
             "properties": {
               "missing": {
                 "type": "boolean"
+              },
+              "playlists": {
+                "type": "integer",
+                "description": "How many playlists hold it, the station's and every show's (1.4): removing it leaves a\nREMOVED row in each, so the removal says so first.",
+                "minimum": 0
               }
             }
           }
@@ -19534,6 +19981,14 @@
             "type": "boolean",
             "description": "Playout itself answered at the last look (1.3.2). False while playout does not answer: then\n`kept` and `public_hears` are what the listener process's fallback does by design, not\nsomething playout said, and the studio words them as \"not confirmed\". True whenever\nplayout answered, whatever it said."
           },
+          "end_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The scheduled end of that window, in milliseconds since the Unix epoch: what the desk\nsends after it is public. `null` when there is nothing to warn of: the window ends because\nthe show opens to everyone then, or another keyed window keeps the public gate shut\nstraight after it."
+          },
           "kept": {
             "type": "boolean",
             "description": "Playout's public gate is shut, as playout itself answered at the last look (every two\nseconds), or playout is away and the listener process plays its own fallback: either\nway the public stream does not carry the show. False is the studio's alarm: playout\nrefused, has keyed shows off, or does not know them."
@@ -19750,6 +20205,35 @@
           }
         }
       },
+      "LastStartView": {
+        "type": "object",
+        "description": "Who started the last row, and when.",
+        "required": [
+          "row",
+          "by",
+          "through",
+          "at_ms"
+        ],
+        "properties": {
+          "at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "by": {
+            "type": "string",
+            "description": "The person who pressed Next, by name; empty for play-through."
+          },
+          "row": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "through": {
+            "type": "boolean",
+            "description": "Started by play-through, not a key."
+          }
+        }
+      },
       "LastSweep": {
         "type": "object",
         "description": "The last sweep, as logged.",
@@ -19854,6 +20338,155 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "ListState": {
+        "type": "string",
+        "description": "What a list on the desk is doing.",
+        "enum": [
+          "waits_for_next",
+          "plays_through",
+          "held",
+          "ended"
+        ]
+      },
+      "ListedPlaylist": {
+        "type": "object",
+        "description": "A list as a window shows it.",
+        "required": [
+          "id",
+          "name",
+          "play_through",
+          "version",
+          "changed_by",
+          "rows"
+        ],
+        "properties": {
+          "changed_by": {
+            "type": "string",
+            "description": "Who made the last change, by name; empty when not known."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "play_through": {
+            "type": "boolean",
+            "description": "When a row runs out, the next one starts by itself (PLAYS THROUGH); otherwise each row\nwaits for Next (WAITS FOR NEXT)."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListedRow"
+            }
+          },
+          "show": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The show whose own list it is, by its slug; `null` for the station's."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Send it back with a save: a list changed since is refused (409).",
+            "minimum": 0
+          }
+        }
+      },
+      "ListedRow": {
+        "type": "object",
+        "description": "A row of a list.",
+        "required": [
+          "id",
+          "label",
+          "detail",
+          "removed",
+          "missing"
+        ],
+        "properties": {
+          "cart": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The cart it plays; `null` once that cart was taken off the wall."
+          },
+          "detail": {
+            "type": "string",
+            "description": "The cart's second line (an artist, say); empty for a REMOVED row."
+          },
+          "duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Its length in ms; `null` for a REMOVED row. A bed loops: it plays until Next or Stop.",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The row's own id: a save names the rows it keeps by it, and the mark names it."
+          },
+          "label": {
+            "type": "string",
+            "description": "The cart's name; for a REMOVED row, the name it had."
+          },
+          "missing": {
+            "type": "boolean",
+            "description": "FILE MISSING: the cart's file is not on the disk. The row is passed over too."
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CartMode",
+                "description": "How the cart plays; `null` for a REMOVED row."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "removed": {
+            "type": "boolean",
+            "description": "REMOVED: its cart is off the wall. The row is passed over when the list plays."
+          }
+        }
+      },
+      "ListedRun": {
+        "type": "object",
+        "description": "An owner's run, as the listing shows it.",
+        "required": [
+          "playlist"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The row Next plays; `null` once the list has ended, or while it has no rows."
+          },
+          "playlist": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The list on that desk."
+          },
+          "show": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The show whose desk it is, by its slug; `null` for the station's."
           }
         }
       },
@@ -22077,7 +22710,32 @@
               "string",
               "null"
             ],
-            "description": "For `pull` only: `http://` or `https://` (Icecast or any HTTP audio), a playlist ending\n`.m3u8` (HLS), or `srt://host:port` with any `streamid=` (the station is the caller). No\nuser name, password or SRT passphrase. An address inside the station's own network is\nrefused unless the installation allows it."
+            "description": "For `pull` only: `http://` or `https://` (Icecast or any HTTP audio), a playlist ending\n`.m3u8` (HLS), or `srt://host:port` with any `streamid=` (the station is the caller), and\nfrom 1.4 a `passphrase=` (and `pbkeylen=`) the listener needs, which is taken out and sealed.\nNo user name or password. An address inside the station's own network is refused unless\nthe installation allows it."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewPlaylist": {
+        "type": "object",
+        "description": "A new list.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1 to 80 characters, used once by each owner (whatever its capitals)."
+          },
+          "play_through": {
+            "type": "boolean",
+            "description": "Play through: when a row runs out the next starts by itself. Off when left out."
+          },
+          "show": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The show whose own list it is, by its slug; left out or `null`, the station's."
           }
         },
         "additionalProperties": false
@@ -22335,6 +22993,92 @@
           "up_next_shown": {
             "type": "boolean",
             "description": "False when `next` is left out, for either reason."
+          }
+        }
+      },
+      "OnDesk": {
+        "type": "object",
+        "description": "The list on the desk.",
+        "required": [
+          "playlist",
+          "name",
+          "play_through",
+          "state",
+          "played",
+          "skipped"
+        ],
+        "properties": {
+          "held": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why play-through stopped itself (HELD), in a sentence."
+          },
+          "last": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastStartView",
+                "description": "The last start a list made: who pressed Next, or play-through."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The row Next plays (NEXT); `null` once the list has ended, or while it has no rows."
+          },
+          "play_through": {
+            "type": "boolean"
+          },
+          "played": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RowPlayed"
+            },
+            "description": "The rows of this list that have played, each with when it last started."
+          },
+          "playing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RowPlaying",
+                "description": "The row the list started that is sounding."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "playlist": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "show": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The show whose own list it is, by its slug; `null` for the station's."
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The rows the last start passed over (FILE MISSING or REMOVED)."
+          },
+          "state": {
+            "$ref": "#/components/schemas/ListState"
           }
         }
       },
@@ -23036,6 +23780,13 @@
                 "type": "null"
               }
             ]
+          },
+          "reset": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Settings to put back to the installation's (1.4, ADR-0298): `consent_words`,\n`default_voice`, or both. A setting named here is forgotten, so the installation's\n(`PHONE_CONSENT_WORDS`, `PHONE_DEFAULT_VOICE`) applies again from the next call. A setting\ncannot be both changed and put back in one request."
           }
         },
         "additionalProperties": false
@@ -23074,6 +23825,13 @@
             "type": "boolean",
             "description": "Whether the consent words play: the setting an admin changed in the studio\n(`PUT /api/v1/phone/consent`), else `phone.consent_words`. With the line off, false."
           },
+          "consent_words_file": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The installation's `phone.consent_words` (`PHONE_CONSENT_WORDS`), which applies while no\nadmin has changed it in the studio, and again after `reset` (1.4, ADR-0298). Absent with\nthe line off."
+          },
           "consent_words_help": {
             "type": "string",
             "description": "The description of the consent words setting (`phone.consent_words`, `PHONE_CONSENT_WORDS`\non Compose and the Quadlets), for the studio to show beside its switch: what the words\nare, when to leave them on (a licensed broadcaster, calls recorded or kept) and when an\ninternet-only station may turn them off. Plain words, not legal advice.",
@@ -23082,6 +23840,17 @@
           "default_voice": {
             "$ref": "#/components/schemas/PhoneVoice",
             "description": "Which shipped recording plays until the station records its own: the setting an admin\nchanged in the studio (`PUT /api/v1/phone/consent`), else `phone.default_voice`\n(`PHONE_DEFAULT_VOICE` on every install route): `alba` (the default), `edinburgh` or `own`.\nThe station's own recording, once made, plays instead of either. With the line off, the\ndefault."
+          },
+          "default_voice_file": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PhoneVoice",
+                "description": "The installation's `phone.default_voice` (`PHONE_DEFAULT_VOICE`), as `consent_words_file`\nis for the words. Absent with the line off."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "default_voice_help": {
             "type": "string",
@@ -23419,6 +24188,130 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "PlaylistCatalogue": {
+        "type": "object",
+        "description": "`GET /api/v1/playlists`: the station's lists, and with `?show=` that show's beside them.",
+        "required": [
+          "version",
+          "playlists",
+          "runs",
+          "max_rows",
+          "max_lists"
+        ],
+        "properties": {
+          "max_lists": {
+            "type": "integer",
+            "description": "Lists an owner may have.",
+            "minimum": 0
+          },
+          "max_rows": {
+            "type": "integer",
+            "description": "Rows a list may hold.",
+            "minimum": 0
+          },
+          "playlists": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListedPlaylist"
+            },
+            "description": "The station's lists (`show` null) first, then the show's."
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListedRun"
+            },
+            "description": "Which list is on the desk for the station and for that show, with its mark. A show's\nlist on the desk is the one Next plays while that show is the one the step comes from."
+          },
+          "show": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The show whose own lists are here beside the station's, by its slug; `null`: the\nstation's alone."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "PlaylistMade": {
+        "type": "object",
+        "description": "A list made: its id, and the lists of its owner (with the station's).",
+        "required": [
+          "id",
+          "catalogue"
+        ],
+        "properties": {
+          "catalogue": {
+            "$ref": "#/components/schemas/PlaylistCatalogue"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "PlaylistSave": {
+        "type": "object",
+        "description": "A list as saved: the whole list, its rows in their new order.",
+        "required": [
+          "version",
+          "name",
+          "play_through",
+          "rows"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "play_through": {
+            "type": "boolean"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RowSave"
+            },
+            "description": "Every row, in order: a row the list has by its `id`, or a new row by its `cart`. Rows\nleft out are removed. At most 200."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The version the window read (`version` in the listing).",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "PlaylistView": {
+        "type": "object",
+        "description": "The playlists in the studio's view (every change is an event); the lists themselves come\nfrom `GET /api/v1/playlists` when `version` moves.",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "on_desk": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OnDesk",
+                "description": "The list Next plays from now: the show's own, if the show the station's step comes from\nhas one on the desk, else the station's; `null` with neither."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Moves whenever a list changes, or a cart it holds: fetch the lists again.",
+            "minimum": 0
           }
         }
       },
@@ -24556,6 +25449,13 @@
             "$ref": "#/components/schemas/PullKind",
             "description": "`http` (Icecast or any HTTP audio), `hls` (a playlist) or `srt` (the station calls an\nSRT listener)."
           },
+          "passphrase": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For an SRT pull (1.4): `kept` when the station keeps a passphrase for it, `unreadable`\nwhen it keeps one it can no longer open (the token key changed: end the key and pull again\nwith the passphrase); absent when there is none. The passphrase itself is never shown."
+          },
           "url": {
             "type": "string",
             "description": "The address, as it was saved (normalised: the host in lower case, the port written)."
@@ -24577,6 +25477,13 @@
           },
           "key_id": {
             "type": "string"
+          },
+          "passphrase": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For an SRT listener that needs one (1.4): the passphrase to call it with. Only on this\ninternal route, to the ingest on this machine; never logged."
           },
           "url": {
             "type": "string",
@@ -24928,6 +25835,58 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "`F8` (1.4): play the rehearsal list's NEXT row at the rehearsal desk and fade the row of\nit that sounds; the rehearsal's own mark moves, never the live one. `expect` is the row\nthe window shows as NEXT: if the mark has moved since, nothing starts (409).",
+            "required": [
+              "op"
+            ],
+            "properties": {
+              "expect": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "op": {
+                "type": "string",
+                "enum": [
+                  "playlist_next"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "`F9` (1.4): fade the row the rehearsal's list started. The mark stays.",
+            "required": [
+              "op"
+            ],
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "playlist_stop"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "`⇧F8` (1.4): cue the NEXT row into the presenters' ears, or take the cue out.",
+            "required": [
+              "op"
+            ],
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "playlist_cue"
+                ]
+              }
+            }
           }
         ],
         "description": "A request for the rehearsal desk: the nine a rehearsal desk takes, but `status`, which is\n`GET /api/v1/rehearsal`. A person's switches are the desk's own words; a cart is named by\nits id and fired from the rehearsed show's banks or the station's."
@@ -25116,6 +26075,24 @@
               "$ref": "#/components/schemas/RehearsalPerson"
             },
             "description": "The people at the rehearsal desk. `on` is in the rehearsal's mix, never on air."
+          },
+          "playlist": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OnDesk",
+                "description": "The rehearsed show's playlist (1.4): the list the live desk would play for that show\n(its own on its desk, else the station's), with the rehearsal's own mark, which starts\nwhere the live mark stood and ends with the session. The same shape as the studio view's\n`playlist.on_desk`; `state` is never `plays_through` or `held` here. `null` with no\nsession, or no list on the desk."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "playlist_words": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the list says while a playlist is shown: play-through does not run in rehearsal\n(\"In rehearsal the list waits for Next.\")."
           },
           "session": {
             "oneOf": [
@@ -25809,6 +26786,91 @@
           }
         }
       },
+      "RowPlayed": {
+        "type": "object",
+        "description": "A row that has played.",
+        "required": [
+          "row",
+          "started_ms"
+        ],
+        "properties": {
+          "row": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "started_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "RowPlaying": {
+        "type": "object",
+        "description": "A row sounding.",
+        "required": [
+          "row",
+          "cart",
+          "play",
+          "started_ms",
+          "stopping"
+        ],
+        "properties": {
+          "cart": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ends_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it ends; `null` for a bed, which loops until Next or Stop.",
+            "minimum": 0
+          },
+          "play": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The desk's number for this play, as the wall's `sounding` carries it.",
+            "minimum": 0
+          },
+          "row": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "started_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stopping": {
+            "type": "boolean",
+            "description": "Fading out (300 ms)."
+          }
+        }
+      },
+      "RowSave": {
+        "type": "object",
+        "description": "One row of a save: exactly one of `id` (a row the list has, which keeps its id wherever it\nmoves) and `cart` (a new row for that cart).",
+        "properties": {
+          "cart": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
       "RtmpChangeBody": {
         "type": "object",
         "properties": {
@@ -26271,6 +27333,40 @@
             "description": "*First Tue monthly, 20:00–21:00*, for lists and tooltips."
           }
         }
+      },
+      "RunRequest": {
+        "type": "object",
+        "description": "What goes on an owner's desk.",
+        "properties": {
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Next from here: a row of the list for the mark. Left out, the mark stays where it was if\nthe list was already on the desk, and is the first row if it was not."
+          },
+          "playlist": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "One of that owner's lists; `null` or left out takes the owner's list off the desk."
+          },
+          "restart": {
+            "type": "boolean",
+            "description": "Start the list again: the mark on its first row, and its rows no longer counted as\nplayed. Ignored with `next`."
+          },
+          "show": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whose desk: a show's slug, or left out for the station's."
+          }
+        },
+        "additionalProperties": false
       },
       "Rundown": {
         "type": "object",
@@ -27356,6 +28452,7 @@
           "label",
           "key_id",
           "hint",
+          "pull_passphrase",
           "created_by",
           "created_ms",
           "ends_on_disconnect"
@@ -27394,6 +28491,10 @@
               "null"
             ],
             "format": "int64"
+          },
+          "pull_passphrase": {
+            "type": "boolean",
+            "description": "For a pull from an SRT listener (migration 0074, 1.4): whether the station keeps a\npassphrase for it. The passphrase itself is sealed and never shown back."
           },
           "pull_url": {
             "type": [
@@ -29183,6 +30284,7 @@
           "chat",
           "notices",
           "carts",
+          "playlist",
           "listener_delay",
           "default_fallback",
           "audience",
@@ -29253,6 +30355,10 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "playlist": {
+            "$ref": "#/components/schemas/PlaylistView",
+            "description": "The DJ's playlists (1.4): the version of the lists, and the list on the desk."
           },
           "post": {
             "oneOf": [
@@ -29599,12 +30705,17 @@
         "description": "Documentation of the answers the handlers build with `json!`; the handlers send these shapes.",
         "required": [
           "zone",
-          "set"
+          "set",
+          "settings_value"
         ],
         "properties": {
           "set": {
             "type": "boolean",
             "description": "Whether an admin has chosen it."
+          },
+          "settings_value": {
+            "type": "string",
+            "description": "The settings file's zone (`publishing.zone`, `PUBLISHING_ZONE`), which a new station\nstarts with (1.4, ADR-0298). Where it differs from `zone` the studio offers it back; going\nback saves it as chosen, through `PUT /api/v1/playout/settings`."
           },
           "zone": {
             "type": "string",
@@ -29845,7 +30956,7 @@
       "api_token": {
         "type": "http",
         "scheme": "bearer",
-        "description": "An API token (`rsa_…`, ADR-0195) from `POST /api/v1/tokens`, made by an admin for one integration with the scopes it needs. A token reaches only the routes its scopes open (each such route lists `api_token` with the scope it needs) and is never an admin: no route marked `x-admin` takes one. Each token is limited per minute (`429`). The scopes:\n\n- `studio:read`: Read the studio's view: sources, callers (with the names and topics they gave), chat modes, notices; and follow it live.\n- `desk:control`: Work the desk: on air, mute, cue, talk, and dump the profanity delay.\n- `screener:control`: Work the screener: screen, send, decline and drop callers; end a pass.\n- `chat:moderate`: Change the chat's modes (slow mode, hold new, links). The chat's own moderation routes are not reachable with a token.\n- `carts:read`: Read the cart wall's banks and carts.\n- `carts:fire`: Fire, stop and cue carts; stop the last; fade all.\n- `carts:write`: Make and rename banks; load, change and empty cart slots; load the default pack.\n- `schedule:read`: Read the clocks, the week, the log of what is to play, the episodes airing in a range, and the rehearsal studio's bookings.\n- `schedule:write`: Change clocks, the week and the log; generate a day.\n- `playout:read`: Read playout's status and zone, the logger, and the track library.\n- `library:write`: Add tracks to the library and delete them.\n- `reports:read`: Read the play and audience reports.\n- `shows:read`: Read shows, series, episodes and corrections; read a calendar file into proposed shows.\n- `shows:write`: Change shows, series and episodes; put an episode on air; correct one; publish its files; draw cards; make shows from a calendar file.\n- `video:read`: Read the video slate's still and the cameras' thumbnails.\n- `video:write`: Change or remove the video slate's still.\n- `keys:manage`: Make, read, change, extend, pause, resume, revoke and replace listener keys; read their text, devices and log; issue and export key families; read the leak report and a show's access rule. Not erasing a key and not changing which shows are keyed: those are a person's.\n- `sources:read`: Read the hosts' own studios connected or due (ADR-0280): their state, way in, format and level; and the rota of the coming hours, who is down for each show and whether they are ready. Never a key."
+        "description": "An API token (`rsa_…`, ADR-0195) from `POST /api/v1/tokens`, made by an admin for one integration with the scopes it needs. A token reaches only the routes its scopes open (each such route lists `api_token` with the scope it needs) and is never an admin: no route marked `x-admin` takes one. Each token is limited per minute (`429`). The scopes:\n\n- `studio:read`: Read the studio's view: sources, callers (with the names and topics they gave), chat modes, notices; and follow it live.\n- `desk:control`: Work the desk: on air, mute, cue, talk, and dump the profanity delay.\n- `screener:control`: Work the screener: screen, send, decline and drop callers; end a pass.\n- `chat:moderate`: Change the chat's modes (slow mode, hold new, links). The chat's own moderation routes are not reachable with a token.\n- `carts:read`: Read the cart wall's banks and carts, and the playlists.\n- `carts:fire`: Fire, stop and cue carts; stop the last; fade all; Next, Stop and Cue of the playlist on the desk.\n- `carts:write`: Make and rename banks; load, change and empty cart slots; load the default pack; make, change and delete the station's playlists (a show's are a person's).\n- `schedule:read`: Read the clocks, the week, the log of what is to play, the episodes airing in a range, and the rehearsal studio's bookings.\n- `schedule:write`: Change clocks, the week and the log; generate a day.\n- `playout:read`: Read playout's status and zone, the logger, and the track library.\n- `library:write`: Add tracks to the library and delete them.\n- `reports:read`: Read the play and audience reports.\n- `shows:read`: Read shows, series, episodes and corrections; read a calendar file into proposed shows.\n- `shows:write`: Change shows, series and episodes; put an episode on air; correct one; publish its files; draw cards; make shows from a calendar file.\n- `video:read`: Read the video slate's still and the cameras' thumbnails.\n- `video:write`: Change or remove the video slate's still.\n- `keys:manage`: Make, read, change, extend, pause, resume, revoke and replace listener keys; read their text, devices and log; issue and export key families; read the leak report and a show's access rule. Not erasing a key and not changing which shows are keyed: those are a person's.\n- `sources:read`: Read the hosts' own studios connected or due (ADR-0280): their state, way in, format and level; and the rota of the coming hours, who is down for each show and whether they are ready. Never a key."
       },
       "ingest": {
         "type": "http",

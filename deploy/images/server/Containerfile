@@ -12,6 +12,9 @@
 ARG BUILD=localhost/weavesignal-desk-dev:current
 ARG RUNTIME=localhost/weavesignal-desk-spike:dev
 ARG NODE=docker.io/library/node:24.22.1-bookworm-slim
+# Fresh system packages (1.4): as in spike/desk-image/Containerfile (the runtime base), a new date
+# runs every package step again and the same date takes them from the cache. Keep the two equal.
+ARG PACKAGES_DATE=2026-11-30
 
 # The public pages (apps/web): the player with call-in, the invite page, the echo test. The
 # control plane serves the build from /opt/weavesignal/web (`web.dir`).
@@ -54,13 +57,15 @@ RUN cargo build --release --locked -p weavesignal-ingest --bin weavesignal-inges
     && install -D -m 0755 target/release/weavesignal-ingest /out/usr/local/bin/weavesignal-ingest
 
 FROM ${RUNTIME}
+ARG PACKAGES_DATE
 COPY --from=build /out/ /
 # The video path (M5): cmafmux, hlscmafsink, dav1ddec and rtpav1depay (a browser's AV1 camera
 # out of RTP), built in the desk's build image from the same gst-plugins-rs tag as the webrtc
 # plugin; dav1d's library; fonts for the slate.
 COPY --from=build /usr/lib64/gstreamer-1.0/libgstisobmff.so /usr/lib64/gstreamer-1.0/libgsthlssink3.so \
      /usr/lib64/gstreamer-1.0/libgstdav1d.so /usr/lib64/gstreamer-1.0/libgstrsrtp.so /usr/lib64/gstreamer-1.0/
-RUN dnf -y install --setopt=install_weak_deps=False libdav1d google-noto-sans-vf-fonts \
+RUN echo "Fedora packages of ${PACKAGES_DATE}" && dnf -y upgrade --refresh \
+    && dnf -y install --setopt=install_weak_deps=False libdav1d google-noto-sans-vf-fonts \
     && dnf clean all \
     && for e in cmafmux hlscmafsink dav1ddec rtpav1depay svtav1enc textoverlay; do \
          gst-inspect-1.0 --exists "$e" || { echo "MISSING: $e"; exit 1; }; \
@@ -76,7 +81,7 @@ RUN dnf -y install --setopt=install_weak_deps=False libdav1d google-noto-sans-vf
 # plugin, so the plugin and the library are removed; nothing else in the image links it.
 COPY --from=build /usr/lib64/gstreamer-1.0/libgstvoaacenc.so /usr/lib64/gstreamer-1.0/
 COPY --from=build /usr/lib64/libvo-aacenc.so.0* /usr/lib64/
-RUN dnf -y install --setopt=install_weak_deps=False gstreamer1-plugin-openh264 \
+RUN echo "Fedora packages of ${PACKAGES_DATE}" && dnf -y install --setopt=install_weak_deps=False gstreamer1-plugin-openh264 \
     && dnf clean all \
     && rpm -e --nodeps fdk-aac-free && rm -f /usr/lib64/gstreamer-1.0/libgstfdkaac.so && ldconfig \
     && { ! ldconfig -p | grep -q libfdk-aac; } \
@@ -84,7 +89,11 @@ RUN dnf -y install --setopt=install_weak_deps=False gstreamer1-plugin-openh264 \
          gst-inspect-1.0 --exists "$e" || { echo "MISSING: $e"; exit 1; }; \
        done \
     && { ! gst-inspect-1.0 --exists fdkaacenc; } \
-    && rm -rf /root/.cache/gstreamer-1.0
+    && rm -rf /root/.cache/gstreamer-1.0 \
+    && install -d /usr/share/weavesignal \
+    && { echo "# weavesignal-server: Fedora packages of ${PACKAGES_DATE} (PACKAGES_DATE), installed $(date -u +%Y-%m-%dT%H:%MZ)"; \
+         rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH} built %{BUILDTIME:date}\n' | LC_ALL=C sort; } \
+         > /usr/share/weavesignal/packages.txt
 # The placeholder cart pack (ADR-0020), loaded as the demo banks when a station has none.
 COPY assets/carts-demo /opt/weavesignal/carts-demo
 # The phone line's shipped consent words (17f; CC BY 4.0, NOTICES.md): the control plane copies
@@ -111,5 +120,6 @@ RUN useradd --system --home-dir /var/lib/weavesignal --create-home weavesignal \
 USER weavesignal
 LABEL org.opencontainers.image.title="weavesignal-server" \
       org.opencontainers.image.description="WeaveSignal: the desk, the control plane, the chat, the ingest and the public pages" \
-      org.opencontainers.image.licenses="AGPL-3.0-only"
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.weavesignal.packages-date="${PACKAGES_DATE}"
 CMD ["weavesignal-control", "--help"]

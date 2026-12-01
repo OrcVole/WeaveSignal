@@ -129,6 +129,8 @@ Stopping it, `stop_last`, `fade_all` and `clear_cue` work on anything sounding, 
 
 The studio's view (`GET /api/v1/studio` and its event stream) carries `carts`: what is sounding (each with its `label`, `cue` and `play`), FILE MISSING, whether the desk answers (`desk`, `desk_error`), whether beds are dipped and a microphone is open, and the catalogue's version.
 
+From 1.4 each cart in the catalogue says how many playlists hold it (`playlists`); the lists themselves are on [Playlists](/docs/reference/playlists/).
+
 ## The media worker
 
 Every upload goes through `weavesignal-control media-worker`, a separate process that restricts itself (Landlock: no files, no network; no new processes; CPU and memory limits) before it reads a byte.

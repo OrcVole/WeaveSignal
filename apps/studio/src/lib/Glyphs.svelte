@@ -50,6 +50,12 @@
     <symbol id="g-repeat" viewBox="0 0 14 14"><path d="M3 7a4 4 0 0 1 4-4h3.5M10.5 3 8.8 1.3M10.5 3 8.8 4.7M11 7a4 4 0 0 1-4 4H3.5M3.5 11l1.7 1.7M3.5 11l1.7-1.7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="g-moved" viewBox="0 0 14 14"><path d="M2 7h8M7.5 3.5 11 7l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="g-up" viewBox="0 0 14 14"><path d="M7 11V3M3.5 6.5 7 3l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <!-- the playlist's own (1.4): the row Next plays, a list that plays through, the row that plays, move down, take out. Drawn for WeaveSignal. -->
+    <symbol id="g-next" viewBox="0 0 14 14"><path d="M3 3.25 8.25 7 3 10.75z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M11 3v8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="g-through" viewBox="0 0 14 14"><path d="M2.5 3.5 6 7l-3.5 3.5M7.5 3.5 11 7l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="g-play" viewBox="0 0 14 14"><path d="M3.5 2.5 11.5 7l-8 4.5z" fill="currentColor"/></symbol>
+    <symbol id="g-down" viewBox="0 0 14 14"><path d="M7 3v8M3.5 7.5 7 11l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="g-remove" viewBox="0 0 14 14"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
     <symbol id="g-behind" viewBox="0 0 14 14"><path d="M7 2v7M3.5 5.8 7 9.3l3.5-3.5M3 12h8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <!-- the cart wall's own (1.2.1): change a cart, add one, a sound dropped in. Drawn for WeaveSignal. -->
     <symbol id="g-edit" viewBox="0 0 14 14"><path d="M2.25 11.75 2.9 9.1l6.4-6.4a1.1 1.1 0 0 1 1.55 0l.45.45a1.1 1.1 0 0 1 0 1.55l-6.4 6.4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8.4 3.6l2 2" stroke="currentColor" stroke-width="1.3"/></symbol>

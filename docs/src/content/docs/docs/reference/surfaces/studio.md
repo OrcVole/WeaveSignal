@@ -21,7 +21,7 @@ The station's name, the show's step, the tabs with their keys, Settings, the app
   `⌃4` has no tab: it opens the Screener tab with the focus in its Room lane, where the chat is moderated (from 1.1; before, the strip drew a greyed Chat tab).
   Below the Full step the Screener tab is not drawn, `⌃4` with it, and each tab keeps its number ([`studio.step`](#studiostep)).
   There is no Chat tab: the chat is on the Screener tab.
-- **Settings**: retention, holds, the time zone, staff, API tokens, updates and, for a member of staff signed in as themselves, **Your show**. While Settings is open only the `⌃` chords reach the keymap; a tab's key leaves Settings for that tab.
+- **Settings**: retention, holds, the time zone, staff, API tokens, updates, the chat's blocked words (for an admin, a producer or a presenter) and, for a member of staff signed in as themselves, **Your show**. While Settings is open only the `⌃` chords reach the keymap; a tab's key leaves Settings for that tab.
 - **Update … available**: shown in the packaged app when its update feed offers a newer version; it opens Settings, and nothing installs without a yes there.
 - **The version** (from 1.1): the studio app's own version, in quiet words between the tabs and who is signed in: **WeaveSignal 1.1.0**, or **v1.1.0** where the bar has less room (a member of staff's window at 1,440 px).
   It is the number **Settings › Updates** shows.
@@ -37,6 +37,8 @@ The station's name, the show's step, the tabs with their keys, Settings, the app
   Beside the Live or Preparing control, in a window at most 1,600 px wide, the name stands without the role, which is in its tooltip and its dialog.
 - **Live or Preparing**: for a member of staff signed in as themselves ([`studio.prepare`](#studioprepare)).
 - **The link**: **Connected** while the app's live link to the station is up (one word, to make room for the step at 1,440 px); *Control plane connecting* or *Control plane not connected* when it is not. Hover over it for the reason.
+  From 1.4 it says **Connected** only once the station has answered on the connection in use, and it says the same as the panel in the place of the desk ([`studio.connecting`](#studioconnecting)): *connecting* for the first seconds of a wait with nothing wrong, *not connected* from the moment a try fails until the station answers again, and when the station has taken the request and sent nothing for more than 5 seconds.
+  Until 1.3.4 it could show the green tick over a panel that read NOT CONNECTED, and it changed between *connecting* and *not connected* every second while the app tried again.
   Beside the Live or Preparing control, in a window at most 1,600 px wide, only the tick is drawn while the link is up; the words return whenever it is not.
 - **Text size**: `A−`, the level (select it to reset) and `A+`; or `Ctrl+−`, `Ctrl+0` and `Ctrl++`. The whole interface scales, and the level is remembered on this machine.
 - **Theme**: Dark, Light or Night.
@@ -45,6 +47,12 @@ The station's name, the show's step, the tabs with their keys, Settings, the app
 
 The desktop app signs in as a member of staff, or with the station key, and keeps either in the keychain ([Add staff and sign in](/docs/how-to/add-staff/)).
 The browser build is still given the station key once (as `?token=` in its address, kept for that session) or served behind a proxy that adds it.
+
+## `studio.notice`
+
+From 1.4. What the last key did, or why it did nothing, on a surface that has no notice of its own: the Schedule and Keys tabs, Settings, and the place of the desk before the station's first answer.
+The playlist's keys work on every tab, so every tab says what they started: *Playing “Salt Road”. From the playlist “Friday set”. Next, on F8: “Haul Away”. F9 stops it.*
+It lies at the foot of the window for a few seconds and takes no press. The Desk, the Screener and the Carts tabs draw the same notice in their own places.
 
 ## `studio.connecting`
 
@@ -56,7 +64,9 @@ One panel stands in their place, and says one of three things.
 |---|---|---|
 | **CONNECTING**, *Connecting to* the station's name | The app has asked and is waiting. A start usually takes a second or two. | Nothing. The desk is drawn as soon as the station answers. |
 | **NOT CONNECTED**, *Not connected to* the station's name, with *The last try failed:* and the reason | A try failed: the station refused it, nothing answered at the address, or the connection closed. Said at once, with no wait. | Read the reason. The app tries again every second by itself. Check this computer's network and the station's address, which the panel shows in the desktop app; to go to another station, press the station's name in the top bar. |
-| **NOT CONNECTED**, *No answer from* the station's name *yet* | Nothing has failed, but the station has sent nothing for more than 5 seconds. | The same. The app keeps waiting. |
+| **NOT CONNECTED**, *No answer from* the station's name *yet* | Nothing has failed, but the station has sent nothing for more than 5 seconds. | The same. The app keeps waiting; from 1.4 it gives the try up after 25 seconds of nothing and starts another. |
+
+The top bar's link says the same word as the panel at every moment: *Control plane connecting* beside **CONNECTING**, *Control plane not connected* beside **NOT CONNECTED** (from 1.4).
 
 The state word is drawn as an empty lamp with a dashed outline, in no state's colour: the app does not know the station's state, so it does not borrow one.
 The panel never says the station is well or on air, and it never says **FAULT**: an empty place means only that the station has not answered this app, not that anything is wrong with what listeners hear.
@@ -66,6 +76,11 @@ Until then the top bar's step control reads **Step**, with no pip filled and no 
 The Schedule and the Keys tabs, Settings and the rehearsal studio read what they show themselves, and are not replaced.
 
 Once the desk has been drawn it stays drawn if the link is lost later: the top bar then says *Control plane not connected*, and what the desk shows may be out of date until it says **Connected** again.
+
+From 1.4 the app also notices a network that has gone quiet without closing anything: Wi-Fi that drops silently, a VPN that stops passing traffic, a cable pulled somewhere along the way.
+A station says something to the app at least every 10 seconds, even when nothing changes.
+When the app has heard nothing for 25 seconds it closes the link, says *Control plane not connected* with the reason *The station has sent nothing for 25 seconds.*, and tries again every second until the station answers.
+Until 1.3.4 the top bar could read **Connected** for minutes over a desk that had stopped changing.
 
 Before 1.3.4 the desk was drawn at once from nothing, and for a second or two at every start it read **FAULT**, *No desk*, **PLAYOUT DOWN** and *This station's control plane is too old to count listeners. Update it.* None of it was true, and it cleared by itself.
 
@@ -144,6 +159,14 @@ That picture was made before Prepare mode: a member of staff signed in as themse
 **Graphics card**, in Settings after **RTMP out**, for an admin, from 1.2.1 (ADR-0292). Drawn only where the install script found an NVIDIA card on the server: on the Compose bundle or the Quadlets, never on Cloudron.
 It says in plain words whether the card is **Not in use** (with the two steps that put it to use: `GPU=nvidia` in the station's settings file, then `weavesignal.sh` again), or **With the desk** (given to it; *video off* is added when nothing is encoded yet). It says a card is there, not that it has the AV1 encoder the station's video needs: with an older card the desk stays on the CPU.
 It has no control: nothing in the studio app turns a card on, and an update never does ([Use a GPU for video](/docs/how-to/use-a-gpu-for-video/#the-hint-in-settings)).
+
+## `settings.chat-words`
+
+**Blocked words in the chat**, in Settings, from 1.4, for an admin, a producer, a presenter and the station key (ADR-0304); a screener's window does not draw it.
+It follows **Chat pictures** for an admin and stands before **Your show** for a producer or a presenter, who see none of the admin's panels.
+A box with one word or phrase on each line, the count against the limit beside the title (*214 of 2,000*), what a match does and how a word and a phrase match, the line that says what is not saved yet, and **Save changes** and **Discard changes**.
+It changes the list of blocked words and nothing else of the chat's settings ([Block words in the chat](/docs/how-to/block-words-in-the-chat/)).
+Not drawn in the sandbox, nor on a station older than 1.4.
 
 ## `settings.player`
 

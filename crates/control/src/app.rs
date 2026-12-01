@@ -18,13 +18,14 @@
 //! | `POST /api/v1/passes/end` | end anyone's pass: off air, out of the room, no new tokens, across a restart (ADR-0119) |
 //! | `POST /api/v1/chat/modes` | a chat mode (`slow`, `hold_new`, `links_trusted`) or influx, with its undo |
 //! | `GET /api/v1/carts` | the banks and carts, each with FILE MISSING; fetched again when the view's `carts.version` moves |
-//! | `POST /api/v1/carts/commands` | `toggle`, `fire`, `stop`, `cue` a cart; `stop_last`; `fade_all`; `clear_cue` (carts sound in the desk, ADR-0117) |
+//! | `POST /api/v1/carts/commands` | `toggle`, `fire`, `stop`, `cue` a cart; `stop_last`; `fade_all`; `clear_cue` (carts sound in the desk, ADR-0117); `playlist_next`, `playlist_stop`, `playlist_cue` (1.4) |
 //! | `PUT /api/v1/carts/banks/{n}` | make or rename a bank: `name`, `colour_slot` |
 //! | `PUT /api/v1/carts/banks/{bank}/slots/{slot}?label=&mode=` | an audio file as the body: the media worker normalises it into that slot |
 //! | `PATCH /api/v1/carts/banks/{bank}/slots/{slot}` | change the slot's cart and keep its sound: `label`, `detail`, `mode`, `ramp_ms`, `licence`; `bank` and `slot` move it to an empty slot |
 //! | `DELETE /api/v1/carts/banks/{bank}/slots/{slot}` | empty a slot |
 //! | `GET /api/v1/carts/pack` | the station's default pack, and which carts are still its own as loaded |
 //! | `POST /api/v1/carts/pack` | load banks of the pack into station banks: `loads`, `replace` |
+//! | `/api/v1/playlists/...` | the DJ's playlists of carts (1.4, [`crate::playlists`]) |
 //!
 //! | `POST /api/v1/invites` | an invite link for a guest, a remote DJ or a presenter (`public.rs`) |
 //! | `/api/v1/retention/...` | the Jurisdiction setting, holds, the sweep, recordings and consent links ([`crate::retention`]) |
@@ -149,6 +150,8 @@ pub fn router(state: Arc<AppState>) -> Router {
                     staff_first,
                 )),
         )
+        // The DJ's playlists of carts (1.4, ADR-0304).
+        .merge(crate::playlists::routes())
         // The video slate's still and the cameras' thumbnails (M5, ADR-0010).
         .merge(crate::video::routes(&state))
         // Playout, the schedule, the logs and now playing (M4).
@@ -244,14 +247,15 @@ impl AppState {
     }
 
     /// The studio's view for one account: the shared view, with whether this account may change
-    /// the step filled in (ADR-0271).
+    /// the step filled in (ADR-0271), and without the bans found in the chat for an API token
+    /// (ADR-0304: only staff see those).
     pub fn view_for(&self, actor: &crate::staff::Actor) -> crate::studio::View {
         let mut v = (*self.hub.view()).clone();
         v.step.may_change = crate::steps::may_change(
             actor,
             self.hub.read_studio(|s| s.step_policy().presenter_account),
         );
-        v
+        for_actor(v, actor)
     }
 
     /// Who the request comes from, if they may do what the route needs (ADR-0127).
@@ -262,6 +266,19 @@ impl AppState {
         need: crate::staff::Need,
     ) -> Result<crate::staff::Actor, Response> {
         crate::staff::check(self.admin_token.as_deref(), &self.staff, headers, need)
+    }
+}
+
+/// The studio's view as `actor` may see it: an API token does not see the bans found in the
+/// chat (ADR-0304), which link a caller to their chat account; staff and the station key do.
+pub(crate) fn for_actor(
+    view: crate::studio::View,
+    actor: &crate::staff::Actor,
+) -> crate::studio::View {
+    if matches!(actor, crate::staff::Actor::Token(_)) {
+        view.without_chat_bans()
+    } else {
+        view
     }
 }
 
@@ -514,7 +531,8 @@ async fn studio_events(State(state): State<Arc<AppState>>, headers: HeaderMap) -
         Ok(a) => a,
         Err(r) => return r,
     };
-    // The view is shared; whether this account may change the step is its own (ADR-0271).
+    // The view is shared; whether this account may change the step is its own (ADR-0271), and
+    // an API token sees no chat bans (ADR-0304).
     let events = state.clone();
     let stream = WatchStream::new(state.hub.subscribe()).map(move |view| {
         let mut view = (*view).clone();
@@ -524,6 +542,7 @@ async fn studio_events(State(state): State<Arc<AppState>>, headers: HeaderMap) -
                 .hub
                 .read_studio(|s| s.step_policy().presenter_account),
         );
+        let view = for_actor(view, &actor);
         Ok::<_, Infallible>(
             Event::default()
                 .event("state")
@@ -779,11 +798,15 @@ const END_SHOW_GRACE_MS: u64 = 1_000;
     security(("staff_session" = []), ("station_key" = [])),
 )]
 async fn end_show(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if let Some(r) = on_air_refusal(&state, &headers) {
-        return r;
-    }
+    let actor = match state.check(&headers, crate::staff::Need::OnAir) {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
     match end_show_run(&state, None, "End show").await {
-        Ok(done) => Json(done).into_response(),
+        Ok(mut done) => {
+            done.view = for_actor(done.view, &actor);
+            Json(done).into_response()
+        }
         Err(r) => r,
     }
 }
@@ -957,7 +980,7 @@ async fn set_mode(
             if from_auto && req.mode == crate::desk::StationMode::Live {
                 crate::post::take_air_back(&state, &actor).await;
             }
-            Json(state.hub.view()).into_response()
+            Json(for_actor((*state.hub.view()).clone(), &actor)).into_response()
         }
         Err(e) => {
             tracing::warn!(error = %e, "the mode was not saved");
@@ -1276,7 +1299,7 @@ async fn carts_catalogue(
     operation_id = "cart_command",
     tag = "carts",
     summary = "Fire, stop or cue a cart",
-    description = "`toggle`, `fire`, `stop`, `cue` a cart; `stop_last`; `fade_all`; `clear_cue`. Carts sound in the desk (ADR-0117). A cart in a show's own bank starts only while that show is the one the station's step comes from (409 otherwise); anything sounding can be stopped. Answers with the new studio view.",
+    description = "`toggle`, `fire`, `stop`, `cue` a cart; `stop_last`; `fade_all`; `clear_cue`. Carts sound in the desk (ADR-0117). A cart in a show's own bank starts only while that show is the one the station's step comes from (409 otherwise); anything sounding can be stopped. From 1.4, the playlist on the desk (the show's own if that show has one on the desk, else the station's): `playlist_next` plays its NEXT row, passing over rows that are REMOVED or FILE MISSING, and fades the row of it that sounds; `expect` is the row the window shows as NEXT, and if the mark has moved since (another press, or play-through) nothing starts (409, saying who). A press within a second of a start by play-through, or with no `expect` within a second of any start, is taken as the same press (409). A row that will not start stays NEXT and the list is HELD. `playlist_stop` fades the row the list started; the mark stays. `playlist_cue` cues the NEXT row into the presenters' ears, or takes it out. Answers with the new studio view.",
     request_body = crate::carts::CartCommand,
     responses(
         (status = 200, description = "The new studio view.", body = crate::studio::View),
@@ -1299,9 +1322,14 @@ async fn cart_command(
         Ok(a) => a,
         Err(r) => return r,
     };
-    match state.hub.cart_command(&cmd).await {
+    // A playlist's words (1.4) say who pressed them: a second press is told whose came first.
+    match state
+        .hub
+        .command_as(&cmd, &crate::playlists::who(&actor))
+        .await
+    {
         Ok(()) => Json(state.view_for(&actor)).into_response(),
-        Err(e) => cart_problem(&e),
+        Err(e) => crate::playlists::playlist_problem(&e),
     }
 }
 
@@ -3237,6 +3265,8 @@ mod tests {
                 show: a,
                 start_ms: now - 10_000,
                 end_ms: now + 60_000,
+                to_opening: false,
+                handed_on: false,
             }],
             now,
         );
@@ -3349,6 +3379,8 @@ mod tests {
                 show: a,
                 start_ms: now - 7_200_000,
                 end_ms: now - 3_600_000,
+                to_opening: false,
+                handed_on: false,
             }],
             now,
         );
@@ -3356,6 +3388,186 @@ mod tests {
         assert_eq!(get("/hls/v0/seg00001.m4s".into()).await.0, StatusCode::OK);
         assert_eq!(
             get(format!("/hls/k/{a}/{sound}/audio.m3u8")).await.0,
+            StatusCode::OK
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0306 O4 (the 1.3.5 audit's M4): a file is judged by the time it was last written. A
+    /// desk that keeps running with video on while its picture has stopped being written (a
+    /// writer that hangs, a picture thread that died: what the code allows, not something seen)
+    /// keeps a keyed show's last picture files in its HLS folder, while the station keeps the
+    /// show's window and shut time for a day only. Then nothing on record says the files hold a
+    /// keyed show, and the public `/hls/` served them without a key. (A stopped desk serves
+    /// nothing: video is off without its status.) Fails on 1.3.4: the old media playlist and
+    /// segments answered 200. The start-up files carry no programme and are still served.
+    #[tokio::test]
+    async fn picture_files_older_than_the_shut_times_the_station_keeps_are_not_public() {
+        let dir = std::env::temp_dir().join(format!("weavesignal-hls-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("v0")).unwrap();
+        std::fs::create_dir_all(dir.join("audio")).unwrap();
+        let programme = [
+            "v0/index.m3u8",
+            "v0/seg00001.m4s",
+            "audio/index.m3u8",
+            "audio/seg00001.m4s",
+        ];
+        let start_up = [
+            "live.m3u8",
+            "audio.m3u8",
+            "v0/init00000.mp4",
+            "audio/init00000.mp4",
+        ];
+        // Written 25 hours ago, at the end of a keyed show; nothing written since.
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(25 * 3600);
+        for f in programme.iter().chain(start_up.iter()) {
+            std::fs::write(dir.join(f), b"#EXTM3U\n").unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(dir.join(f))
+                .unwrap()
+                .set_modified(then)
+                .unwrap();
+        }
+        let (app, state) = join_app(
+            JoinConfig {
+                hls_dir: dir.clone(),
+                ..JoinConfig::default()
+            },
+            false,
+        )
+        .await;
+        // What a day later looks like: no window and no shut time on record.
+        assert!(state.staff.api.access.live.windows().is_empty());
+        let get = |uri: String| {
+            let app = app.clone();
+            async move {
+                app.oneshot(Request::get(&uri).body(Body::empty()).unwrap())
+                    .await
+                    .unwrap()
+                    .status()
+            }
+        };
+        for f in programme {
+            assert_eq!(get(format!("/hls/{f}")).await, StatusCode::NOT_FOUND, "{f}");
+        }
+        // Thirteen hours old: past the twelve the station judges (a cutoff at a day, as the
+        // shut times are kept, would serve it).
+        let thirteen = std::time::SystemTime::now() - std::time::Duration::from_secs(13 * 3600);
+        std::fs::write(dir.join("v0/seg00003.m4s"), b"moof").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(dir.join("v0/seg00003.m4s"))
+            .unwrap()
+            .set_modified(thirteen)
+            .unwrap();
+        assert_eq!(
+            get("/hls/v0/seg00003.m4s".into()).await,
+            StatusCode::NOT_FOUND
+        );
+        for f in start_up {
+            assert_eq!(get(format!("/hls/{f}")).await, StatusCode::OK, "{f}");
+        }
+        // Files the desk writes now are public, as before.
+        std::fs::write(dir.join("v0/seg00002.m4s"), b"moof").unwrap();
+        assert_eq!(get("/hls/v0/seg00002.m4s".into()).await, StatusCode::OK);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0306 O4 on the keyed paths: a key holder of the show on now, on its own path, is
+    /// served no programme file older than the station can judge (it may hold another keyed
+    /// show the station no longer knows of). Fails without the check in `access_serve.rs`: the
+    /// 25-hour-old segment was judged public and answered 200 to the token.
+    #[tokio::test]
+    async fn the_keyed_path_serves_no_programme_file_older_than_the_station_can_judge() {
+        use crate::access_token::{Claims, TokenMedia};
+        let dir = std::env::temp_dir().join(format!("weavesignal-hls-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("v0")).unwrap();
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(25 * 3600);
+        for f in ["v0/index.m3u8", "v0/seg00001.m4s"] {
+            std::fs::write(dir.join(f), b"moof").unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(dir.join(f))
+                .unwrap()
+                .set_modified(then)
+                .unwrap();
+        }
+        std::fs::write(dir.join("v0/seg00002.m4s"), b"moof").unwrap();
+        let (_, base) = join_app(
+            JoinConfig {
+                hls_dir: dir.clone(),
+                ..JoinConfig::default()
+            },
+            false,
+        )
+        .await;
+        let key = crate::apikey::ApiKey::parse("keyed-hls-test-keyed-hls-test-keyed-hls").unwrap();
+        let api = Arc::new(
+            crate::api::Api::new(
+                None,
+                base.station.id,
+                Some(key.clone()),
+                crate::api::ApiConfig::default(),
+                false,
+            )
+            .with_keys(crate::config::KeysConfig::default()),
+        );
+        let state = Arc::new(AppState {
+            station: base.station.clone(),
+            db: None,
+            room: None,
+            admin_token: Some(ADMIN.into()),
+            staff: Arc::new(crate::staff::Staff::new(None).with_api(api)),
+            hub: base.hub.clone(),
+            join: base.join.clone(),
+            video: Default::default(),
+            joins: Default::default(),
+            turn_tls_port: 5349,
+            steering: Default::default(),
+        });
+        let app = router(state.clone());
+        let rt = &state.staff.api.access;
+        let a = uuid::Uuid::from_u128(0xa);
+        let now = crate::hub::now_ms() as i64;
+        // Show A is on now; whatever the old files held is on no record.
+        rt.live.set_windows(
+            vec![crate::keyed::Window {
+                show: a,
+                start_ms: now - 10_000,
+                end_ms: now + 60_000,
+                to_opening: false,
+                handed_on: false,
+            }],
+            now,
+        );
+        let token = rt.signer(&key).mint(&Claims {
+            key: "k-a".into(),
+            show: a.to_string(),
+            media: TokenMedia::Both,
+            nbf: now / 1000 - 20,
+            exp: now / 1000 + 600,
+            device: None,
+        });
+        let get = |uri: String| {
+            let app = app.clone();
+            async move {
+                app.oneshot(Request::get(&uri).body(Body::empty()).unwrap())
+                    .await
+                    .unwrap()
+                    .status()
+            }
+        };
+        for f in ["v0/index.m3u8", "v0/seg00001.m4s"] {
+            assert_eq!(
+                get(format!("/hls/k/{a}/{token}/{f}")).await,
+                StatusCode::NOT_FOUND,
+                "{f}"
+            );
+        }
+        // A file written now, during the show's window: its key holders are served it.
+        assert_eq!(
+            get(format!("/hls/k/{a}/{token}/v0/seg00002.m4s")).await,
             StatusCode::OK
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -3446,6 +3658,8 @@ mod tests {
             show,
             start_ms,
             end_ms,
+            to_opening: false,
+            handed_on: false,
         };
         let mint = |show: uuid::Uuid, key_id: &str| {
             rt.signer(&key).mint(&Claims {
@@ -3780,6 +3994,80 @@ mod tests {
             "the words agreed to are kept"
         );
         assert_eq!(kept.topic, "No bus after 23:10 from the Infirmary");
+    }
+
+    /// ADR-0304: a call may carry the caller's chat session (1.3.3 refused the field with 422).
+    /// Whatever the session, or none, the answer has the same fields. Written to compile on
+    /// 1.3.3 too, where it fails at the 422; that nobody is marked without a database is the
+    /// database test's and the studio's to show.
+    #[tokio::test]
+    async fn a_call_with_a_chat_session_gets_the_same_answer() {
+        let (app, _) = join_app(JoinConfig::default(), true).await;
+        let ok = serde_json::json!({"accepted": true, "version": version()});
+        let session = format!("rsc_{}", "0123456789abcdef".repeat(4));
+        let mut shapes = Vec::new();
+        for s in [None, Some(session.as_str()), Some("not a session")] {
+            let mut body = call("Jessie Brown", ok.clone());
+            if let Some(s) = s {
+                body["chat_session"] = serde_json::json!(s);
+            }
+            let (code, b) = post_json(app.clone(), "/api/v1/call-in", None, body).await;
+            assert_eq!(code, StatusCode::CREATED, "{s:?}: {b}");
+            let mut keys: Vec<String> = b.as_object().unwrap().keys().cloned().collect();
+            keys.sort();
+            shapes.push(keys);
+        }
+        assert!(shapes.windows(2).all(|w| w[0] == w[1]), "{shapes:?}");
+    }
+
+    /// ADR-0304: a chat ban reaches staff and the station key, never an API token.
+    #[test]
+    fn an_api_token_sees_no_chat_ban() {
+        use crate::studio::{Ban, CallerState, CallerView, View};
+        let ban = |chat| Ban {
+            date: "2026-11-20".into(),
+            reason: "Abuse or harassment".into(),
+            chat,
+        };
+        let caller = |id: &str, b: Option<Ban>| CallerView {
+            identity: id.into(),
+            name: String::new(),
+            ordinal: 1,
+            state: CallerState::Waiting,
+            since_ms: 0,
+            arrived_ms: 0,
+            line: String::new(),
+            note: String::new(),
+            name_on_air: String::new(),
+            declined: None,
+            banned_before: b,
+            phone: None,
+            topic: String::new(),
+            consent: None,
+            dropped_ms: None,
+            slot: None,
+            on_air: false,
+            cue: false,
+            linked: true,
+            present: true,
+            lufs: None,
+        };
+        let mut v: View = crate::studio::Studio::new("", vec![]).view("", None, None, 0);
+        v.callers = vec![
+            caller("caller-chat", Some(ban(true))),
+            caller("caller-list", Some(ban(false))),
+        ];
+        let staff = for_actor(v.clone(), &crate::staff::Actor::Station);
+        assert!(staff.callers.iter().all(|c| c.banned_before.is_some()));
+        let token = for_actor(
+            v,
+            &crate::staff::Actor::Token(crate::api::TokenActor {
+                id: uuid::Uuid::new_v4(),
+                name: "the station's own tool".into(),
+            }),
+        );
+        assert!(token.callers[0].banned_before.is_none());
+        assert!(token.callers[1].banned_before.is_some());
     }
 
     // ---- call-in's challenge (ADR-0006) ----

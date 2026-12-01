@@ -6,8 +6,14 @@
 # headers seen (one per chained stream), each TITLE in the OpusTags with when it arrived, and
 # when the server closed the stream, if it did. Python by exception, as bench 01's listeners.
 #
+# Its clock starts at the stream's first bytes, within 30 s (tests/lib/first_sound.py: a mount holds a
+# new source 12 s before it sends it); a stream that never sends is reported as "never_sounded".
+#
 # usage: ogg-listen.py <host> <port> <path> <seconds>
-import json, socket, struct, sys, time
+import json, os, socket, struct, sys, time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+from first_sound import first_bytes
 
 host, port, path, secs = sys.argv[1], int(sys.argv[2]), sys.argv[3], float(sys.argv[4])
 out = {"status": None, "bytes": 0, "heads": 0, "titles": [], "closed_at": None}
@@ -22,6 +28,13 @@ try:
         buf += d
     head, _, buf = buf.partition(b"\r\n\r\n")
     out["status"] = int(head.split()[1]) if head else None
+    if not buf and out["status"] == 200:
+        try:
+            buf, _ = first_bytes(lambda: s.recv(65536))
+        except (TimeoutError, EOFError) as e:
+            out["never_sounded"] = str(e)
+            raise OSError(str(e))
+    t0 = time.monotonic()
     out["bytes"] = len(buf)
     while time.monotonic() - t0 < secs:
         try: d = s.recv(65536)

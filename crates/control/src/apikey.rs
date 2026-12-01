@@ -43,6 +43,8 @@ const LISTENER_SEAL_LABEL: &[u8] = b"weavesignal-control/listener-key-seal/v1";
 const LISTENER_EMAIL_LABEL: &[u8] = b"weavesignal-control/listener-key-email/v1";
 const LISTENER_ADDR_LABEL: &[u8] = b"weavesignal-control/listener-key-address/v1";
 const LISTENER_TOKEN_LABEL: &[u8] = b"weavesignal-control/listener-key-token/v1";
+// A pull's SRT passphrase (1.4, ADR-0298), sealed in `show_key`.
+const PULL_PASS_LABEL: &[u8] = b"weavesignal-control/pull-passphrase/v1";
 
 /// Base 32 in lower case (RFC 4648's alphabet, no padding): what show keys are written in, so a
 /// key id and a secret survive any software's field and join unambiguously with a hyphen.
@@ -119,6 +121,12 @@ impl ApiKey {
         m.update(label);
         m.update(&[0]);
         m
+    }
+
+    /// The key a pull's SRT passphrase is sealed under in the database (1.4, ADR-0298),
+    /// 32 bytes for ChaCha20-Poly1305; changing the token key leaves it unreadable.
+    pub fn pull_pass_key(&self) -> [u8; 32] {
+        self.mac(PULL_PASS_LABEL).finalize().into_bytes().into()
     }
 
     /// The key RTMP out's stream keys are sealed under in the database (ADR-0230, `rtmp-out`),

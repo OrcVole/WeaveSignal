@@ -388,6 +388,20 @@ For each kind, rate the likelihood and impact on this chat, and say why.
 mod tests {
     use super::*;
 
+    /// The screener reads a chat ban's reason through the model's copy of these words (ADR-0304):
+    /// every reason, the moderator-only one included, reads the same in both.
+    #[test]
+    fn the_screener_reads_every_reason_in_the_chats_own_words() {
+        for r in Reason::ALL.into_iter().chain(Reason::STAFF) {
+            assert_eq!(
+                weavesignal_model::chat::reason_words(r.as_str()),
+                r.words(),
+                "{}",
+                r.as_str()
+            );
+        }
+    }
+
     #[test]
     fn a_statement_names_the_decision_the_ground_automation_and_redress() {
         let r = Retention::default();

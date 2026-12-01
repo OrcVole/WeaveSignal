@@ -64,6 +64,7 @@ struct Plane {
     pool: sqlx::PgPool,
     station: Station,
     staff: Arc<weavesignal_control::staff::Staff>,
+    state: Arc<AppState>,
 }
 
 async fn plane() -> Plane {
@@ -97,7 +98,7 @@ async fn plane_with(join: JoinConfig) -> Plane {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("consent-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
-    let app = router(Arc::new(AppState {
+    let state = Arc::new(AppState {
         station: station.clone(),
         db: Some(pool.clone()),
         room: Some(RoomState {
@@ -115,8 +116,8 @@ async fn plane_with(join: JoinConfig) -> Plane {
         joins: Default::default(),
         turn_tls_port: 5349,
         steering: Default::default(),
-    }))
-    .merge(shows::router(Arc::new(ShowsState {
+    });
+    let app = router(state.clone()).merge(shows::router(Arc::new(ShowsState {
         station: station.clone(),
         db: Some(pool.clone()),
         admin_token: Some(ADMIN.into()),
@@ -138,6 +139,7 @@ async fn plane_with(join: JoinConfig) -> Plane {
         pool,
         station,
         staff,
+        state,
     }
 }
 
@@ -524,4 +526,86 @@ async fn a_presenter_may_name_only_themselves_as_a_shows_presenter() {
     .await;
     assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert!(body["error"].as_str().unwrap().contains("link"), "{body}");
+}
+
+/// A chat account with a live session on this station's chat: the account and the token.
+async fn chatter(p: &Plane, name: &str) -> (uuid::Uuid, String) {
+    let id = uuid::Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO chat_account (id, station_id, kind, name) VALUES ($1, $2, 'email', $3)",
+    )
+    .bind(id)
+    .bind(p.station.id.as_uuid())
+    .bind(name)
+    .execute(&p.pool)
+    .await
+    .unwrap();
+    let token = format!(
+        "rsc_{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    sqlx::query(
+        "INSERT INTO chat_session (token_hash, station_id, account_id, expires_at)
+         VALUES ($1, $2, $3, now() + interval '30 days')",
+    )
+    .bind(weavesignal_model::chat::session_hash(&token))
+    .bind(p.station.id.as_uuid())
+    .bind(id)
+    .execute(&p.pool)
+    .await
+    .unwrap();
+    (id, token)
+}
+
+/// ADR-0304: a caller's chat session finds their chat account's ban, and the screener's caller
+/// carries its day and reason; a clean account, no session and a token that is no session find
+/// nothing. (The call-in route needs a desk to be open, which this plane has not; the route's
+/// side, the same answer with or without a session, is `app.rs`'s
+/// `a_call_with_a_chat_session_gets_the_same_answer`.)
+#[tokio::test]
+#[ignore = "needs WEAVESIGNAL_TEST_DATABASE_URL"]
+async fn a_signed_in_callers_chat_ban_reaches_the_screener() {
+    let p = plane().await;
+    let (banned, banned_t) = chatter(&p, "Tavish").await;
+    sqlx::query(
+        "INSERT INTO chat_restriction (station_id, account_id, kind, reason, at)
+         VALUES ($1, $2, 'ban', 'abuse', '2026-11-20 23:30:00+00')",
+    )
+    .bind(p.station.id.as_uuid())
+    .bind(banned)
+    .execute(&p.pool)
+    .await
+    .unwrap();
+    let (_, clean_t) = chatter(&p, "Niall").await;
+    let callers = [
+        ("caller-banned", Some(banned_t.as_str())),
+        ("caller-clean", Some(clean_t.as_str())),
+        ("caller-signed-out", None),
+        ("caller-garbled", Some("rsc_not-a-session")),
+    ];
+    for (id, session) in callers {
+        weavesignal_control::public::check_chat_ban(&p.state, id, session).await;
+    }
+    let ban_of = |id: &str| p.state.hub.read_studio(|s| s.chat_ban_of(id).cloned());
+    assert_eq!(
+        ban_of("caller-banned"),
+        Some(weavesignal_control::studio::Ban {
+            date: "2026-11-20".into(),
+            reason: "Abuse or harassment".into(),
+            chat: true,
+        })
+    );
+    for (id, _) in &callers[1..] {
+        assert_eq!(ban_of(id), None, "{id}");
+    }
+    // Lifted in the chat (the row goes): the next call is not matched.
+    sqlx::query("DELETE FROM chat_restriction WHERE station_id = $1 AND account_id = $2")
+        .bind(p.station.id.as_uuid())
+        .bind(banned)
+        .execute(&p.pool)
+        .await
+        .unwrap();
+    weavesignal_control::public::check_chat_ban(&p.state, "caller-again", Some(&banned_t)).await;
+    assert_eq!(ban_of("caller-again"), None);
 }

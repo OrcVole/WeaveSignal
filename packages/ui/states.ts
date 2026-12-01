@@ -74,7 +74,7 @@ export const STATE_TIPS: Readonly<Record<string, string>> = {
   [CHIP.fault.word]:
     'Something the desk depends on has failed and listeners hear the fallback; open the panel the chip sits on, which names what to restart.',
   [CHIP.playoutDown.word]:
-    'Playout has stopped while the room is alive; listeners hear the fallback playlist, and your open sources say OPEN; restart playout (⌃R twice, or the Restart button) to bring it back.',
+    'Playout has stopped while the room is alive; listeners hear the fallback files, and your open sources say OPEN; restart playout (⌃R twice, or the Restart button) to bring it back.',
   [CHIP.linkDegraded.word]:
     "This person's connection is losing packets or adding delay and they may sound rough; watch it, and ask them to change network if it does not clear.",
   [CHIP.delay.word]:

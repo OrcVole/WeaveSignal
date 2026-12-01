@@ -4,7 +4,7 @@
 #
 # Keyed shows, the sound half of the spike (PLAN 19a): playout's gate and the listener process's
 # keyed mounts, with the real playout/weavesignal.liq and playout/listeners.liq in Liquidsoap
-# 2.5.0-rc1, a stand-in desk (a 1 kHz tone over SRT) and no control plane: this script sends
+# 2.5.0-rc2, a stand-in desk (a 1 kHz tone over SRT) and no control plane: this script sends
 # the control plane's commands itself. The tones:
 #   1000 Hz  keyed content: the desk, and automation items pushed with `keyed`
 #    660 Hz  public automation items
@@ -36,7 +36,7 @@ run="$here/run"
 LISTENERS_PORT=${LISTENERS_PORT:-26812}
 FEED_PORT=${FEED_PORT:-26815}
 SRT_PORT=${SRT_PORT:-26913}
-LIQ_IMAGE=${LIQ_IMAGE:-docker.io/savonet/liquidsoap:v2.5.0-rc1}
+LIQ_IMAGE=${LIQ_IMAGE:-localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3}
 NEGATIVE=${NEGATIVE:-0}
 SOURCE_PASSWORD=keyed-test-only
 prefix=${WEAVESIGNAL_TEST_PREFIX:-p132-keyed-spike}-keyed
@@ -117,6 +117,13 @@ for i in $(seq 1 1200); do
   sleep 0.5
   [ "$i" = 1200 ] && { echo "the stack did not come up: $st / $(say playout programme.status)" >&2; exit 1; }
 done
+# Answering is not sending: each mount sends its stream only once it holds 12 s of it (1.4,
+# tests/lib/sound.sh); the captures below are timed from their start, so they start when every
+# mount sends, within 30 s.
+. "$here/../lib/sound.sh"
+for m in programme.opus programme.mp3 programme-keyed.opus programme-keyed.mp3; do
+  sound_wait "$base/$m" 30 || { echo "the $m mount answered but sent no stream" >&2; exit 1; }
+done
 echo "stack up (listeners :$LISTENERS_PORT, feed :$FEED_PORT, desk :$SRT_PORT/udp)"
 
 t0=$(now)
@@ -144,8 +151,13 @@ else
 fi
 sleep 2
 log "a late listener joins the public mount (its first seconds are the mount's burst: the keyed items)"
-curl -s -N --max-time 6 -o "$run/cap/late.opus" "$base/programme.opus" || true
-sleep 1
+# In the background, and longer than the 7 s the show goes on for here: the stream reaches it in real
+# time and in pages of about 1 s, so on a busy host a 6 s capture once came up one page short (3.84 s,
+# 1.21 s of slate where over 2 are needed; 2026-11-29). 12 s give the slate check seconds to spare
+# and the leak check below more of the keyed show to read.
+curl -s -N --max-time 12 -o "$run/cap/late.opus" "$base/programme.opus" &
+caps+=($!)
+sleep 7
 log "the keyed live show ends: automation, then the window closes"
 say playout "programme.mode auto" >/dev/null; sleep 0.5; say playout "keyed.window off" >/dev/null
 # The mounts run about 13 s behind (icecast.server's 12 s burst and the feed's cushion): wait

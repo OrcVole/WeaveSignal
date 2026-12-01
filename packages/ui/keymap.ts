@@ -83,6 +83,11 @@ export type Action =
   | { type: 'cart-key'; slot: number }
   | { type: 'cart-cue'; slot: number }
   | { type: 'cart-stop-last' }
+  /** The playlist on the desk (1.4; ADR-0304): `F8` plays its NEXT row, `F9` fades the row it
+   *  started, `⇧F8` cues the NEXT row or takes it out of the cue. On every tab. */
+  | { type: 'playlist-next' }
+  | { type: 'playlist-stop' }
+  | { type: 'playlist-cue' }
   | { type: 'fade-all' }
   | { type: 'cart-move'; dx: number; dy: number }
   | { type: 'cart-enter' }
@@ -315,6 +320,11 @@ export class KeyEngine {
       const n = Number(f[1]);
       return handled(n === 7 ? { type: 'picture' } : { type: 'cart', n });
     }
+    // F8, F9 and ⇧F8: the playlist on the desk, on every tab (ADR-0304). One press, as a cart's
+    // key is: Next needs no confirming, and Stop is the cart's key again. F10 to F12 stay free
+    // (desktops and browsers use them); ⇧F9 is nothing.
+    if (k.code === 'F8') return handled({ type: k.shift ? 'playlist-cue' : 'playlist-next' });
+    if (k.code === 'F9' && !k.shift) return handled({ type: 'playlist-stop' });
     if (k.code === 'Delete' && !k.shift) return this.twoPress('dump', k, now, { type: 'dump' });
 
     // ---- the tab layer ----

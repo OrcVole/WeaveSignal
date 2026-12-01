@@ -17,8 +17,9 @@
 //   live desk with people standing by, and the invitation's choice of studio. Each is shot at
 //   1,440 × 900 and 2,560 × 1,440 in Dark, Light and Night.
 //
-// The event stream in a fixture is a body that never ends, as the station's is: a fulfilled
-// route would close it, and the page would be shot while it reconnects.
+// The event stream in a fixture is a body that never ends, as the station's is (with its
+// keep-alive comments): a fulfilled route would close it, and the page would be shot while it
+// reconnects.
 
 import { join } from 'node:path';
 
@@ -59,7 +60,22 @@ function rundown(start) {
 function installFixture(fx) {
   const real = window.fetch.bind(window);
   const enc = new TextEncoder();
-  const stream = (obj) => new Response(new ReadableStream({ start: (c) => c.enqueue(enc.encode(`event: state\ndata: ${JSON.stringify(obj)}\n\n`)) }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  // With the station's keep-alive comment every 10 seconds: from 1.4 the app closes a stream
+  // that says nothing for 25 seconds, and a fixture that sent its one view and then nothing
+  // would be shot while it reconnects.
+  const stream = (obj) =>
+    new Response(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(enc.encode(`event: state\ndata: ${JSON.stringify(obj)}\n\n`));
+          this.keep = setInterval(() => c.enqueue(enc.encode(':\n\n')), 10_000);
+        },
+        cancel() {
+          clearInterval(this.keep);
+        },
+      }),
+      { status: 200, headers: { 'content-type': 'text/event-stream' } },
+    );
   const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json' } });
   window.__sent = [];
   window.fetch = async (input, init) => {

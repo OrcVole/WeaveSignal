@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: 2026 The WeaveSignal contributors
 #
 # Keyed shows end to end (1.3.2, PLAN 19b): the real playout/weavesignal.liq (its processing
-# chain on) and playout/listeners.liq in Liquidsoap 2.5.0-rc1, a stand-in desk (660 Hz, or
+# chain on) and playout/listeners.liq in Liquidsoap 2.5.0-rc2, a stand-in desk (660 Hz, or
 # 1000 Hz while run/desk-keyed exists: the keyed show), a throwaway PostgreSQL 18 and the control
 # plane (a release build), which crates/control/tests/keyed_stack.rs drives as staff and
 # listeners would: a show set to `key`, a one-minute episode, a key redeemed, a public listener
@@ -29,6 +29,10 @@
 # after the edge's check, which needs the first test's token within its time. ONLY=hls runs only
 # that (no sound test, no edge check); it takes about two minutes.
 #
+# Then (1.4) crates/control/tests/keyed_change_stack.rs, with a control plane of its own: three
+# keyed shows one after another, each with its own tone and key; no holder may hear another
+# show. ONLY=change runs only that.
+#
 # Ports below 32768: 26410 control, 26412 listeners (and 26413), 26415 feed, 26414/udp desk,
 # 26433 PostgreSQL, 26490 the edge. Run it inside the stack lock:
 #   flock ~/Code/WeaveSignal/tools/1.1.1/stack.lock tests/keyed/run-stack.sh
@@ -43,7 +47,7 @@ FEED_PORT=${FEED_PORT:-26415}
 SRT_PORT=${SRT_PORT:-26414}
 PG_PORT=${PG_PORT:-26433}
 EDGE_PORT=${EDGE_PORT:-26490}
-LIQ_IMAGE=${LIQ_IMAGE:-docker.io/savonet/liquidsoap:v2.5.0-rc1}
+LIQ_IMAGE=${LIQ_IMAGE:-localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3}
 PG_IMAGE=${PG_IMAGE:-docker.io/library/postgres:18}
 EDGE_IMAGE=${EDGE_IMAGE:-}
 NEGATIVE=${NEGATIVE:-0}
@@ -76,12 +80,18 @@ cat > "$run/playout.json" <<JSON
   "keyed": { "enabled": true, "window_file": "/sock/keyed-window", "lead_s": 0.2, "hold_s": 0.2 }
 }
 JSON
-# The stand-in desk, the SRT listener as the desk is: 660 Hz, or 1000 Hz (the keyed show) while
-# run/desk-keyed exists. Both at the same level, so the processing chain treats them alike.
+# The stand-in desk, the SRT listener as the desk is: 660 Hz, or a keyed show's tone while its file
+# exists: 1000 Hz (run/desk-keyed), 1300 Hz (run/desk-keyed-b) or 1600 Hz (run/desk-keyed-c; the
+# last two for keyed_change_stack.rs, 1.4). All at the same level, so the processing chain treats
+# them alike.
 cat > "$run/desk.liq" <<LIQ
-keyed = {file.exists("/r/desk-keyed")}
-s = add(normalize=false, [amplify({if keyed() then 0. else 0.3 end}, sine(660.)),
-                          amplify({if keyed() then 0.3 else 0. end}, sine(1000.))])
+a = {file.exists("/r/desk-keyed")}
+b = {file.exists("/r/desk-keyed-b")}
+c = {file.exists("/r/desk-keyed-c")}
+s = add(normalize=false, [amplify({if a() or b() or c() then 0. else 0.3 end}, sine(660.)),
+                          amplify({if a() then 0.3 else 0. end}, sine(1000.)),
+                          amplify({if b() then 0.3 else 0. end}, sine(1300.)),
+                          amplify({if c() then 0.3 else 0. end}, sine(1600.))])
 output.srt(mode="listener", bind_address="127.0.0.1", port=$SRT_PORT,
   %ffmpeg(format="mpegts", %audio(codec="mp2", b="256k", ac=2, ar=48000)), s)
 LIQ
@@ -123,7 +133,7 @@ done
 echo "stack up: listener process :$LISTENERS_PORT (feed :$FEED_PORT), PostgreSQL :$PG_PORT, desk SRT :$SRT_PORT"
 
 status=0
-[ "${ONLY:-}" = hls ] || env "${browser_env[@]}" \
+[ "${ONLY:-}" = hls ] || [ "${ONLY:-}" = change ] || env "${browser_env[@]}" \
 WEAVESIGNAL_KEYED_STACK=1 \
 WEAVESIGNAL_KEYED_NEGATIVE="$NEGATIVE" \
 WEAVESIGNAL_CONTROL_BIN="$root/target/release/weavesignal-control" \
@@ -170,7 +180,7 @@ last=${token: -1}; at=${b64%%"$last"*}; at=${#at}
 respelt="${token:0:${#token}-1}${b64:$(( (at & ~15) | ((at & 15) ^ 1) )):1}"
 check "the signature's last character respelt in its unused bits passes the edge" "$(code "/hls/k/$show/$respelt/audio.m3u8")" 502
 }
-if [ "${ONLY:-}" = hls ]; then
+if [ "${ONLY:-}" = hls ] || [ "${ONLY:-}" = change ]; then
   :
 elif [ -z "$EDGE_IMAGE" ]; then
   echo "EDGE_IMAGE not set: the edge's check of the real token was not tried"
@@ -180,11 +190,27 @@ fi
 
 # ---- The public picture after a desk that started inside a keyed window (1.3.4) ----
 # After the edge's check, which needs the main test's token still within its time.
-env WEAVESIGNAL_KEYED_STACK=1 \
+[ "${ONLY:-}" = change ] || env WEAVESIGNAL_KEYED_STACK=1 \
 WEAVESIGNAL_CONTROL_BIN="$root/target/release/weavesignal-control" \
 WEAVESIGNAL_TEST_DATABASE_URL="postgres://postgres:test-only@127.0.0.1:$PG_PORT/weavesignal" \
 WEAVESIGNAL_KEYED_RUN="$run" \
 WEAVESIGNAL_KEYED_CONTROL_PORT="$CONTROL_PORT" \
 WEAVESIGNAL_KEYED_LISTENERS_PORT="$LISTENERS_PORT" \
   nice -n 19 cargo test -p weavesignal-control --test keyed_hls_stack -- --ignored --nocapture --test-threads=1 || fail=1
+
+# ---- Keyed shows one after another (1.4): no holder hears another show ----
+# A, then B six seconds after A ends (windows apart: until 1.4 the keyed feed was not silenced
+# between them, and A's holders heard B), then C right after B (windows touching: silenced across the change); a holder of each
+# joins early and one late; none may hear another keyed show's tone. About four and a half minutes.
+# Last, as it outlasts the main test's token, which the edge's check needs.
+if [ -z "${ONLY:-}" ] || [ "${ONLY:-}" = change ]; then
+  env WEAVESIGNAL_KEYED_STACK=1 \
+  WEAVESIGNAL_CONTROL_BIN="$root/target/release/weavesignal-control" \
+  WEAVESIGNAL_TEST_DATABASE_URL="postgres://postgres:test-only@127.0.0.1:$PG_PORT/weavesignal" \
+  WEAVESIGNAL_KEYED_RUN="$run" \
+  WEAVESIGNAL_KEYED_CONTROL_PORT="$CONTROL_PORT" \
+  WEAVESIGNAL_KEYED_LISTENERS_PORT="$LISTENERS_PORT" \
+    nice -n 19 cargo test -p weavesignal-control --test keyed_change_stack -- --ignored --nocapture --test-threads=1 || fail=1
+fi
+
 exit "$fail"

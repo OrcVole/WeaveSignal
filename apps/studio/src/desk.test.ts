@@ -125,7 +125,8 @@ function tile(body: string, slot: number): string {
 describe('desk B', () => {
   it('draws every registered desk panel under its name, and only registered names', () => {
     // At Full, the studio of 1.0.1: everything but the two panels that belong to a lower step.
-    const lower = ['desk.step-note', 'desk.next', 'desk.callers'];
+    // And but `desk.playlist` (1.4), drawn only while a playlist is on the desk (playlist.test.ts).
+    const lower = ['desk.step-note', 'desk.next', 'desk.callers', 'desk.playlist'];
     studio.view = view(true);
     const { body } = render(DeskB);
     for (const name of lower) expect(body.includes(`data-panel="${name}"`), name).toBe(false);
@@ -407,7 +408,10 @@ describe('the cart wall', () => {
     studio.note = { id: 1, tone: 'good', title: 'Cart added', message: '“Woof” is on Q.', until: NOW + 5_000 };
     const { body } = render(CartWall);
     expect(body).toMatch(/data-panel="carts\.toast"[^>]*role="status"[^>]*>[\s\S]*?<b data-panel-title="">Cart added\.<\/b> “Woof” is on Q\./);
-    for (const p of CARTS) expect(body.includes(`data-panel="${p.name}"`), p.name).toBe(true);
+    // The playlist's three panels (1.4) are drawn only at a station with playlists, the column
+    // only while one is on the desk (playlist.test.ts).
+    for (const p of CARTS.filter((p) => !p.name.startsWith('carts.playlist'))) expect(body.includes(`data-panel="${p.name}"`), p.name).toBe(true);
+    for (const p of CARTS.filter((p) => p.name.startsWith('carts.playlist'))) expect(body.includes(`data-panel="${p.name}"`), p.name).toBe(false);
     for (const m of body.matchAll(/data-panel="([^"]+)"/g)) expect(() => panel(m[1])).not.toThrow();
     const keys = [...body.matchAll(/data-cart-slot="(\d+)"[^>]*>(?:<!--[^>]*-->)*<span class="top"><kbd>([^<]+)<\/kbd>/g)].map((m) => m[2]);
     expect(keys).toEqual('123456QWERTYASDFGHZXCVBN'.split(''));

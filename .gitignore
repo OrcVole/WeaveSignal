@@ -25,6 +25,7 @@ spike/talkshow/voices/
 /tests/chat/run/
 /tests/playout/run/
 /tests/playout/run-watchdog/
+/tests/playout/run-hold/
 # Packages built by `just package-desktop`
 /dist/
 /tests/install/run/
@@ -52,3 +53,4 @@ __pycache__/
 /tests/keyed/last-*.log
 /tests/keyed/run-stack/
 /tests/keyed/run-slate/
+tests/playout/stall-run/

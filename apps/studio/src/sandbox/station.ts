@@ -13,6 +13,7 @@
 
 import type { CartCommand, Caller, ChatCommand, DeskCommand, DeskPerson, EndPassCommand, Invite, Notice, ScreenerCommand, ShowStep, Source, StepChanged, StepView, View } from '../lib/api.ts';
 import { STEPS, STEP_WORD, atLeast } from '../lib/steps.ts';
+import { PlaylistRefusal, SandboxPlaylists } from './playlists.ts';
 import type { Bank, Cart, Catalogue, Sounding } from '../../../../packages/ui/carts.ts';
 import type { StationMode } from '../../../../packages/ui/states.ts';
 import type { Beat, Line, Speaking } from './lines.ts';
@@ -125,6 +126,8 @@ export class Station {
   sounding: Sounding[] = [];
   cartSeq = 0;
   playNo = 0;
+  /** The playlists (1.4): the lists, which is on the desk, and the row it plays. */
+  playlists: SandboxPlaylists;
   /** Accounts banned before, by identity (the station's setting). */
   bans: Record<string, { date: string; reason: string }>;
   /** When each person whose link dropped left the room, by identity. */
@@ -174,6 +177,18 @@ export class Station {
     this.started = now;
     this.playoutSince = now - 3_600_000;
     this.catalogue = catalogue;
+    // The playlists borrow the cart players: a row is a cart, fired and faded as its key does.
+    this.playlists = new SandboxPlaylists({
+      catalogue,
+      show: slugOf(scenario.show),
+      by: scenario.you.name,
+      sounding: () => this.sounding,
+      fire: (cart, cue, at) => {
+        this.fire(cart, cue, at);
+        return this.sounding[this.sounding.length - 1];
+      },
+      stop: (s, at) => this.stopCart(s, at),
+    });
     this.mode = scenario.mode ?? 'live';
     this.step = scenario.step;
     this.bans = { ...(scenario.bans ?? {}) };
@@ -279,6 +294,8 @@ export class Station {
     }
     const before = this.sounding.length;
     this.sounding = this.sounding.filter((s) => s.ends_ms === null || s.ends_ms > now);
+    // A playlist that plays through starts its next row when one has run out (1.4).
+    this.playlists.follow(now);
     if (this.sounding.length !== before) this.version++;
     // Someone whose link dropped leaves the desk's list after its grace; their place in the
     // queue is held for longer.
@@ -705,6 +722,19 @@ export class Station {
       case 'clear_cue':
         for (const s of live.filter((x) => x.cue)) this.stopCart(s, now);
         break;
+      // The playlist on the desk (1.4): F8, F9 and ⇧F8.
+      case 'playlist_next':
+      case 'playlist_stop':
+      case 'playlist_cue':
+        try {
+          if (c.op === 'playlist_next') this.playlists.next(c.expect ?? null, now);
+          else if (c.op === 'playlist_stop') this.playlists.stop(now);
+          else this.playlists.cue(now);
+        } catch (e) {
+          if (e instanceof PlaylistRefusal) throw new Refusal(e.status, e.message);
+          throw e;
+        }
+        break;
     }
     this.version++;
   }
@@ -739,6 +769,8 @@ export class Station {
   }
 
   private stopCart(s: Sounding, now: number, fadeMs = 300): void {
+    // A playlist's row stopped by anything ends as stopped: nothing follows it.
+    this.playlists.stoppedBy(s.play);
     s.stopping = true;
     s.ends_ms = now + fadeMs;
     s.seq = ++this.cartSeq;
@@ -901,6 +933,7 @@ export class Station {
       // The sandbox has no chat service, so nothing is counted.
       chat: { ...this.modes, influx: !!this.beforeInflux, influx_since_ms: this.influxSince, held: null, open_reports: null },
       notices: [...this.notices],
+      playlist: this.playlists.view(now),
       carts: { version: this.catalogue.version, desk: true, desk_error: null, sounding: this.sounding.map((s) => ({ ...s })), ducked, mic_open: cartsMicOpen, missing: [], importing: null },
       listener_delay: this.listenerDelay(),
       default_fallback: false,

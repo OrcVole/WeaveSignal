@@ -223,6 +223,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     let mut doc = Root::openapi();
     for part in [
         crate::app::Api::openapi(),
+        crate::playlists::Api::openapi(),
         crate::onair_api::Api::openapi(),
         crate::retention::Api::openapi(),
         crate::staff::Api::openapi(),

@@ -22,9 +22,17 @@ sidebar:
 
 ## The images
 
-The bundle runs the published server image, `forgejo.weavesignal.top/weavesignal/weavesignal-server:1.3.4`, which holds the desk, the control plane, the chat and the public pages.
-Liquidsoap 2.5.0-rc1, LiveKit 1.13.10 and PostgreSQL 18 come from their upstream images.
+The bundle runs the published server image, `forgejo.weavesignal.top/weavesignal/weavesignal-server:1.4.0`, which holds the desk, the control plane, the chat and the public pages.
+Playout and the listener process run `forgejo.weavesignal.top/weavesignal/weavesignal-liquidsoap:1.4.0`: Liquidsoap 2.5.0-rc2 built by the project from its source, without fdk-aac or any other part that is not free software (see `NOTICES.md`, "Liquidsoap and FFmpeg"; until 1.3.4 the bundle ran upstream's `savonet/liquidsoap`, which carries them). That image is amd64 only.
+LiveKit 1.13.10 and PostgreSQL 18 come from their upstream images.
 Compose pulls them all on the first `up`.
+
+To run a Liquidsoap built on your own machine instead (about 30 to 40 minutes the first time), build it and name it in `.env`:
+
+```sh
+podman build -t localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3 deploy/images/liquidsoap
+echo 'LIQUIDSOAP_IMAGE=localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3' >> deploy/compose/.env
+```
 
 To run an image built from the repository instead, from its root:
 

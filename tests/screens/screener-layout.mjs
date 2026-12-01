@@ -75,7 +75,11 @@ const server = createServer((req, res) => {
   if (/^\/(api\/|health)/.test(path)) {
     if (path === '/api/v1/studio/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
-      return void res.write(`data: ${JSON.stringify(st.studioView())}\n\n`);
+      res.write(`data: ${JSON.stringify(st.studioView())}\n\n`);
+      // The station's keep-alive comment: from 1.4 the app closes a stream that says nothing
+      // for 25 seconds, and this one sends its view once.
+      const keep = setInterval(() => res.write(':\n\n'), 10_000);
+      return void req.on('close', () => clearInterval(keep));
     }
     if (path.startsWith('/api/v1/carts') || path.startsWith('/api/v1/chat')) return void res.writeHead(503, { 'content-type': 'application/json' }).end('{"error":"not in the stand-in"}');
     const chunks = [];

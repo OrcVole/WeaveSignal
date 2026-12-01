@@ -439,7 +439,7 @@
       {/if}
     </Field>
 
-    <Field label="Kind" marker={frozen ? 'frozen' : draft.kind !== undefined || kind === 'prerecorded' ? 'set' : 'own'} hint="Live goes out as it happens; pre-recorded plays from a recording. Studios wait for a station that has several (ADR-0188).">
+    <Field label="Kind" marker={frozen ? 'frozen' : draft.kind !== undefined || kind === 'prerecorded' ? 'set' : 'own'} hint="Live goes out as it happens. Pre-recorded only labels the episode on the schedule: the station plays no recording for it yet.">
       {#if frozen}
         {kind === 'prerecorded' ? 'Pre-recorded' : 'Live'}
       {:else}

@@ -22,28 +22,35 @@
     keptWords,
     kept as loadKept,
     readAttachments,
+    readFile,
     readUploads,
+    resetSwitch,
     setAttachments,
     setEvidenceViewer,
     setUploads,
     uploadsWords,
     viewerWords,
+    type FileSettings,
     type Kept,
     type KeptPicture,
     type UploadsView,
   } from '../lib/chatPictures.ts';
+  import { backToFile, onOff, switchBack } from '../lib/fileValue.ts';
 
   let {
     initial = null,
     initialAttachments = null,
     initialKept = null,
     initialStaff = null,
+    initialFile = null,
     admin = true,
   }: {
     initial?: UploadsView | null;
     initialAttachments?: UploadsView | null;
     initialKept?: Kept | null;
     initialStaff?: StaffAccount[] | null;
+    /** The installation's values (1.4); null until read, and from an older chat. */
+    initialFile?: FileSettings | null;
     admin?: boolean;
   } = $props();
 
@@ -52,6 +59,10 @@
   let files = $state<UploadsView | null>(seed.attachments ?? (seed.initial ? { on: false, chosen: false } : null));
   let list = $state<Kept | null>(seed.kept);
   let staff = $state<StaffAccount[]>(seed.staff ?? []);
+  /** The installation's values, for the way back beside a switch that differs (1.4, ADR-0298). */
+  let file = $state<FileSettings | null>(untrack(() => initialFile));
+  const uploadsBack = $derived(view && file ? switchBack(view.on, file.avatar_uploads) : null);
+  const filesBack = $derived(files && file ? switchBack(files.on, file.attachments) : null);
   let loadError = $state('');
   let error = $state('');
   let busy = $state(false);
@@ -80,6 +91,14 @@
     } catch (e) {
       loadError = placeError(e, []).message;
     }
+    // The installation's values are an admin's to read; without them nothing is offered back.
+    if (admin) {
+      try {
+        file = await readFile();
+      } catch {
+        file = null;
+      }
+    }
     // The people to choose from need the station's database (a station with no staff accounts
     // has the station key only): without them the picker is left out, not the whole panel.
     if (admin) {
@@ -100,6 +119,22 @@
     error = '';
     try {
       view = await setUploads(on);
+    } catch (e) {
+      error = placeError(e, []).message;
+    } finally {
+      busy = false;
+    }
+  }
+
+  /** Put a switch back to the install setting, which then decides again. */
+  async function back(field: 'avatar_uploads' | 'attachments') {
+    if (busy || !file) return;
+    busy = true;
+    error = '';
+    try {
+      const v = await resetSwitch(field, field === 'avatar_uploads' ? file.avatar_uploads : file.attachments);
+      if (field === 'avatar_uploads') view = v;
+      else files = v;
     } catch (e) {
       error = placeError(e, []).message;
     } finally {
@@ -225,6 +260,9 @@
         <span class="hint" data-chat="uploads-words">{uploadsWords(view)}</span>
       </span>
     </label>
+    {#if admin && uploadsBack !== null}
+      <button type="button" class="btn sm back" data-chat="uploads-back" disabled={busy} onclick={() => back('avatar_uploads')}>{backToFile(onOff(uploadsBack))}</button>
+    {/if}
     {#if !admin}<p class="small">Ask your station’s admin to change this.</p>{/if}
     <p class="small">
       Turning it off stops new uploads at once, on every open page. The avatars that come with the station stay available.
@@ -245,13 +283,16 @@
           <span class="hint" data-chat="attachments-words">{attachmentsWords(files)}</span>
         </span>
       </label>
+      {#if admin && filesBack !== null}
+        <button type="button" class="btn sm back" data-chat="attachments-back" disabled={busy} onclick={() => back('attachments')}>{backToFile(onOff(filesBack))}</button>
+      {/if}
       <p class="small attach-note" role="note">
         Pictures (PNG, JPEG, WebP) are rewritten at a size that keeps text legible, with nothing but their pixels. Documents (PDF,
         OpenDocument text and spreadsheet, Markdown, plain text) are passed on as they arrived and only ever offered as a download: a PDF
         or an OpenDocument file can carry macros or scripts, and the station does not scan them. <strong
           >Your staff and moderators will see every picture and document before anyone else does.</strong
         >
-        Before turning this on, add a line to your risk assessment. The install setting is <code>CHAT_ATTACHMENTS</code>, off.
+        Before turning this on, add a line to your risk assessment. The install setting is <code>CHAT_ATTACHMENTS</code>{#if file}, {onOff(file.attachments)} on this station{:else}, off unless the station's file sets it{/if}.
       </p>
     {/if}
 
@@ -346,6 +387,9 @@
 </section>
 
 <style>
+  .btn.back {
+    justify-self: start;
+  }
   .panel {
     background: var(--surface);
     border: 1px solid var(--hairline);

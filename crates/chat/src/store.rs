@@ -6,7 +6,6 @@
 //! with `to_timestamp`.
 
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 use weavesignal_model::StationId;
@@ -18,9 +17,10 @@ use crate::rules::{Kind, MessageKind, Restriction, Standing};
 pub type Db = PgPool;
 
 /// SHA-256, for session tokens (long and random, so no key is needed). Email addresses and
-/// sign-in codes go through [`EmailKey`] instead (ADR-0125).
+/// sign-in codes go through [`EmailKey`] instead (ADR-0125). The model's function, so the control
+/// plane, which finds a caller's chat ban by their session (ADR-0304), hashes exactly as here.
 pub fn hash(text: &str) -> Vec<u8> {
-    Sha256::digest(text.as_bytes()).to_vec()
+    weavesignal_model::chat::session_hash(text)
 }
 
 /// What `chat_account.email_hash_version` holds for a hash made under the station's key.
@@ -1225,6 +1225,32 @@ pub async fn save_settings(db: &Db, st: StationId, s: &StationSettings) -> sqlx:
     )
     .bind(st.as_uuid())
     .bind(serde_json::to_value(s).unwrap_or_default())
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Write the station's blocked words and nothing else of its settings (the studio's editor,
+/// 1.4): only the `blocked_words` key of the stored document is replaced, so no other setting
+/// can be changed by this write, whatever the caller holds in memory.
+///
+/// A station whose settings were never saved has no row: its settings are the install's
+/// defaults (`chat.toml`). `whole` is then written as the row, so those defaults are kept with
+/// the words; a row holding the words alone would lose them at the next start.
+pub async fn save_blocked_words(
+    db: &Db,
+    st: StationId,
+    whole: &StationSettings,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO chat_settings (station_id, settings) VALUES ($1, $2)
+         ON CONFLICT (station_id) DO UPDATE
+         SET settings = jsonb_set(chat_settings.settings, '{blocked_words}', $3::jsonb, true),
+             updated_at = now()",
+    )
+    .bind(st.as_uuid())
+    .bind(serde_json::to_value(whole).unwrap_or_default())
+    .bind(serde_json::to_value(&whole.blocked_words).unwrap_or_default())
     .execute(db)
     .await?;
     Ok(())

@@ -2,6 +2,155 @@
 <!-- SPDX-FileCopyrightText: 2026 The WeaveSignal contributors -->
 # Changelog
 
+## 1.4.0 (2026-12-01)
+
+- **Playlists for DJs.** A playlist is a running order of the carts on your wall. Make one with
+  **Playlist…** on the Carts tab, put it on the desk, and press **F8** for each track, from any tab; **F9**
+  stops the track and **Shift+F8** plays the next one in your headphones only. The list sits beside the cart
+  wall, and two lines on the Desk say what is playing and what is next. The station and each show can keep
+  several lists. In the rehearsal studio the same keys play the list your show would play on air, to the
+  rehearsal only, and the live list does not move. If you do not play music this way, nothing changes: there is one new button on the
+  Carts tab.
+- **A playlist can play on by itself.** Choose *Play the next one* at the top of the list and the next track
+  starts when one runs out, after a short gap. It stops by itself at the end of your show's time, when the air
+  goes to automation and after any fault, and then says HELD with the reason; **F8** carries on. Someone on air
+  with no show in the schedule has no playing on.
+- **The audio engine is newer, and the project now builds it itself, with no non-free parts.** From 1.0.0 to
+  1.3.4 the Cloudron image carried the Liquidsoap package its authors publish. That package contains a copy of
+  FFmpeg built with fdk-aac and other options that FFmpeg itself marks "nonfree and unredistributable".
+  WeaveSignal never used it to encode AAC, but it was in the image, and our notices wrongly said fdk-aac was
+  not used anywhere. Compose and Quadlets stations pulled the authors' own image, built the same way. 1.4.0
+  builds Liquidsoap 2.5.0-rc2 from its source against Ubuntu's FFmpeg, leaves fdk-aac out, checks every build
+  for it, and runs that build on all three ways of installing. The build carries two fixes: one Liquidsoap's
+  developers made after that version, and one of the project's own, which keeps each stream about 12 seconds in
+  hand as before. Nothing to do beyond the update. `NOTICES.md` says where the source is.
+- **For about 10 seconds after a stream starts or restarts, a new listener hears nothing yet.** Their player is
+  connected and waits, then plays. 1.3.4 turned them away for that time. A start, a restart, and each keyed
+  show's end for the keyed streams.
+
+### Also new or changed
+
+- **A chat ban now warns the screener.** If someone banned in the station's chat calls from the player page
+  while signed in to the chat, the screener sees them marked BANNED BEFORE, with the day and the reason. It is a
+  warning only: the call goes through, and the caller is not told. Callers who are not signed in are not
+  checked, and time-outs and lifted bans do not show. The call-in form says that signed-in calls are checked.
+- **Blocked words in the chat can be edited in the studio.** Settings has a new panel for an admin, a producer
+  or a presenter: one word or phrase on each line. A message with one is held for a moderator. If your station
+  has no such list, there is nothing to do.
+- **A blocked word with punctuation in it now works.** An entry such as `half-wit` or `o'neill` matched nothing
+  before; it now holds any message with that run of text in it, so `half-wit` also holds *half-witted*. The
+  punctuation must be the same character the person types: add `o'neill` and `o’neill` if both are typed. An
+  entry of punctuation alone is refused, and one already in the list holds nothing.
+- **Settings back to the station's file.** A time zone, the phone line's consent words or voice, or a chat
+  switch changed in the studio now has a button that puts the settings file's value back. Admins only. The time
+  zone button warns that every show slot moves, as any zone change does.
+- **Pulling from an SRT source with a passphrase.** Paste the partner's address with its `passphrase=` as they
+  send it. The station takes the passphrase out of the address, keeps it sealed and never shows it again. If you
+  change the token key, set such pulls up again. A wrong passphrase shows only in the station's log. An `&` in
+  a passphrase is written `%26` in the address.
+- **A warning when a keyed show runs over.** The desk counts down the last two minutes of a keyed show's slot,
+  and warns if the slot ends while someone is still on air. When another show's slot starts as the keyed one
+  ends, there is no warning after the end, because the person on air is taken to be the next presenter.
+- **A public station on Compose or Quadlets can renew its calling certificate by itself.** For stations set up
+  with `weavesignal.sh --public` or Quadlets; others can ignore it. Before, unless someone restarted the live
+  room's server, the old certificate expired there and guests who can only connect through TURN over TLS could
+  not join. It is off until you turn it on: add the daily line the install prints (Compose), or enable
+  `weavesignal-turn-renew.timer` (Quadlets). It restarts that one server, only when there is a new certificate,
+  nobody is in a room and no show is on air.
+- **Clearer words.** The episode editor now says that marking an episode **Pre-recorded** does not play anything
+  yet, and two messages no longer send you to a screen that does not exist.
+- **A new setting, `DESK_BUFFER_S`**, is playout's cushion of the desk's sound: half a second, or one second on
+  Cloudron. If a very busy server holds playout up for longer than that, listeners hear a moment of silence and
+  the desk stays on the air. Most stations can ignore it.
+- **Every image is rebuilt with newer system packages** (of 2026-11-30; each image lists them under
+  `/usr/share/weavesignal/`), so the first download of 1.4.0 is large.
+
+### Fixed
+
+- **The newer engine can no longer lose a stream while setting it up.** Liquidsoap 2.5.0-rc2 can fail to set a
+  stream up, at a start, a restart or when a keyed show ends, and then every stream could stay silent. The fix
+  its developers made is in our build: 9,000 stream set-ups and 180 starts ran without a failure (without it,
+  failures came within minutes). 1.3.3 and 1.3.4 list a stall after a keyed show's end as a known limit; the
+  engine they ran is a different one, and we have not counted enough show ends to say that limit is gone.
+- **Keyed shows: a key holder could hear the start of the next keyed show.** When a keyed show began within about
+  14 seconds of the last one's end, people with a key for the first show could hear its first seconds. The keyed
+  stream is now silent until they have been disconnected, so the next show's key holders miss its first seconds.
+  Stations with keyed shows close together; nothing to do.
+- **Old keyed pictures are no longer served.** With video on, if the picture stopped being written while the desk
+  kept running, a keyed show's last picture files could in time be fetched without a key (found by reading the
+  code; not seen happening). A picture file or playlist written more than 12 hours ago is now served to nobody.
+  Stations with video and keyed shows; nothing to do.
+- **The studio app notices a network that has gone quiet.** If Wi-Fi dropped silently or a VPN stopped passing
+  traffic, the top bar could say **Connected** for minutes over a desk that had stopped changing. It now says
+  *Control plane not connected* within 25 seconds, with the reason, and reconnects by itself.
+- **The top bar and the Connecting panel no longer contradict each other.** **Connected** now means the station
+  has answered, and while the app retries it says *not connected* steadily.
+- **The Carts tab's foot is whole again.** Since 1.3.2 the line of key hints under the cart wall could be drawn
+  one hint under another, squeezing the carts above it, badly in a small window.
+- **A key that works on every tab now says what it did** on the Schedule, Keys and Settings tabs too.
+
+### Upgrading from 1.3.4
+
+- **Back up first: going back needs that backup.** 1.4.0 changes the database. Once 1.4.0 has started, 1.3.4
+  refuses to start on that database.
+- No port changes.
+- **Cloudron:** nothing to set.
+- **Compose and `weavesignal.sh`:** from the 1.4.0 checkout, run it again with the 1.4.0 image. It also pulls
+  the new engine image, `weavesignal-liquidsoap` (for amd64 computers, as the other images are). If you set
+  `LIQUIDSOAP_IMAGE` in your settings file, your image is used instead.
+- **Quadlets:** stop the station (`systemctl --user stop weavesignal.target`). From the 1.4.0 checkout set the
+  new image in your settings file: `deploy/compose/weavesignal.sh --no-start --env-file <your settings file>
+  --image forgejo.weavesignal.top/weavesignal/weavesignal-server:1.4.0`. Then generate the units again, as for
+  every release, copy them, run `systemctl --user daemon-reload` and `systemctl --user start
+  weavesignal.target`.
+- **The studio app:** update it (it offers the update itself). A station older than 1.4.0 shows no Playlist…
+  button.
+- **For integrations:** playlists have new routes (`/api/v1/playlists`), three new cart commands
+  (`playlist_next`, `playlist_stop`, `playlist_cue`) and a `playlist` part in the studio view; `carts:read`
+  reads lists, `carts:write` changes the station's, `carts:fire` works the list on the desk. Tracks played from a
+  list are carts: they are in the per-play log and its CSV, not in the SoundExchange report.
+- **If a script of yours sends the chat's settings:** leaving `blocked_words` out now keeps the stored list
+  (before, it emptied it). To empty it, send `"blocked_words": []`.
+
+### Known limits of 1.4.0
+
+- **A hold-up of about five seconds or more on a busy server still takes a live desk off the air** for a moment,
+  as in 1.3.4. After such a hold-up listeners can stay up to about five seconds further behind.
+- In a week that runs across two months, the Schedule's colour legend can drop to a second line in a window 1,440
+  wide, as in 1.3.4.
+- **The listener process's memory grows, and the cause is not known.** In 1.3.4's 4-hour test it grew from 227 to
+  306 MiB. If your station runs short of memory, restart it, and please report it.
+- **On stations with keyed shows, a keyed show's end may still stall every stream for up to about half a minute**,
+  as 1.3.3 and 1.3.4 could. A fault of this kind in the newer engine is fixed in our build; we have not counted
+  enough show ends to say the old one is gone (150 in our latest test, none stalled). The watchdog restarts the listener process if a stream stays stuck.
+- **The stream watchdog has met the real fault only once.** After a restart or an update, and from time to time,
+  open each of your stream addresses; if one does not answer and does not come back, restart the station.
+- **A watchdog restart disconnects every listener on every address**, edges' relays included. A radio app or smart
+  speaker may not reconnect by itself (not tried). A stop or an update during such a restart takes longer.
+- **On Compose and Quadlets a restart that hangs is not ended for you:** restart the listener container by hand.
+- **A playlist has a short silence between tracks**, about a quarter of a second at most in our test.
+- **The playlist's keys act on the live desk from every tab except the rehearsal desk.** During a rehearsal, press
+  them on the rehearsal desk.
+- **No warning when a keyed show runs on into another show's slot.**
+- **After the daily certificate renewal restarts the live room (Compose and Quadlets, if you turn it on), we have
+  not tried whether a desk or phone line reconnects by itself.** Look at the studio after the first time.
+- **Old picture files of keyed shows are judged by when they were last written.** If something resets that time,
+  for example copying files by hand into the picture folder while the desk is running, an old file is judged as new.
+  In the usual installs the desk empties that folder each time its video starts.
+- **Several faults together can still leave a keyed show's picture files open:** the database failing to record the
+  show's start, then a restart of the station, then that episode being removed or the show made public, while the
+  picture is no longer being written. The last 12 hours of that show's files could then be fetched without a key.
+  After such a database fault, restart the desk.
+- **A short blocked entry with punctuation matches inside longer words** (such as `'s` or `con.`), so it can fill
+  the moderators' queue. Use longer entries.
+- **A database fault can make a playlist play a track twice.** Check the list after such a fault.
+- **Windows: the uninstaller of 1.3.3 and older still leaves the saved sign-ins**, also when a newer installer runs
+  it. Update the studio app first, or remove them by hand as the install page says.
+- **Key holders hear a keyed show about 13 seconds after playout plays it**, and are dropped about 14 seconds after
+  the slot ends. A keyed show stays keyed until its slot ends: an overrun is public.
+- Radio apps and smart speakers cannot take a key yet. Edges' relays do not carry keyed sound. Every keyed show
+  plays the station's one slate. A key does not stop a determined listener from recording what they hear.
+
 ## 1.3.4 (2026-11-29)
 
 - **A stream address that stops answering is meant to mend itself.** Since 1.3.2 a station's

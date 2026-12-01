@@ -101,9 +101,10 @@ describe('a change of station', () => {
     const { setup } = await import('./lib/wizard.svelte.ts');
     const { ruleDialog } = await import('./schedule/rule/dialog.svelte.ts');
     const { ks, keyed, keysUi } = await import('./lib/keys.svelte.ts');
+    const { words } = await import('./lib/chatWords.svelte.ts');
     await import('./lib/actions.ts');
     const { resetStores, registered } = await import('./lib/reset.ts');
-    const stores = { studio, account, sched, chat, prepare, setup, ruleDialog, ks, keyed, keysUi };
+    const stores = { studio, account, sched, chat, prepare, setup, ruleDialog, ks, keyed, keysUi, words };
     // `now` is the clock, which a reset reads afresh.
     const snap = () => JSON.parse(JSON.stringify({ ...stores, studio: { ...studio, now: 0 }, sched: { ...sched, anchor: 0 } }));
     const fresh = snap();
@@ -142,6 +143,8 @@ describe('a change of station', () => {
     Object.assign(ks, { ready: 'ok', view: 'leaks', keys: [{ id: 'key-0001', label: 'Isla Fraser' }], total: 1, all: 1, families: [{ id: 'fam-1', label: 'Autumn patrons' }], selected: 'key-0001', one: { id: 'key-0001' }, devices: [], log: [], leaks: { generated_ms: 1, entries: [] }, leaksFamily: 'fam-1', note: 'Isla Fraser’s key is made.', filter: { q: 'isla', state: 'active', kind: '', family: 'fam-1', show: '' } });
     Object.assign(keyed, { list: { shows: [{ id: 's1', slug: 'friday-supporters', name: 'Friday Supporters’ Hour', now: 'key' }], get_a_key_text: '', get_a_key_url: '' }, state: 'ok', at: 5 });
     Object.assign(keysUi, { make: 2, search: 1 });
+    // The chat's blocked words (1.4): the list as read and a box half typed are Kettle FM's.
+    Object.assign(words, { base: ['numpty', 'scab'], text: 'numpty\nscab\nbampot', limit: 1500, entryChars: 80, missing: true });
     expect(snap()).not.toEqual(fresh);
 
     resetStores();
@@ -172,7 +175,9 @@ describe('a change of station', () => {
     expect(ks.leaks).toBeNull();
     expect(ks.ready).toBe('loading');
     expect(keyed.list).toBeNull();
-    expect(registered().resets.sort()).toEqual(['account', 'actions', 'api', 'chat', 'keys', 'prepare', 'rule dialog', 'rule notice', 'schedule', 'studio', 'wizard']);
+    expect(words.base).toBeNull();
+    expect(words.text).toBe('');
+    expect(registered().resets.sort()).toEqual(['account', 'actions', 'api', 'chat', 'chat words', 'keys', 'prepare', 'rule dialog', 'rule notice', 'schedule', 'studio', 'wizard']);
   });
 
   it('forgets what is kept beside the stores: held talk keys, the station’s version, saves this window marked, fetched pictures', async () => {

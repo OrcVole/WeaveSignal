@@ -2,6 +2,20 @@
 <!-- SPDX-FileCopyrightText: 2026 The WeaveSignal contributors -->
 # Changelog
 
+[1.4.0]
+
+- **Playlists for DJs.** Put a running order of your carts on the desk and press F8 for each track; it can also play on by itself within your show's time. If you do not play music this way, nothing changes. Update the studio app to get the screens.
+- **The audio engine is now built by the project, with no non-free parts.** Earlier versions of this package, 1.0.0 to 1.3.4, carried the Liquidsoap package its authors publish, whose FFmpeg is built with fdk-aac and marked "nonfree and unredistributable". Nothing to do beyond updating.
+- The screener sees when a caller signed in to the chat is banned there. It warns only.
+- Admins, producers and presenters can edit the chat's blocked words in Settings.
+- Settings changed in the studio can be put back to the settings file's value (admins).
+- A pull from an SRT source can use a passphrase.
+- Keyed shows (shows only key holders can hear or watch): a warning when one runs over; a key holder can no longer hear the start of the next one; old picture files are not served without a key.
+- The studio app notices a quiet network and no longer says Connected when it is not.
+- The database changes: you cannot simply go back to 1.3.4. Cloudron backs the app up before an update; to go back, restore that backup. 
+- For about 10 seconds after the app starts or restarts, a new listener is connected but hears nothing yet. Nothing to do.
+- No port changes. Update the studio app too; it offers the update itself.
+
 [1.3.4]
 
 - **A stream address that stops answering is meant to mend itself.** For every station. Since 1.3.2 an address people listen on could stop answering ("404") until the app was restarted. The app now notices this after about 90 seconds and restarts its listening part: every listener is disconnected for up to about a minute. At most once every 30 minutes and three times a day. The cause is not known and the fault itself has not been reproduced, so this is not proved to cure it. Nothing to do. If the log says `RESTARTING THE LISTENER PROCESS`, please report it.

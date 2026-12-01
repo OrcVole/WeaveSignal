@@ -38,6 +38,7 @@ export const DESK_B: readonly PanelInfo[] = [
   { name: 'desk.callers', what: 'Callers, at the Callers step: who is waiting on the phone lines, what about and for how long; take the next caller to strip 4 (P, ADR-0275).' },
   { name: 'desk.picture', what: 'In the right panel. The programme picture: the camera on air or the slate, switched with F7 (ADR-0010).' },
   { name: 'desk.carts', what: "In the right panel. The glance: the top row of the show's cart bank, F1 to F6 from any tab." },
+  { name: 'desk.playlist', what: 'In the right panel, under the carts. The playlist on the desk in two lines (1.4): what is playing with its time left, and NEXT, the row F8 plays. Drawn only while a playlist is on the desk.' },
   { name: 'desk.chat', what: 'In the right panel. The chat to read: the room’s last messages, and one line when something waits for a moderator.' },
   { name: 'desk.toast', what: 'The reserved slot a toast takes, above the chat glance: nothing moves and no control is covered. In one column (a narrow window, or large text) it is a row of its own above the status bar.' },
   { name: 'desk.status', what: "The station's health in one line: the room, the link to playout, the listener server, and the talk rule." },
@@ -67,6 +68,9 @@ export const CARTS: readonly PanelInfo[] = [
   { name: 'carts.toast', what: 'The wall’s notice: what the last press did, or why it did not. It takes the strip’s status line, so nothing moves and no pad is covered (1.2.1).' },
   { name: 'carts.edit', what: 'Add a cart to a slot or change the one it holds: its sound, name, mode, ramp and key; remove it (1.2.1).' },
   { name: 'carts.bank-edit', what: 'Make a bank or change its name and colour, the station’s or a show’s own; remove a show’s own (1.2.1).' },
+  { name: 'carts.playlist', what: 'The playlist on the desk (1.4): its rows in order, the one playing, the mark NEXT, what is left, and Next (F8), Stop (F9), Cue (⇧F8) and Add…. Drawn only while a playlist is on the desk.' },
+  { name: 'carts.playlist-choose', what: 'The playlists: the show’s own and the station’s; New, Put on the desk, Rename, Delete, Take off the desk (1.4).' },
+  { name: 'carts.playlist-add', what: 'Add carts to the playlist on the desk: tick them bank by bank, or take a whole bank in key order (1.4).' },
   { name: 'carts.pack', what: 'Load the default pack into a station bank: which of its banks, into which, and what happens to the carts there. Carts a person added or changed stay (1.2.1).' },
 ];
 
@@ -118,6 +122,7 @@ export const STUDIO: readonly PanelInfo[] = [
   { name: 'studio.prepare', what: 'Whether this window is Live or Preparing, and the way to switch; a preparing window shows the live desk and cannot change what is on air (ADR-0276).' },
   { name: 'studio.prepare.menu', what: 'Live or Preparing for this window, what the switch changes, and the confirm: ↑ ↓ move, ⏎ confirms, Esc keeps what is. The one ask before taking the desk while someone else’s show is on air.' },
   { name: 'studio.prepare.banner', what: 'Says this window is preparing and what is on air, and holds Switch to Live; on the Desk, Screener and Carts tabs (ADR-0276).' },
+  { name: 'studio.notice', what: 'What the last key did, or why it did nothing, on a tab that has no notice of its own (the Schedule, the Keys, Settings): a playlist key works on every tab, so every tab says what it started (1.4).' },
 ];
 
 /** Settings, reached from the top bar (station admin, not a numbered tab). */
@@ -166,6 +171,7 @@ export const ACCOUNT: readonly PanelInfo[] = [
   { name: 'settings.chat-pictures', what: "Chat pictures: the switch that turns chatters' uploaded pictures on and off at once, the install setting being its default until it is used (ADR-0259); the switch for pictures and documents posted in the chat by trusted chatters (ADR-0262); who sees a picture kept as evidence of suspected child sexual abuse material; and the pictures the station keeps out of view, each deletable at once with why (ADR-0257)." },
   { name: 'settings.chat-pictures.delete', what: "Deleting a kept picture from the server at once: why, for the moderation record; for evidence of suspected child sexual abuse material, the law's words and a confirmation (ADR-0257)." },
   { name: 'settings.chat-pictures.look', what: "A picture kept as evidence, shown to the one named person who may see it (ADR-0257)." },
+  { name: 'settings.chat-words', what: 'Blocked words in the chat (1.4): the station’s own words and phrases, one to a line, for an admin, a producer or a presenter. A message with one is held for a moderator; the count against the limit of 2,000, what is not saved yet, and how a word and a phrase match.' },
   { name: 'settings.icecast-out', what: "The programme sent to another Icecast server, such as a DJ's AzuraCast: whether it is connected, the last error, and when it sends - while the desk is on air, always, or never (ADR-0226)." },
   { name: 'settings.bridge', what: "The bridge (Phase 17g): this computer stands in for the station, so a host's own software sends to it on loopback behind a local password, and the studio app carries it to the station over one connection on 443; the station's public address, the show key kept in the keychain, the local addresses to copy, and the uplink's state with the desk's answer." },
   { name: 'settings.kit', what: "The presenter kit's station half (Phase 17g): VBAN in bound to show keys, VBAN out from the desk, the presets, whether the installation allows VBAN at all (never on Cloudron), and the one clock's figures." },
@@ -221,6 +227,7 @@ export const REHEARSAL: readonly PanelInfo[] = [
   { name: 'rehearsal.clock', what: 'In the left panel. The studio clock, and the rehearsed show’s handover window: when it is on air, and that moving is a press (On air at 14:05: move by then).' },
   { name: 'rehearsal.session', what: 'In the left panel. The rehearsal: the show, who opened it and when, how many are here, Move to the live studio… and End rehearsal. Another show’s rehearsal says whose it is and cannot be driven.' },
   { name: 'rehearsal.carts', what: 'In the right panel. The rehearsed show’s cart bank, F1 to F6, played into the rehearsal only; a play here is never in the music report.' },
+  { name: 'rehearsal.playlist', what: 'In the right panel, under the rehearsal’s carts. The rehearsed show’s playlist in two lines (1.4): what plays in the rehearsal and NEXT, the row F8 plays there, on a mark of the rehearsal’s own. The live list never moves, and nothing follows a track by itself.' },
   { name: 'rehearsal.toast', what: 'The slot under the carts for what the station answered: a refusal in its own words, or a note of this window’s own.' },
   { name: 'rehearsal.status', what: 'The rehearsal studio’s health in one line: whether its desk answers, how many are in its room, and that there is no way to the air from here.' },
   { name: 'rehearsal.move', what: 'The move dialog: who moves to the live studio, each with what the handover does with them (on, on and muted, or standing by). Nobody goes on air until the handover. ⏎ moves, Esc stays.' },

@@ -16,7 +16,7 @@ import DeskB from './desk/DeskB.svelte';
 import type { View } from './lib/api.ts';
 import { audienceWords } from './lib/audience.ts';
 import { chat } from './lib/chat.svelte.ts';
-import { FIRST_VIEW_WAIT_MS, arriving, arrivingWords, drawnFromView } from './lib/firstView.ts';
+import { FIRST_VIEW_WAIT_MS, arriving, arrivingWords, drawnFromView, linkMark, linkStanding } from './lib/firstView.ts';
 import { stations } from './lib/stations.svelte.ts';
 import { NO_SHOW, STEP_UNKNOWN } from './lib/steps.ts';
 import { studio, takeLink, takeView } from './lib/studio.svelte.ts';
@@ -80,7 +80,7 @@ const CLAIMS = [
 ];
 
 beforeEach(() => {
-  Object.assign(studio, { view: null, link: 'connecting', linkWhy: '', linkFailed: null, askedAt: null, now: NOW, skew: 0, tab: 'desk', deskStudio: 'live', settings: false, showAll: false, stepMenu: false, note: null });
+  Object.assign(studio, { view: null, link: 'connecting', linkWhy: '', linkFailed: null, heard: false, askedAt: null, now: NOW, skew: 0, tab: 'desk', deskStudio: 'live', settings: false, showAll: false, stepMenu: false, note: null });
   chat.link = 'off';
   chat.why = '';
   stations.busy = false;
@@ -211,6 +211,110 @@ describe('the words', () => {
   });
 });
 
+describe('the frame’s mark and the place of the desk agree (1.4)', () => {
+  /** The frame's link mark, and the Connecting panel's chip word (null when the desk is drawn). */
+  function drawn(): { link: string; said: string; glyph: string; chip: string | null } {
+    const body = render(App).body;
+    const mark = body.match(/<span class="link[^"]*"[\s\S]*?<\/span>/)![0];
+    const at = body.indexOf('data-panel="studio.connecting"');
+    const chip = at < 0 ? null : /hollow-standby[^>]*>[\s\S]*?(Connecting|Not connected)/.exec(body.slice(at))![1];
+    return { link: mark.match(/data-link="([^"]*)"/)![1], said: text(mark), glyph: mark.match(/href="#([^"]*)"/)![1], chip };
+  }
+
+  it('the station takes the request and then sends nothing: no green tick over NOT CONNECTED', () => {
+    // A proxy that holds the answer back, say. Until 1.3.4 the frame read Connected here.
+    takeLink('connecting', undefined, NOW);
+    takeLink('live', undefined, NOW + 300);
+    studio.now = NOW + 300 + FIRST_VIEW_WAIT_MS;
+    const d = drawn();
+    expect(d.chip).toBe('Not connected');
+    expect(d.said).toBe('Control plane not connected');
+    expect(d.link).toBe('lost');
+    expect(d.glyph).toBe('g-degraded');
+    const body = render(App).body;
+    expect(body).not.toMatch(/<b[^>]*>Connected<\/b>/);
+    expect(body.match(/<span class="link[^"]*"[\s\S]*?<\/span>/)![0]).toContain('title="No answer from the station yet. It was asked more than 5 seconds ago and has sent nothing. The app keeps waiting."');
+  });
+
+  it('the moment between the station taking the request and its view is still connecting, in both', () => {
+    takeLink('connecting', undefined, NOW);
+    takeLink('live', undefined, NOW + 300);
+    studio.now = NOW + 350;
+    const d = drawn();
+    expect(d.chip).toBe('Connecting');
+    expect(d.said).toBe('Control plane connecting');
+    expect(d.glyph).toBe('g-standby');
+  });
+
+  it('says the same word in the frame as on the panel, whatever the link has done, and Connected only over a desk', () => {
+    const steps: (() => void)[] = [
+      () => takeLink('connecting', undefined, NOW),
+      () => (studio.now = NOW + FIRST_VIEW_WAIT_MS), // asked, and nothing for the whole wait
+      () => takeLink('lost', 'The station did not answer.', NOW + 10_000),
+      () => takeLink('connecting', undefined, NOW + 11_000),
+      () => takeLink('live', undefined, NOW + 11_200),
+      () => (studio.now = NOW + 11_200 + FIRST_VIEW_WAIT_MS),
+      () => takeLink('lost', 'The station has sent nothing for 25 seconds.', NOW + 36_200),
+      () => takeLink('connecting', undefined, NOW + 37_200),
+      () => takeLink('live', undefined, NOW + 37_300),
+    ];
+    for (const [i, step] of steps.entries()) {
+      step();
+      const d = drawn();
+      expect(d.chip, `step ${i}`).not.toBeNull();
+      expect(d.said.toLowerCase(), `step ${i}`).toBe(`control plane ${d.chip!.toLowerCase()}`);
+      expect(d.link, `step ${i}`).not.toBe('live');
+    }
+    takeView(view());
+    studio.skew = 0;
+    expect(drawn()).toEqual({ link: 'live', said: 'Connected', glyph: 'g-good', chip: null });
+  });
+
+  it('over a desk already drawn: Connected only once the station has answered on this connection', () => {
+    takeLink('live', undefined, NOW);
+    takeView(view());
+    studio.skew = 0;
+    expect(drawn().said).toBe('Connected');
+    // The network goes silent; the follow loop gives the stream up and tries again.
+    takeLink('lost', 'The station has sent nothing for 25 seconds.', NOW + 60_000);
+    expect(drawn()).toEqual({ link: 'lost', said: 'Control plane not connected', glyph: 'g-degraded', chip: null });
+    takeLink('connecting', undefined, NOW + 61_000);
+    expect(drawn().said).toBe('Control plane not connected');
+    // The station takes the request again: the desk drawn is still the old one until its view.
+    takeLink('live', undefined, NOW + 61_500);
+    expect(drawn().said).toBe('Control plane not connected');
+    takeView(view());
+    studio.skew = 0;
+    expect(drawn().said).toBe('Connected');
+  });
+
+  it('the rule itself: connected needs the request taken, a view, and a view since', () => {
+    const facts = { view: view(), heard: true, live: true, failed: null, askedAt: NOW, now: NOW + 60_000 };
+    expect(linkStanding(facts)).toEqual({ kind: 'connected' });
+    expect(linkStanding({ ...facts, heard: false }).kind).toBe('no-answer');
+    expect(linkStanding({ ...facts, heard: false, now: NOW + 100 }).kind).toBe('connecting');
+    expect(linkStanding({ ...facts, live: false, failed: 'x' })).toEqual({ kind: 'not-connected', why: 'x' });
+    expect(linkStanding({ ...facts, view: null }).kind).toBe('no-answer');
+    // With no view the frame's standing is the panel's, by construction.
+    for (const f of [
+      { view: null, heard: false, live: false, failed: null, askedAt: null, now: NOW },
+      { view: null, heard: false, live: true, failed: '502 Bad Gateway', askedAt: NOW, now: NOW + 50 },
+      { view: null, heard: false, live: true, failed: '502 Bad Gateway', askedAt: NOW, now: NOW + FIRST_VIEW_WAIT_MS },
+      { view: null, heard: false, live: false, failed: '', askedAt: NOW, now: NOW + 90_000 },
+    ])
+      expect(linkStanding(f)).toEqual(arriving(f));
+  });
+
+  it('the mark’s words: one word for each chip, the reason in the tooltip, and what happens next', () => {
+    expect(linkMark({ kind: 'connected' })).toEqual({ link: 'live', word: '', glyph: 'g-good', title: 'Control plane connected' });
+    expect(linkMark({ kind: 'connecting' })).toEqual({ link: 'connecting', word: 'connecting', glyph: 'g-standby', title: 'Connecting to the station' });
+    expect(linkMark({ kind: 'not-connected', why: '502 Bad Gateway' })).toEqual({ link: 'lost', word: 'not connected', glyph: 'g-degraded', title: 'The last try failed: 502 Bad Gateway. The app tries again every second.' });
+    // An ended sign-in stops the loop: the mark does not say it is trying.
+    expect(linkMark({ kind: 'not-connected', why: 'Your sign-in has ended. Sign in again.' }, true).title).toBe('The last try failed: Your sign-in has ended. Sign in again. Sign in again to carry on.');
+    expect(linkMark({ kind: 'no-answer' }).word).toBe('not connected');
+  });
+});
+
 describe('which surfaces wait for the first view', () => {
   it('is the live desk, the screener and the cart wall, and no other', () => {
     expect(drawnFromView('desk', 'live')).toBe(true);
@@ -268,9 +372,10 @@ describe('the window before the first view', () => {
     panel = part(body, 'studio.connecting');
     expect(panel).toContain('data-standing="not-connected"');
     expect(text(panel)).toContain('The last try failed: 502 Bad Gateway.');
-    // And the frame keeps its warning while it says connecting again.
+    // And the frame says the same as the panel while the app tries again, with its warning
+    // (until 1.3.4 it said "connecting" each second over a panel that said NOT CONNECTED).
     const link = body.match(/<span class="link[^"]*"[\s\S]*?<\/span>/)![0];
-    expect(link).toMatch(/Control plane <b[^>]*>connecting<\/b>/);
+    expect(link).toMatch(/Control plane <b[^>]*>not connected<\/b>/);
     expect(link).toContain('#g-degraded');
   });
 

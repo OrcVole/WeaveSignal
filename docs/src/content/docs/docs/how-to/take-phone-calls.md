@@ -97,6 +97,10 @@ Your own recording, once made, always plays instead of either voice.
 An admin can change both from the studio, under Settings, Phone line, while the line is on: the switch **Play the consent words**, and the choice of voice, with **Play** beside each voice to hear it first.
 What you change there is kept in the station's database and wins over `consent_words` and `default_voice` in the settings file, from the next call (`PUT /api/v1/phone/consent`; the voices are at `GET /api/v1/phone/consent/default/alba.opus` and `edinburgh.opus`).
 `GET /api/v1/phone` says what is in force: `consent_words` and `default_voice`.
+
+From 1.4, where either differs from the settings file's, a button beside it puts the file's back and names it, such as **Use the station file’s value (on)** or **Use the station file’s value (Alba)**.
+The station then forgets the change made in the studio, so the settings file decides again from the next call, and a later change to the file applies too.
+`GET /api/v1/phone` gives the file's values as `consent_words_file` and `default_voice_file`, and `PUT /api/v1/phone/consent` with `{"reset": ["consent_words"]}` (or `default_voice`, or both) puts them back.
 Choosing a voice while the station has its own recording chooses what plays if that recording is removed; the station's own still plays.
 
 The studio shows this help beside the choice (`default_voice_help` in `GET /api/v1/phone`):

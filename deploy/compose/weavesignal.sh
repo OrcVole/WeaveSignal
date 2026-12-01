@@ -20,13 +20,17 @@
 #                                   goes back to loopback only. It never runs sudo: it prints the
 #                                   firewall command for you to run
 #   ./weavesignal.sh --renew-turn     restart LiveKit so TURN over TLS reads a renewed certificate
+#   ./weavesignal.sh --renew-turn --if-idle
+#                                   the same, but only when the certificate is newer than LiveKit's
+#                                   start, nobody is in a room and the desk is not on air: for a
+#                                   daily timer. Both work on a Quadlets station too
 #   ./weavesignal.sh --status         show the station's containers
 #   ./weavesignal.sh --uninstall      stop and remove the containers; keep the data and settings
 #   ./weavesignal.sh --uninstall --purge --yes
 #                                   also delete the data volumes and the settings with their secrets
 #
 # Options: --project NAME (default weavesignal), --env-file PATH (default .env beside this script),
-# --image IMAGE (the server image; default forgejo.weavesignal.top/weavesignal/weavesignal-server:1.3.4, pulled when absent; a localhost/ image must be built first), --engine podman|docker.
+# --image IMAGE (the server image; default forgejo.weavesignal.top/weavesignal/weavesignal-server:1.4.0, pulled when absent; a localhost/ image must be built first), --engine podman|docker.
 # Each port may be given in the environment (CONTROL_PORT=17310 ./weavesignal.sh); see .env.example.
 #
 # It runs Podman (with `podman compose`) or Docker (with `docker compose`); it never uses sudo.
@@ -78,12 +82,13 @@ purge=false
 yes=false
 start=true
 boot_start=true
+if_idle=false      # --renew-turn only with a newer certificate, empty rooms and the desk off air
 public_arg=''      # --public's value; "off" turns the public route off
 lan_arg=''         # --lan's value: "auto" (find the address), an IPv4 address, or "off"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'weavesignal.sh: %s\n' "$*" >&2; exit 1; }
-usage() { sed -n '5,63p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '5,67p' "$0" | sed 's/^# \{0,1\}//'; }
 a_record() { # name: its first IPv4 address, not a loopback or link-local one (a hosts-file entry)
   local ip _
   while read -r ip _; do
@@ -119,6 +124,7 @@ while [ $# -gt 0 ]; do
     --yes|-y) yes=true ;;
     --status) action=status ;;
     --renew-turn) action=renew-turn ;;
+    --if-idle) if_idle=true ;;
     --public) public_arg=${2:?--public needs a domain name (or off)}; shift ;;
     --lan)
       # The address is optional: the next word is it only when it looks like an address (or off).
@@ -135,6 +141,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ "$purge" = false ] || [ "$action" = uninstall ] || die "--purge goes with --uninstall"
+[ "$if_idle" = false ] || [ "$action" = renew-turn ] || die "--if-idle goes with --renew-turn"
 [[ $project =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "the project name may hold only a-z, 0-9, - and _"
 # Compose runs from this script's directory, so the settings file's path is made absolute.
 case $env_file in /*) ;; *) env_file=$PWD/$env_file ;; esac
@@ -236,11 +243,112 @@ if [ "$action" = status ]; then
   compose ps
   exit 0
 fi
+# --- Renewing TURN over TLS's certificate --------------------------------------------------
+# LiveKit reads the certificate once, when it starts. --renew-turn restarts it now, and only it.
+# With --if-idle it restarts only when the certificate file is newer than LiveKit's start, the desk
+# is not on air, no show is on air by the schedule, nobody at the desk is on air (a host in their
+# own studio or a pull while it is quiet), and nobody but the desk is in any of LiveKit's rooms, so a
+# daily timer can run it; when it cannot tell, it leaves LiveKit alone and fails. (1.4: playout's
+# source says "automation" through a show that has been quiet a few seconds.)
+# What holds an idle restart back, in words (nothing: nothing does). The control plane says what is
+# on air (a host in their own studio, carts and a playlist reach the air through the desk with
+# every room empty); LiveKit's server API says who is in its rooms besides the desks ("desk", and
+# "desk-...": the live desk's other connections and the rehearsal desk's). Both on loopback. The
+# keys stay inside this program: nothing secret goes on a command line.
+renewal_holds() {
+  python3 -I - "$env_file" <<'PY'
+import base64, hashlib, hmac, json, sys, time, urllib.request
+env = dict(line.rstrip("\n").split("=", 1) for line in open(sys.argv[1]) if "=" in line and not line.startswith("#"))
+key, secret, port = env["LIVEKIT_API_KEY"], env["LIVEKIT_API_SECRET"], env.get("LIVEKIT_HTTP_PORT") or "7880"
+b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+def ask(method, grant, body):
+    now = int(time.time())
+    signed = ".".join(b64(json.dumps(x).encode()) for x in
+                      ({"alg": "HS256", "typ": "JWT"}, {"iss": key, "nbf": now - 60, "exp": now + 60, "video": grant}))
+    token = signed + "." + b64(hmac.new(secret.encode(), signed.encode(), hashlib.sha256).digest())
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/twirp/livekit.RoomService/{method}", json.dumps(body).encode(),
+                                     {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    with http.open(request, timeout=10) as reply:
+        return json.load(reply)
+control = env.get("CONTROL_PORT") or "7310"
+with http.open(f"http://127.0.0.1:{control}/api/v1/now-playing", timeout=10) as reply:
+    on_air = json.load(reply)["on_air"]
+if on_air not in ("automation", "fallback", "silence"):
+    print("the desk is on air" if on_air == "desk" else f"the station does not say what is on air ({on_air})")
+    sys.exit(0)
+# Playout's source is "automation" while a show from a host's own studio, a pull or a quiet desk
+# has been silent a few seconds: the station's own view says whether a show is on air by the
+# schedule and whether anyone at the desk is on air. Asked with the station key, which stays here.
+admin = env.get("CONTROL_ADMIN_TOKEN", "")
+if not admin:
+    print("the station key is not in the settings, so whether a show is on air is not known")
+    sys.exit(0)
+view = http.open(urllib.request.Request(f"http://127.0.0.1:{control}/api/v1/studio",
+                                        headers={"Authorization": "Bearer " + admin}), timeout=10)
+view = json.load(view)
+step = view.get("step") or {}
+if step.get("on_air"):
+    print(f"a show is on air by the schedule ({(step.get('show') or {}).get('name', 'a show')})")
+    sys.exit(0)
+if any(s.get("on_air") for s in view.get("sources") or []):
+    print("somebody at the desk is on air")
+    sys.exit(0)
+people = 0
+for room in ask("ListRooms", {"roomList": True}, {}).get("rooms", []):
+    here = ask("ListParticipants", {"roomAdmin": True, "room": room["name"]}, {"room": room["name"]})
+    for one in here.get("participants", []):
+        who = one.get("identity", "")
+        if one.get("state") != "DISCONNECTED" and who != "desk" and not who.startswith("desk-"):
+            people += 1
+if people:
+    print(f"somebody is in a room ({people} besides the desk)")
+PY
+}
+# The daily crontab line that runs --renew-turn --if-idle with this run's engine and settings (said
+# after a public install). cron gives a short PATH and, for rootless Podman, no XDG_RUNTIME_DIR.
+turn_cron_line() {
+  local runtime=''
+  [ "$engine" != podman ] || [ "$(id -u)" = 0 ] || runtime="XDG_RUNTIME_DIR=/run/user/$(id -u) "
+  printf '30 4 * * * %sPATH=%q %q --renew-turn --if-idle --engine %s --project %s --env-file %q >> %q 2>&1' \
+    "$runtime" "$PATH" "$here/weavesignal.sh" "$engine" "$project" "$env_file" "$HOME/weavesignal-turn-renew-$project.log"
+}
 if [ "$action" = renew-turn ]; then
   [ -f "$env_file" ] || die "no settings at $env_file: the station is not installed"
   [ -n "$public_domain" ] || die "this station is not public (PUBLIC_DOMAIN is not set): it has no certificate for TURN over TLS"
-  compose restart livekit
-  say "Restarted LiveKit: it read the proxy's current certificate, and everyone in the room was dropped."
+  # Compose's LiveKit, else a Quadlets station's: the unit generate.sh writes, whose container has its name.
+  lk=$(compose ps -q livekit 2>/dev/null) || lk=''
+  lk=${lk%%$'\n'*}
+  unit=''
+  if [ -z "$lk" ] && [ "$engine" = podman ] && command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet "$project-livekit.service"; then
+    unit=$project-livekit.service
+    lk=$project-livekit
+  fi
+  if [ "$if_idle" = true ]; then
+    [ -n "$lk" ] || die "LiveKit is not running: nothing to renew (--status shows the station)"
+    command -v python3 >/dev/null 2>&1 || die "--if-idle needs python3 to ask LiveKit who is in its rooms; LiveKit was left alone"
+    cert_dir=$(sed -n 's/^TURN_CERT_DIR=//p' "$env_file" | head -1)
+    cert=/caddy-data/caddy/certificates/${cert_dir:-local}/$public_domain/$public_domain.crt
+    changed=$("$engine" exec "$lk" stat -c %Y "$cert") || die "could not read the certificate's time in LiveKit's container ($cert); LiveKit was left alone"
+    started=$("$engine" inspect --format '{{json .State.StartedAt}}' "$lk") || die "could not read when LiveKit started; it was left alone"
+    started=${started//\"/}
+    started=$(date -d "$started" +%s) || die "could not understand when LiveKit started; it was left alone"
+    [[ $changed =~ ^[0-9]+$ ]] || die "the certificate's time is not a number ($changed); LiveKit was left alone"
+    if [ "$changed" -le "$started" ]; then
+      say "LiveKit started after the certificate was last written: nothing to do."
+      exit 0
+    fi
+    holds=$(renewal_holds) || die "could not ask the station what is on air and LiveKit who is in its rooms; LiveKit was left alone"
+    if [ -n "$holds" ]; then
+      say "A newer certificate is waiting, but $holds: LiveKit was left alone. A later run restarts it."
+      exit 0
+    fi
+  fi
+  # A plain restart of a Quadlets unit would restart every unit that requires it too (the desk, and
+  # through it the ingest, with its hosts): LiveKit's alone, as `compose restart livekit` does.
+  if [ -n "$unit" ]; then systemctl --user --job-mode=ignore-dependencies restart "$unit"; else compose restart livekit; fi
+  if [ "$if_idle" = true ]; then say "Restarted LiveKit: it read the proxy's newer certificate. The desk was not on air and nobody was in a room."
+  else say "Restarted LiveKit: it read the proxy's current certificate, and everyone in the room was dropped."; fi
   exit 0
 fi
 if [ "$action" = uninstall ]; then
@@ -289,7 +397,7 @@ room=$(keep ROOM studio)
 if [ -n "${have[DEMO_STILL]+set}" ]; then demo_still=${have[DEMO_STILL]}
 elif [ "$station_name" = "Kettle FM" ]; then demo_still=/opt/weavesignal/stills-demo/kettle-fm.png
 else demo_still=''; fi
-image=${image:-$(keep SERVER_IMAGE forgejo.weavesignal.top/weavesignal/weavesignal-server:1.3.4)}
+image=${image:-$(keep SERVER_IMAGE forgejo.weavesignal.top/weavesignal/weavesignal-server:1.4.0)}
 lk_key=$(keep LIVEKIT_API_KEY weavesignal)
 # Secrets are never taken from the environment: only from the settings file, or made here.
 lk_secret=${have[LIVEKIT_API_SECRET]:-$(secret)}
@@ -1114,8 +1222,12 @@ $phone_note} Nothing else is published. Call-in stays closed until
 CONSENT_CONTACT is set in $env_file (ADR-0124).
 The station is unlisted by default (SEARCH_LISTING=false, DIRECTORY_LISTING=false); turn them on in
 $env_file when it should be found.
-TURN over TLS reads the certificate when LiveKit starts. Caddy renews it about thirty days before it
-expires; run '$0 --renew-turn' between shows within those thirty days (it drops the room).
+TURN over TLS reads the certificate when LiveKit starts; Caddy renews the certificate by itself
+before it expires, and LiveKit then still holds the old one. To have LiveKit read each new one,
+add this line to your crontab (crontab -e). It runs daily and restarts LiveKit only when there is
+a newer certificate, nobody is in a room and the desk is not on air:
+  $(turn_cron_line)
+Or by hand, off air: '$0 --renew-turn' (it drops the room).
 EOF
 else
   if [ -n "$lan_address" ]; then

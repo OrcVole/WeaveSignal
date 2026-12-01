@@ -82,6 +82,57 @@ export function arriving(f: ArrivingFacts): Arriving {
   return long ? { kind: 'no-answer' } : { kind: 'connecting' };
 }
 
+/** How the link to the station stands, for the frame's mark: connected, or one of the three
+ *  things the place of the desk says. */
+export type LinkStanding = { kind: 'connected' } | Exclude<Arriving, { kind: 'known' }>;
+
+export interface LinkFacts extends ArrivingFacts {
+  /** The station has sent a view since it last took the request for one: what is drawn is its
+   *  word on this connection, not what was left from the one before. */
+  heard: boolean;
+}
+
+/**
+ * The frame's mark and the place of the desk read one rule (1.4). Until 1.3.4 the frame said
+ * Connected as soon as the station took the request, so a station that took it and then sent
+ * nothing (a proxy that holds the answer back, say) had the green tick in the frame over a
+ * panel that read NOT CONNECTED; and while the app tried again after a failure the frame said
+ * "connecting" each second over a panel that said NOT CONNECTED throughout.
+ *
+ * Connected is said only when the station has answered on this connection: the request is
+ * taken and a view has come since. Anything else is what `arriving` says of a window with no
+ * view, whether or not an older view is still drawn: connecting for a bounded wait, a failure
+ * at once and for as long as the app tries again, silence after `FIRST_VIEW_WAIT_MS`.
+ */
+export function linkStanding(f: LinkFacts): LinkStanding {
+  if (f.live && f.heard && f.view) return { kind: 'connected' };
+  return arriving({ ...f, view: null }) as LinkStanding;
+}
+
+/** What the frame's mark says of the link. */
+export interface LinkMark {
+  /** `data-link` on the mark: `live` only while the frame says Connected. */
+  link: 'live' | 'connecting' | 'lost';
+  /** After "Control plane"; '' while connected, when the frame says the one word Connected. */
+  word: '' | 'connecting' | 'not connected';
+  /** The glyph: the tick, STANDBY's quiet ring while nothing is wrong, the warning otherwise. */
+  glyph: 'g-good' | 'g-standby' | 'g-degraded';
+  /** The tooltip: the reason, in the words the place of the desk gives it. */
+  title: string;
+}
+
+/**
+ * The frame's words for a standing: the same word as the chip in the place of the desk
+ * (CONNECTING, NOT CONNECTED), so the two cannot disagree. `ended` as in `arrivingWords`.
+ */
+export function linkMark(s: LinkStanding, ended = false): LinkMark {
+  if (s.kind === 'connected') return { link: 'live', word: '', glyph: 'g-good', title: 'Control plane connected' };
+  const w = arrivingWords(s, 'the station', ended);
+  if (s.kind === 'connecting') return { link: 'connecting', word: 'connecting', glyph: 'g-standby', title: w.title };
+  const again = ended ? 'Sign in again to carry on.' : s.kind === 'no-answer' ? 'The app keeps waiting.' : 'The app tries again every second.';
+  return { link: 'lost', word: 'not connected', glyph: 'g-degraded', title: `${s.kind === 'no-answer' ? `No answer from the station yet. ${w.problem}` : w.problem} ${again}` };
+}
+
 /** What the place of the surfaces says. */
 export interface ArrivingWords {
   /** The state word, on STANDBY's lamp, dashed: nothing is known, so no state's colour. */

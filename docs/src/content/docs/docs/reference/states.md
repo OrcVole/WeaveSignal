@@ -82,7 +82,7 @@ Something the desk depends on has failed and listeners hear the fallback; open t
 
 <span class="rs-row"><span class="rs-sw rs-dark">![PLAYOUT DOWN chip, dark theme](../../../../assets/states/chip-playout-down-dark.svg)</span><span class="rs-sw rs-light">![PLAYOUT DOWN chip, light theme](../../../../assets/states/chip-playout-down-light.svg)</span><span class="rs-sw rs-dark">![PLAYOUT DOWN lamp, dark theme](../../../../assets/states/lamp-playout-down-dark.svg)</span><span class="rs-sw rs-light">![PLAYOUT DOWN lamp, light theme](../../../../assets/states/lamp-playout-down-light.svg)</span></span>
 
-Playout has stopped while the room is alive; listeners hear the fallback playlist, and your open sources say OPEN; restart playout (`⌃R` twice, or the Restart button) to bring it back.
+Playout has stopped while the room is alive; listeners hear the fallback files, and your open sources say OPEN; restart playout (`⌃R` twice, or the Restart button) to bring it back.
 
 From 1.1 the Restart button and `⌃R` twice restart playout; in 1.0.0 they only showed a note ([When the lamp says PLAYOUT DOWN](/docs/how-to/playout-down/)).
 
@@ -185,7 +185,7 @@ Then, when they apply:
 |---|---|
 | **DESK BUSY** | the presenter declined them; they stay ready until sent again (ADR-0069, ADR-0098) |
 | **LINK DEGRADED** | in the room, but no audio reaches the desk: no packets for the link timeout (8 s at first). A quiet guest, or a microphone muted on the page, still sends packets and is not degraded; nor is a voice muted in the room once the desk has heard it (one muted before the desk first hears it still shows LINK DEGRADED until it is unmuted) |
-| **BANNED BEFORE** | their identity was banned before, with the date and reason (ADR-0069) |
+| **BANNED BEFORE** | their identity was banned before, with the date and reason (ADR-0069); from 1.4 also a caller signed in to the chat on the player page whose chat account is banned in the chat (ADR-0304) |
 
 ## The delay
 
@@ -197,5 +197,21 @@ The sentence for DELAY describes the rebuilding, so only the building chip carri
 READY, WAITING, SCREENING, DROPPED and DEFAULT LOOP are state words with no sentence under them yet, and so are the surface words (ON AUTOMATION, FILE MISSING, DELAY OFF and the rest): they are shown without a tooltip.
 
 Two more surface words come with hosts in their own studios, on a key's row in Settings › Own studios (`settings.hosts`) and never on a tile: **NOT CONNECTED**, the show's slot is open and its host has not connected; and **TEST**, a connection outside the slot, which the station hears and nobody else does. Both borrow STANDBY's lamp with a dashed edge. On the desk a host's own studio uses the tile's words as they are: STANDBY until it is put on air ([a host's own studio as a tile](/docs/reference/surfaces/desk/#a-hosts-own-studio-as-a-tile)).
+
+### The playlist's words
+
+From 1.4, in the playlist's column on the Carts tab and its two lines on the Desk ([`carts.playlist`](/docs/reference/surfaces/carts/#cartsplaylist), [`desk.playlist`](/docs/reference/surfaces/desk/#deskplaylist)). Each borrows a shape the vocabulary has; none adds a colour.
+
+| Word | On | Drawn as | Means |
+|---|---|---|---|
+| **NEXT** | a row | hollow, in the accent colour, always with `F8` | the track Next plays |
+| **REMOVED** | a row | STANDBY's lamp, dashed | its cart was taken off the wall; the row is passed over until you take it out |
+| **WAITS FOR NEXT** | the playlist | STANDBY's, hollow | each track waits for `F8` |
+| **PLAYS THROUGH** | the playlist | hollow, in the accent colour | when a track runs out the next one starts by itself |
+| **HELD** | the playlist | hollow, in the warning colour, with the reason beside it | the list stopped itself: after a fault, at the end of the show's time, or when the air went to automation. `F8` carries on |
+| **ENDED** | the playlist | STANDBY's, hollow | the last track has played; nothing wraps round |
+
+A row that plays says PLAYING, ENDING or LOOP, and one whose sound is gone FILE MISSING, as on the cart wall.
+The playlist never says **AUTO**: that lamp means automation holds the air.
 
 See [What ON AIR promises](/docs/explanation/on-air/) for why the words are drawn this way.

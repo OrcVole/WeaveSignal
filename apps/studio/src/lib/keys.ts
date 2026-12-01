@@ -206,6 +206,21 @@ export const NOT_CONFIRMED = {
   act: 'It is asked again every two seconds. If this stays, restart playout, and see its log.',
 } as const;
 
+/** The desk counts down to a keyed show's scheduled end this long before it. */
+export const KEYED_ENDING_MS = 120_000;
+
+/** Where a keyed show stands against its scheduled end (the view's `keyed.end_ms`, which the
+ *  station sends only where what comes after is public by surprise): nothing to say until the
+ *  last two minutes, then the time left, then that the end has passed. `now` is the station's
+ *  clock. */
+export type KeyedEnding = { over: false; left_ms: number } | { over: true };
+export function keyedEnding(end_ms: number | null | undefined, now: number): KeyedEnding | null {
+  if (end_ms == null) return null;
+  const left_ms = end_ms - now;
+  if (left_ms > KEYED_ENDING_MS) return null;
+  return left_ms > 0 ? { over: false, left_ms } : { over: true };
+}
+
 /** What a key opens, by the shows' names. `shows` is the station's keyed shows; a show the key
  *  names that is no longer keyed (or gone) is counted, not named. */
 export function opensWords(k: Pick<ListenerKey, 'all_shows' | 'shows'>, shows: readonly Pick<KeyedShow, 'id' | 'name'>[]): string {

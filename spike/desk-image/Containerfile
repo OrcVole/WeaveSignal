@@ -2,6 +2,15 @@
 # (LiveKit + WHIP, with WeaveSignal's patches in patches/) + the SRT plugin from gst-plugins-bad 1.28.8.
 #
 # Build:  podman build -t localhost/weavesignal-desk-spike:dev .
+#
+# Fresh system packages (1.4, ADR-0306 O3): every package step names PACKAGES_DATE, so a new date
+# makes every one of them run again (Fedora's newest packages, upgrades of the base image's own
+# included), while the same date takes them all from the cache, and a release build then gives
+# the very image the gates ran. Move the date to take security fixes; never `date` at build time.
+# The runtime packages are installed in several steps, none near 95 MiB compressed (71 MiB the largest, 2026-11-30), because
+# the project's registry refuses an upload of 100 MiB or more and one step made a 632 MB layer.
+# What was installed, with versions, is written to /usr/share/weavesignal/packages-desk-spike.txt.
+ARG PACKAGES_DATE=2026-11-30
 # Sources: Fedora 44 packages, gstreamer.freedesktop.org tarball (sha256 pinned),
 #          gitlab.freedesktop.org gst-plugins-rs at a release tag, crates.io.
 
@@ -17,8 +26,10 @@ ARG GST_VERSION
 ARG GST_BAD_SHA256
 ARG GST_RS_TAG
 ARG GST_RS_COMMIT
+ARG PACKAGES_DATE
 
-RUN dnf -y install --setopt=install_weak_deps=False \
+RUN echo "Fedora packages of ${PACKAGES_DATE}" && dnf -y upgrade --refresh \
+    && dnf -y install --setopt=install_weak_deps=False \
         gcc gcc-c++ make cmake meson ninja-build pkgconf-pkg-config git xz \
         rust cargo cargo-c openssl-devel glib2-devel \
         gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-bad-free-devel \
@@ -64,11 +75,34 @@ LABEL org.opencontainers.image.title="weavesignal-desk-spike" \
       org.opencontainers.image.description="Throwaway WeaveSignal desk spike: GStreamer ${GST_VERSION}, gst-plugins-rs ${GST_RS_TAG} webrtc (livekit, whip), SRT" \
       org.opencontainers.image.licenses="LGPL-2.1-or-later AND MPL-2.0"
 
-RUN dnf -y install --setopt=install_weak_deps=False \
+ARG PACKAGES_DATE
+# The base image's own packages brought up to date, then the runtime's in steps of about 150 MB
+# installed: each step names the largest packages of one part and dnf adds what they need, so
+# no step makes a layer near the registry's limit. The last step names the runtime's packages as
+# before and installs what the earlier steps left.
+RUN echo "Fedora packages of ${PACKAGES_DATE}" && dnf -y upgrade --refresh && dnf clean all
+RUN echo "Fedora packages of ${PACKAGES_DATE}" \
+    && dnf -y install --setopt=install_weak_deps=False llvm-libs && dnf clean all
+RUN echo "Fedora packages of ${PACKAGES_DATE}" \
+    && dnf -y install --setopt=install_weak_deps=False mesa-dri-drivers libicu spirv-tools-libs hwdata \
+    && dnf clean all
+RUN echo "Fedora packages of ${PACKAGES_DATE}" \
+    && dnf -y install --setopt=install_weak_deps=False python3-libs python3-numpy \
+    && dnf clean all
+RUN echo "Fedora packages of ${PACKAGES_DATE}" \
+    && dnf -y install --setopt=install_weak_deps=False gtk3 iso-codes glycin-loaders \
+    && dnf clean all
+RUN echo "Fedora packages of ${PACKAGES_DATE}" \
+    && dnf -y install --setopt=install_weak_deps=False \
         gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free \
         gstreamer1-plugins-base-tools libnice-gstreamer1 srt-libs opus ca-certificates \
         python3 python3-gobject python3-gstreamer1 python3-numpy \
-    && dnf clean all
+    && dnf clean all \
+    && install -d /usr/share/weavesignal \
+    && { echo "# weavesignal-desk-spike: Fedora packages of ${PACKAGES_DATE} (PACKAGES_DATE), installed $(date -u +%Y-%m-%dT%H:%MZ)"; \
+         rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH} built %{BUILDTIME:date}\n' | LC_ALL=C sort; } \
+         > /usr/share/weavesignal/packages-desk-spike.txt
+LABEL org.weavesignal.packages-date="${PACKAGES_DATE}"
 
 COPY --from=builder /out/usr/lib64/gstreamer-1.0/ /usr/lib64/gstreamer-1.0/
 

@@ -6,6 +6,7 @@ import './styles/base.css';
 import './styles/desk-b.css';
 import './styles/screener.css';
 import './styles/carts.css';
+import './styles/playlist.css';
 import './styles/schedule.css';
 import './styles/steps.css';
 import './styles/prepare.css';

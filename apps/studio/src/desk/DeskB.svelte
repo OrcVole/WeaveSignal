@@ -44,6 +44,8 @@
   import StateChip from '../../../../packages/ui/StateChip.svelte';
   import { slotKeys } from '../../../../packages/ui/keymap.ts';
   import { look, studio, stationNow } from '../lib/studio.svelte.ts';
+  import { windowDesk } from '../lib/playlistDesk.ts';
+  import DeskPlaylist from './DeskPlaylist.svelte';
   import { deskToastNow, dismissGrace, dismissLost, holdPost, notYet, run, readyCaller } from '../lib/actions.ts';
   import { nextSeat, readinessChip, windowRows } from '../lib/window.ts';
   import { deskName } from '../lib/phone.ts';
@@ -88,7 +90,7 @@
   import { choiceShown, rdesk } from '../lib/rehearsalDesk.svelte.ts';
   import StudioChoice from './StudioChoice.svelte';
   import { NO_SHOW_WORDS, scheduleRows, showName } from '../lib/showName.ts';
-  import { NOT_CONFIRMED, keyedStanding, publicHearsWords, timeWords } from '../lib/keys.ts';
+  import { NOT_CONFIRMED, keyedEnding, keyedStanding, publicHearsWords, timeWords } from '../lib/keys.ts';
   import { keyed as keyedList, loadKeyed } from '../lib/keys.svelte.ts';
 
   const v = $derived(studio.view);
@@ -121,6 +123,8 @@
   /** What the estimate is made of, in plain words, on the one line under it (ADR-0272, ADR-0289). */
   const delayDetail = $derived(delayParts(v?.listener_delay));
   const now = $derived(stationNow());
+  /** The playlist on this window's desk (1.4), for the two lines under the carts. */
+  const pdesk = $derived(windowDesk(v, studio.playlists, prep, studio.cartShow, now));
   const playout = $derived(v?.desk.playout ?? { connected: false, for_ms: null });
   const up = $derived(!!v?.desk.reachable && playout.connected);
   /** The station's mode (ADR-0183): `auto` means automation holds the air and the desk never airs. */
@@ -144,6 +148,10 @@
     const row = keyedList.list?.shows.find((s) => s.id === keyedView.show) ?? null;
     return { ...keyedView, standing: keyedStanding(keyedView), name: row?.name ?? 'The show on now', opens_at_ms: row?.opens_at_ms ?? null };
   });
+  /** The last two minutes of a keyed slot that nothing keyed follows, and the tail after it.
+   *  Not drawn where it would be untrue or idle: everyone hears the show already (not kept), or
+   *  automation holds the air. */
+  const keyedEnds = $derived(!keyedNow || keyedNow.standing === 'not-kept' || auto ? null : keyedEnding(keyedNow.end_ms, now));
   const sources = $derived(v?.sources ?? []);
   // At Solo nothing moves: every tile stays on the stage and the Not on air row is not drawn.
   /** A host's own studio whose link is lost: its place is kept, and its tile stays on the stage. */
@@ -411,7 +419,9 @@
       // The heads-up (handover-window.md) is the clock's news, once an airing: calm, with the
       // clock's mark, and nothing to answer. The host's own tile keeps saying it until the post.
       const headsUp = lastNotice.kind === 'handover.heads_up';
-      return { tone: headsUp ? 'plain' : lastNotice.tone, glyph: headsUp ? 'g-delay' : 'g-good', title: lastNotice.title, msg: lastNotice.message, acts: [] };
+      // A keyed slot that ran out with the studio on air (1.4) carries the key, not a tick.
+      const glyph = headsUp ? 'g-delay' : lastNotice.kind === 'keyed.overrun' ? 'g-key' : 'g-good';
+      return { tone: headsUp ? 'plain' : lastNotice.tone, glyph, title: lastNotice.title, msg: lastNotice.message, acts: [] };
     }
     return null;
   });
@@ -712,6 +722,17 @@
             {:else}
               <div class="extra warn" role="alert">
                 <b>{keyedNow.name}</b> is for people with a key, but playout is not keeping it from the public: everyone hears the show. Restart playout, and see its log.
+              </div>
+            {/if}
+            {#if keyedEnds}
+              <!-- The slot is running out (1.4). A warning in words, and no live region: a
+                   count that moves every second is not read out. -->
+              <div class="extra warn" data-testid="keyed-ending">
+                {#if !keyedEnds.over}
+                  Its slot ends in <b class="num">{dur(Math.ceil(keyedEnds.left_ms / 1000) * 1000)}</b>. What the studio sends after that is public.
+                {:else}
+                  <b>Its slot has ended.</b> What the studio sends now may be heard by everyone.
+                {/if}
               </div>
             {/if}
           </div>
@@ -1145,6 +1166,7 @@
             {/if}
           {/each}
         </div>
+        {#if pdesk}<DeskPlaylist desk={pdesk} />{/if}
       </section>
 
       <!-- The slot a toast and the chat glance share (ADR-0070: `desk.toast`, `desk.chat`). The
@@ -1218,6 +1240,7 @@
         ></span
       >
     {/if}
+    {#if pdesk}<DeskPlaylist desk={pdesk} bar />{/if}
     <span class="item"><svg class="g-muted" aria-hidden="true"><use href="#g-standby" /></svg>Listeners <b>icecast.server</b> · not watched yet</span>
     {#if degradedOnAir}
       <span class="item"

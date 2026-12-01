@@ -3,7 +3,7 @@ title: "Screen callers"
 description: "Talk to each caller off air, write the presenter a line, send the caller to the desk, and handle a decline or a drop."
 type: howto
 status: draft
-last_verified: 2026-11-04
+last_verified: 2026-11-29
 sidebar:
   order: 10
 ---
@@ -18,7 +18,11 @@ Listeners never hear you.
 Callers wait in `screener.queue` in the order they arrived, each with a number.
 Press `↑` or `↓` to move, or `1` to `9` to jump to a caller.
 A caller marked BANNED BEFORE carries the date and reason; nothing of theirs is on air, so screen them or drop them.
-For a caller from the player page the list behind it is the station's `studio.banned` setting; it does not yet come from the chat's moderation log ([What release one does](/docs/reference/release-one-status/)). A telephone caller carries it when their number has been banned (**Ban this number…** on their card, from 1.2).
+A caller from the player page carries it in two cases. The first is when their identity is on the station's `studio.banned` setting. The second, from 1.4, is when they were signed in to the chat on the player page as they called, and that chat account is banned in the chat now: the line under their name says *banned in the chat* with the day, and their card says **Banned in the chat**, with the reason the moderator gave.
+A caller who was not signed in to the chat is not matched, so no mark does not mean the person was never banned.
+A time-out, or a ban that was lifted, does not show.
+The mark is a warning, not a decision: the call came through as any other, the caller is not told, and what happens next is yours.
+A telephone caller carries it when their number has been banned (**Ban this number…** on their card, from 1.2).
 A caller who rang in from the player page shows the line they typed about the call, and a *no consent* tag if they did not agree to be recorded.
 
 ## Talk to them

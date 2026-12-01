@@ -3,7 +3,7 @@ title: "Cart wall"
 description: "The cart wall's panels by name, what each cart says, and its keys."
 type: reference
 status: draft
-last_verified: 2026-11-21
+last_verified: 2026-11-30
 sidebar:
   order: 4
 ---
@@ -146,6 +146,53 @@ The dialog **Load the default pack**, from 1.2.1, opened by **Default pack…** 
 
 The load is the station's own: the sounds go through the media worker one by one, the strip counts them (*Loading carts 3 of 14*), and the wall says when they are loaded.
 The pack goes into the station's banks only. A station with no pack says so here.
+
+## `carts.playlist`
+
+From 1.4. The playlist on the desk: a column to the right of the wall, drawn only while a playlist is on the desk ([Play a playlist](/docs/how-to/play-a-playlist/); the station's side is [Playlists](/docs/reference/playlists/)).
+The wall keeps its six by four keys beside it. The column is 20 rem wide, and 16 rem in a window at most 1,340 px wide or at a large text size; where the wall itself goes to three columns (a window narrower than 1,000 px at the text size in use) the list is drawn under the wall.
+
+| Part | Says, or does |
+|---|---|
+| the head | the list's name (its tooltip says whether it is the show's own or the station's), where the list is (*5 of 14*), and the list's word |
+| the list's word | **WAITS FOR NEXT**, **PLAYS THROUGH**, **HELD** or **ENDED** ([the words](/docs/reference/states/#the-playlists-words)). Pressing it opens the one setting, *After each track*: **Wait for Next**, or **Play the next one**. It is a setting, never a key |
+| under the head | when the list is HELD, the station's reason; in a preparing window, that it plays nothing from there; otherwise how many tracks ahead cannot play |
+| a row | its number, the cart's name, and a time: a track already played is in the second ink with the time it started; the track that plays has its time left, its second line and PLAYING (ENDING under five seconds); a bed says *loop* |
+| the row marked **NEXT** | the track `F8` plays, with the word and the key. One row has it, or none once the list has ended. Where the station's mark is on a row that cannot play, NEXT is drawn on the first row after it that can: that is the one `F8` plays |
+| **FILE MISSING**, **REMOVED** | a row whose sound is gone from the station, and a row whose cart was taken off the wall (it keeps the name it had). Next passes over both and says which it passed |
+| a row with the focus | its tools in place: move up, move down, **Remove** (the cart stays on the wall) and **Next from here** (the mark goes to that row; nothing starts). No drag is needed |
+| the foot | how many tracks are left and how long (*9 left · 31:20*; *about* when a bed is among them, since a bed loops until Next), and about when the list ends |
+| **Next** `F8`, **Stop** `F9`, **Cue** `⇧F8` | the same as the keys. **Add…** opens `carts.playlist-add` |
+
+The rows are reached with `Tab` and moved through with `↑` and `↓`. `⏎` and `Space` on a row do nothing, so a key never means *fire* in the wall and *mark* in the list; on a button they press it. Letters stay the wall's: on this tab every letter of the left hand is a cart.
+
+The list is the station's, not the window's: every live window shows the same rows, mark and times, and closing the app changes nothing.
+A live window shows the list `F8` plays now, which is the show's own while that show has the air and the station's otherwise. A window that is preparing shows its own show's list: it chooses the list and the mark for when the show takes the air, and its Next, Stop and Cue are off.
+A change someone else saved first is refused in the station's words (*Shona Campbell changed this playlist since this window read it*), and the window reads the list again.
+
+At a station older than 1.4 there is no column and no **Playlist…** button, and `F8`, `F9` and `⇧F8` say that the station has no playlists.
+In the rehearsal studio (the Desk tab with **Rehearsal studio** chosen) the three keys play the rehearsed show's list at the rehearsal desk, on a mark of the rehearsal's own, and two lines under the rehearsal's carts show it ([`desk.playlist`](/docs/reference/surfaces/desk/#deskplaylist)). They go to the rehearsal and never to the live desk: the live mark does not move and nothing reaches the air. The column on the Carts tab always shows the live studio's list.
+
+## `carts.playlist-choose`
+
+From 1.4. The dialog **Playlists**, opened by **Playlist…** beside the bank tabs. It lists the show's own playlists and the station's shared ones, each with its length, whether it waits for Next or plays through, and **On the desk** on the one that is.
+
+| Button | Does |
+|---|---|
+| **New playlist** | makes an empty list for that owner. Nothing goes on the desk by itself |
+| **Put on the desk** | puts the list on its owner's desk, in place of the one there, with the mark where it was or on the first track. Nothing starts |
+| **From the top** | puts the mark back on the first track and forgets which tracks have played |
+| **Take off the desk** | the owner then has no list on the desk; a track that is playing plays out, and nothing follows it |
+| **Rename**, **Delete…** | Delete asks first. The carts stay on the wall |
+
+A show's own playlists are changed by an admin, a producer or the show's presenter, as its cart banks are; the station's by any member of staff.
+The desk of the station and of the show on air are live: a preparing window cannot change them, and the dialog says so in the station's words.
+While the dialog is open `F8` does nothing, and it says so. A list that plays through carries on behind it: playing through is the station's doing, not the window's.
+
+## `carts.playlist-add`
+
+From 1.4. The dialog **Add to** the list, opened by **Add…** in the column. Tick carts bank by bank, or **Take the whole bank, in key order**; they go at the end of the list in the order chosen, and each ticked cart shows its place.
+A pad never adds to a list: on air a pad fires. A station playlist takes the station's carts only; a show's takes its own and the station's. The same cart may be in a list more than once: add it again. A list holds 200 tracks at most.
 
 ## `carts.sounding`
 

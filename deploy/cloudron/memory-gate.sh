@@ -140,6 +140,9 @@ desk_cpu() { podman exec $P awk '{print $14 + $15}' "/proc/$desk_pid/stat"; }
 app_cpu() { awk '/^usage_usec/ {print $2}' "$cg/cpu.stat"; }
 
 curl -s -N --max-time "$LOAD_S" -H "Authorization: Bearer $admin" "http://127.0.0.1:$HTTP_PORT/api/v1/studio/events" -o "$out/sse.txt" &
+# The listeners' load from the start: a mount sends a new source only once it holds 12 s of it (1.4).
+. "$here/../../tests/lib/sound.sh"
+sound_wait "http://127.0.0.1:$LISTEN_PORT/programme.opus" 30 -u "listener:$lp" || { echo "memory gate: the listener mount answered but sent no stream within 30 s" >&2; exit 1; }
 for n in $(seq 1 "$LISTENERS"); do
   curl -s -u "listener:$lp" --max-time "$LOAD_S" "http://127.0.0.1:$LISTEN_PORT/programme.opus" -o "$out/l$n.opus" &
 done

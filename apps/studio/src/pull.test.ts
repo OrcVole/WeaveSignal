@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SourceNow } from './lib/api.ts';
 import { WHIP_SOUND_ONLY, tileLink, tileRole } from './lib/hosts.ts';
-import { pullKindOf, pullProblem, pullRefusal, pullStatus } from './lib/pull.ts';
+import { passphraseWords, pullKindOf, pullProblem, pullRefusal, pullStatus } from './lib/pull.ts';
 
 describe('a pull’s address', () => {
   it('is read as the station reads it: web audio, an HLS playlist, or SRT', () => {
@@ -24,14 +24,34 @@ describe('a pull’s address', () => {
     expect(pullProblem('https://')).toBe('The address has no server name.');
     expect(pullProblem('https://finlay:secret@radio.example.org/live')).toMatch(/^Leave out the user name and password/);
     expect(pullProblem('srt://studio.example.org')).toMatch(/needs a port/);
-    expect(pullProblem('srt://studio.example.org:9000?passphrase=abcdefghij')).toMatch(/cannot keep an SRT passphrase yet/);
+    // 1.4 (ADR-0298): a passphrase may be typed in the address, checked as the station checks it.
+    expect(pullProblem('srt://studio.example.org:9000?passphrase=abcdefghij')).toBeNull();
+    expect(pullProblem('srt://studio.example.org:9000?streamid=kettle&passphrase=Glen%20Affric%202026&pbkeylen=32')).toBeNull();
+    expect(pullProblem('srt://studio.example.org:9000?passphrase=short')).toMatch(/10 to 79 characters/);
+    expect(pullProblem(`srt://studio.example.org:9000?passphrase=${'a'.repeat(80)}`)).toMatch(/10 to 79 characters/);
+    expect(pullProblem('srt://studio.example.org:9000?passphrase=aaaaaaaaaa&passphrase=bbbbbbbbbb')).toMatch(/once/);
+    expect(pullProblem('srt://studio.example.org:9000?passphrase=abcdefghij&pbkeylen=20')).toMatch(/16, 24 or 32/);
+    expect(pullProblem('srt://studio.example.org:9000?passphrase=short') ?? '').not.toContain('short');
+    // Review N2: an & inside the passphrase is caught before the station keeps its tail, and a
+    // name written with an escape is a passphrase too (it fails before the fix: both passed).
+    const split = pullProblem('srt://studio.example.org:9000?streamid=kettle&passphrase=Glen7Affric&2026xyz') ?? '';
+    expect(split).toMatch(/%26/);
+    expect(split).not.toMatch(/Glen7Affric|2026xyz/);
+    expect(pullProblem('srt://studio.example.org:9000?streamid=kettle&passphrase=Glen7Affric%262026xyz')).toBeNull();
+    expect(pullProblem('srt://studio.example.org:9000?pass%70hrase=short')).toMatch(/10 to 79 characters/);
+    expect(pullProblem('srt://studio.example.org:9000?streamid=kettle&lowlatency')).toBeNull();
+    expect(pullRefusal('the address has a part with no `=` after the passphrase, so the passphrase may hold an `&`: write each `&` in it as `%26` (and each `%` as `%25`)')).toMatch(/%26/);
     expect(pullProblem(`https://radio.example.org/${'a'.repeat(2048)}`)).toBe('An address is at most 2,048 characters.');
     for (const ok of ['https://radio.example.org/live.mp3', 'http://192.0.2.10:8000/live', 'https://radio.example.org/a.m3u8', 'srt://studio.example.org:9000', 'srt://studio.example.org:9000?streamid=kettle']) expect(pullProblem(ok), ok).toBeNull();
   });
 
   it('puts the station’s own refusals into plainer words, and keeps any other as given', () => {
     expect(pullRefusal("the address points inside the station's own network")).toBe('That address is inside the station’s own network, which the station does not open. Use the stream’s public address.');
-    expect(pullRefusal('an SRT passphrase cannot be kept yet: pull from a listener without one, or have the host send to the station with a show key instead')).toMatch(/^The station cannot keep an SRT passphrase yet/);
+    expect(pullRefusal('an SRT passphrase is 10 to 79 characters (this one is 5)')).toMatch(/^An SRT passphrase is 10 to 79 characters/);
+    expect(pullRefusal('could not connect to 192.0.2.10:9000: the passphrase is wrong, or the listener wants none')).toMatch(/passphrase is wrong/);
+    expect(passphraseWords('kept')).toMatch(/^Passphrase kept/);
+    expect(passphraseWords('unreadable')).toMatch(/can no longer read/);
+    expect(passphraseWords(null)).toBeNull();
     expect(pullRefusal('the name `radio.example.org` does not resolve: check the address')).toBe('The name radio.example.org does not resolve: check the address.');
     expect(pullRefusal('the station calls the SRT address, so it must be a listener\'s (leave out `mode`, or set `mode=caller`)')).toMatch(/the other end must be listening/);
     expect(pullRefusal('something new')).toBe('Something new.');

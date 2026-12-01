@@ -20,13 +20,14 @@
   import { makeShowKey, type MadeKey, type SourceNow } from '../lib/api.ts';
   import { placeError } from '../lib/account.ts';
   import { LABEL_MAX, MONITOR_BY_HAND, labelProblem, monitorLink } from '../lib/hosts.ts';
-  import { PULL_KIND_WORD, PULL_URL_MAX, pullKindOf, pullProblem, pullRefusal, pullStatus } from '../lib/pull.ts';
+  import { PULL_KIND_WORD, PULL_URL_MAX, passphraseWords, pullKindOf, pullProblem, pullRefusal, pullStatus } from '../lib/pull.ts';
   import { loadPublicAddress, sched } from '../lib/schedule.svelte.ts';
 
   let {
     slug,
     name,
     url = null,
+    passphrase = null,
     now = null,
     blocked = '',
     onMade,
@@ -35,6 +36,8 @@
     name: string;
     /** The address kept, once a pull is made. */
     url?: string | null;
+    /** An SRT pull's passphrase (1.4): `kept`, `unreadable`, or none. Never the passphrase. */
+    passphrase?: 'kept' | 'unreadable' | null;
     /** What the station lists of the pull's key now. */
     now?: SourceNow | null;
     /** Why a pull cannot be made yet (the show has a host's keys); empty when it can. */
@@ -100,6 +103,10 @@
 {#if url}
   <div class="pull" data-testid="pulled">
     <p class="line"><b>Pulled by the station</b> from <code>{url}</code></p>
+    {#if passphraseWords(passphrase)}
+      <!-- 1.4 (ADR-0298): the passphrase typed in the address is kept sealed and never shown. -->
+      <p class="hint" class:why={passphrase === 'unreadable'} data-testid="pull-passphrase" data-state={passphrase}>{passphraseWords(passphrase)}</p>
+    {/if}
     <p class="now" role="status">
       {#if chip}<StateChip chip={chip.chip} word={chip.word} sm focusable={false} hoverable={false} />{/if}
       <span>{keptKind ? `${PULL_KIND_WORD[keptKind]}. ` : ''}{status.words}</span>
@@ -116,7 +123,7 @@
         <span class="hint" role="status" aria-live="polite">{copyNote}</span>
       </div>
     {/if}
-    <p class="hint">To change the address, end the key below and pull the new one.</p>
+    <p class="hint">To change the address or its passphrase, end the key below and pull the new one.</p>
   </div>
 {:else if blocked}
   <p class="src-blocked" data-testid="pull-blocked">{blocked}</p>

@@ -87,7 +87,7 @@ export const questions: Question[] = [
     home: true,
     q: 'Is it ready for a real station?',
     a: [
-      'Release 1.3.4 is the fifteenth public release; 1.0.0 came out on 4 November 2026. A station has been installed from the published images on a public server, and a real caller has rung in from a phone and gone to air. Some parts have not run end to end yet: the status page lists them. It has streamed for 24 hours on a server of its own with no restart; two people talking over two real networks has been measured but not judged by ear, and the unsigned Windows installer and the studio app\'s own updater have been run on Windows 11 in a test virtual machine, not on Windows 10.',
+      'Release 1.4.0 is the sixteenth public release; 1.0.0 came out on 4 November 2026. A station has been installed from the published images on a public server, and a real caller has rung in from a phone and gone to air. Some parts have not run end to end yet: the status page lists them. It has streamed for 24 hours on a server of its own with no restart; two people talking over two real networks has been measured but not judged by ear, and the unsigned Windows installer and the studio app\'s own updater have been run on Windows 11 in a test virtual machine, not on Windows 10.',
       'So: run a test show before you put a real one on air, on a server of its own, and read <a href="/docs/reference/release-one-status/">what release one does and leaves out</a>.',
     ],
   },

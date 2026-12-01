@@ -22,6 +22,9 @@
 # The release image (GStreamer built from source, a slim runtime stage) replaces this later.
 
 ARG BASE=localhost/weavesignal-desk-spike:dev
+# Fresh system packages (1.4): as in spike/desk-image/Containerfile, a new date runs every package
+# step again, the same date takes them from the cache. Keep it equal to the base image's.
+ARG PACKAGES_DATE=2026-11-30
 ARG GST_RS_TAG=0.15.4+fixup
 # The commit the tag names (the tag is annotated; this is what it points at): a moved tag fails the build.
 ARG GST_RS_COMMIT=c164a6696fcb0408f72a108e5f35ec25eb047464
@@ -35,7 +38,9 @@ ARG VOAAC_COMMIT=41158e488b3fd4e7e0737789bfc717971ee09f10
 FROM docker.io/library/fedora:44 AS plugins
 ARG GST_RS_TAG
 ARG GST_RS_COMMIT
-RUN dnf -y install --setopt=install_weak_deps=False \
+ARG PACKAGES_DATE
+RUN echo "Fedora packages of ${PACKAGES_DATE}" && dnf -y upgrade --refresh \
+    && dnf -y install --setopt=install_weak_deps=False \
         gcc pkgconf-pkg-config git rust cargo cargo-c \
         glib2-devel gstreamer1-devel gstreamer1-plugins-base-devel libdav1d-devel \
     && dnf clean all
@@ -61,7 +66,9 @@ ARG GST_VERSION
 ARG GST_BAD_SHA256
 ARG VOAAC_TAG
 ARG VOAAC_COMMIT
-RUN dnf -y install --setopt=install_weak_deps=False \
+ARG PACKAGES_DATE
+RUN echo "Fedora packages of ${PACKAGES_DATE}" && dnf -y upgrade --refresh \
+    && dnf -y install --setopt=install_weak_deps=False \
         gcc gcc-c++ make autoconf automake libtool git xz meson ninja-build pkgconf-pkg-config \
         glib2-devel gstreamer1-devel gstreamer1-plugins-base-devel \
     && dnf clean all
@@ -91,7 +98,9 @@ COPY --from=plugins /out/ /usr/lib64/gstreamer-1.0/
 COPY --from=voaac /out/libgstvoaacenc.so /usr/lib64/gstreamer-1.0/
 COPY --from=voaac /out/libvo-aacenc.so.0* /usr/lib64/
 
-RUN dnf -y install --setopt=install_weak_deps=False \
+ARG PACKAGES_DATE
+RUN echo "Fedora packages of ${PACKAGES_DATE}" && dnf -y upgrade --refresh \
+    && dnf -y install --setopt=install_weak_deps=False \
         gcc pkgconf-pkg-config rust cargo clippy rustfmt \
         glib2-devel gstreamer1-devel gstreamer1-plugins-base-devel \
         libdav1d ffmpeg-free procps-ng \
@@ -110,5 +119,5 @@ RUN dnf -y install --setopt=install_weak_deps=False \
     && rm -rf /root/.cache/gstreamer-1.0
 
 LABEL org.opencontainers.image.title="weavesignal-desk-dev" \
-      org.opencontainers.image.description="WeaveSignal desk build and run image (GStreamer 1.28.8, gst-plugins-rs 0.15.4 webrtc with LiveKit, isobmff, hlssink3, dav1d, rtp; SRT)"
+      org.opencontainers.image.description="WeaveSignal desk build and run image (GStreamer from Fedora 44, packages of ${PACKAGES_DATE}; gst-plugins-rs 0.15.4 webrtc with LiveKit, isobmff, hlssink3, dav1d, rtp; SRT)"
 CMD ["cargo", "--version"]

@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import DeskB from './desk/DeskB.svelte';
 import { account } from './lib/account.svelte.ts';
 import type { View } from './lib/api.ts';
-import { NOT_CONFIRMED, keyedStanding } from './lib/keys.ts';
+import { KEYED_ENDING_MS, NOT_CONFIRMED, keyedEnding, keyedStanding } from './lib/keys.ts';
 import { keyed } from './lib/keys.svelte.ts';
 import { studio } from './lib/studio.svelte.ts';
 
@@ -125,5 +125,47 @@ describe('the desk’s What the public hears now', () => {
     expect(NOT_CONFIRMED.body).toContain('should be playing the station’s own fallback, not the show');
     expect(NOT_CONFIRMED.body).not.toMatch(/is playing|they hear/);
     expect(NOT_CONFIRMED.act).toContain('restart playout');
+  });
+});
+
+describe('a keyed slot running out', () => {
+  it('says nothing until the last two minutes, then counts, then says the end has passed', () => {
+    expect(keyedEnding(NOW + KEYED_ENDING_MS + 1, NOW)).toBeNull();
+    expect(keyedEnding(NOW + KEYED_ENDING_MS, NOW)).toEqual({ over: false, left_ms: KEYED_ENDING_MS });
+    expect(keyedEnding(NOW + 1, NOW)).toEqual({ over: false, left_ms: 1 });
+    expect(keyedEnding(NOW, NOW)).toEqual({ over: true });
+    expect(keyedEnding(NOW - 4_000, NOW)).toEqual({ over: true });
+  });
+
+  it('says nothing where the station sends no end', () => {
+    expect(keyedEnding(null, NOW)).toBeNull();
+    expect(keyedEnding(undefined, NOW)).toBeNull();
+  });
+
+  const kept = { show: SHOW, kept: true, confirmed: true, public_hears: 'slate_file' };
+  const ending = (p: string): string => /data-testid="keyed-ending"[\s\S]*?<\/div>/.exec(p)?.[0] ?? '';
+
+  it('counts down on the desk, in words and outside any live region', () => {
+    const p = panel({ ...kept, end_ms: NOW + 90_000 });
+    expect(text(p)).toContain('Its slot ends in 1:30 . What the studio sends after that is public.');
+    expect(ending(p)).not.toBe('');
+    expect(p).not.toMatch(/role="alert"|role="status"|aria-live/);
+  });
+
+  it('says the slot has ended while the station still holds the window', () => {
+    const p = panel({ ...kept, end_ms: NOW - 3_000 });
+    expect(text(p)).toContain('Its slot has ended. What the studio sends now may be heard by everyone.');
+  });
+
+  it('is not drawn early, without an end, or when everyone hears the show already', () => {
+    expect(panel({ ...kept, end_ms: NOW + 180_000 })).not.toContain('keyed-ending');
+    expect(panel({ ...kept, end_ms: null })).not.toContain('keyed-ending');
+    expect(panel(kept)).not.toContain('keyed-ending');
+    expect(panel({ ...kept, kept: false, end_ms: NOW + 90_000 })).not.toContain('keyed-ending');
+  });
+
+  it('is not drawn while automation holds the air', () => {
+    studio.view = { ...view({ ...kept, end_ms: NOW + 90_000 }), mode: 'auto' };
+    expect(render(DeskB).body).not.toContain('keyed-ending');
   });
 });

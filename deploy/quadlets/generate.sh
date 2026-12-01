@@ -20,6 +20,13 @@
 #   cp OUT/containers/systemd/* ~/.config/containers/systemd/
 #   cp OUT/systemd/* ~/.config/systemd/user/
 #   systemctl --user daemon-reload && systemctl --user start <project>.target
+#
+# On a public station there is also <project>-turn-renew.timer. LiveKit reads TURN over TLS's
+# certificate once, when it starts; to have it read each renewed one by itself:
+#   systemctl --user enable --now <project>-turn-renew.timer
+# It runs `weavesignal.sh --renew-turn --if-idle` daily, which restarts LiveKit's unit alone, only
+# when the certificate is newer than LiveKit's start, nobody is in a room and the desk is not on
+# air. It calls this checkout's weavesignal.sh with this settings file: generate again if either moves.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 compose_dir=$(cd "$here/../compose" && pwd)
@@ -33,7 +40,7 @@ while [ $# -gt 0 ]; do
     --out) out=${2:?}; shift ;;
     --project) project=${2:?}; shift ;;
     --create-secrets) create=true ;;
-    -h|--help) sed -n '5,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '5,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "generate.sh: unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -58,7 +65,7 @@ grep -qx 'REHEARSAL=true' "$env_file" && files+=(-f rehearsal.yaml)
 grep -qx 'GPU=nvidia' "$env_file" && grep -qx 'VIDEO=true' "$env_file" && files+=(-f gpu.yaml)
 resolved=$(cd "$compose_dir" && podman compose --env-file "$env_file" -p "$project" "${files[@]}" config --format json)
 # The conversion reads the resolved bundle on standard input; the program itself comes on fd 3.
-CREATE=$create PROJECT=$project OUT=$out ENV_FILE=$env_file python3 -I /dev/fd/3 <<< "$resolved" 3<<'PY'
+CREATE=$create PROJECT=$project OUT=$out ENV_FILE=$env_file RENEW=$compose_dir/weavesignal.sh python3 -I /dev/fd/3 <<< "$resolved" 3<<'PY'
 import json, os, shlex, subprocess, sys
 
 c = json.load(sys.stdin)
@@ -205,6 +212,26 @@ for service, s in sorted(c["services"].items()):
 write(os.path.join(sysdir, f"{project}.target"),
       header + f"[Unit]\nDescription=WeaveSignal station {project}\n"
       + "Wants=" + " ".join(n + ".service" for n in names) + "\n\n[Install]\nWantedBy=default.target\n")
+
+if env.get("PUBLIC_DOMAIN"):
+    # The opt-in renewal of TURN over TLS's certificate: the timer does nothing until enabled.
+    def word(value):
+        # One argument in a unit: quoted, with systemd's specifier and variable signs doubled.
+        if any(ch in value for ch in '\n"\\'):
+            sys.exit(f"generate.sh: a quote, a backslash or a line break cannot go into a unit: {value!r}")
+        return '"' + value.replace("%", "%%").replace("$", "$$") + '"'
+    renew = [os.environ["RENEW"], "--renew-turn", "--if-idle", "--engine", "podman", "--project", project, "--env-file", os.environ["ENV_FILE"]]
+    path = os.environ.get("PATH", "")
+    if any(ch in path for ch in '\n"\\'):
+        sys.exit("generate.sh: PATH holds a quote, a backslash or a line break, which a unit cannot carry")
+    write(os.path.join(sysdir, f"{project}-turn-renew.service"),
+          header + f"[Unit]\nDescription=WeaveSignal {project}: LiveKit reads a renewed TURN certificate, if the station is idle\n"
+          f"After={project}-livekit.service\n\n[Service]\nType=oneshot\n"
+          # Podman's compose provider may live outside systemd's short PATH.
+          f"Environment=\"PATH={path.replace('%', '%%')}\"\nExecStart={' '.join(word(a) for a in renew)}\n")
+    write(os.path.join(sysdir, f"{project}-turn-renew.timer"),
+          header + f"[Unit]\nDescription=WeaveSignal {project}: look daily for a renewed TURN certificate\n\n"
+          "[Timer]\nOnCalendar=*-*-* 04:30:00\nRandomizedDelaySec=15min\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n")
 
 if os.environ["CREATE"] == "true":
     for secret, value in secrets:

@@ -190,15 +190,46 @@ if (run('subscribe')) {
     /** What a person sees of the legend: the words that are drawn, not the ones kept for a screen reader. */
     const seen = () => legend.evaluate((el) => [...el.querySelectorAll('.li')].map((li) => [...li.querySelectorAll('.full, .short')].filter((x) => getComputedStyle(x).display !== 'none' && x.getBoundingClientRect().width > 2).map((x) => x.textContent.trim()).join('')).join(' | '));
     const FULL = 'Live | Automation fills the gaps | A date from the show’s rule | Conflict | Aired, frozen';
+    const SHORT = 'Live | Automation | From the rule | Conflict | Aired';
     const fitNow = () => legend.getAttribute('data-fit');
-    if (SIZE.width === 1440 && SIZE.text === 1) check('in a short week the legend has its words in full', (await fitNow()) === 'words' && (await seen()) === FULL, `${await fitNow()}: ${await seen()}`);
+    /** The legend has the widest form the line has room for: its words, or the form before the one it has would wrap. */
+    const widest = async (form) => (form === 'words' ? (await seen()) === FULL : await legend.evaluate((el) => { const was = el.dataset.fit; const order = ['words', 'short', 'glyphs']; el.dataset.fit = order[order.indexOf(was) - 1]; const p = el.previousElementSibling; let q = p; while (q && !q.offsetWidth) q = q.previousElementSibling; const wraps = el.offsetTop >= q.offsetTop + q.offsetHeight; el.dataset.fit = was; return wraps; }));
+    const pinned = SIZE.width === 1440 && SIZE.text === 1;
+    const form0 = await fitNow();
+    check('in this week the legend has the widest form the line has room for', await widest(form0), form0);
+    if (pinned) {
+      // Since Rota joined the views (release 1.2) a short week at 1440 by 900 has no room for the words in full: they
+      // need 560 px and the line has 524 (measured 2026-11-30; without Rota's 54 px they fitted with 18 to spare, as when
+      // this was written). The legend gives way, as it was made to, and the toolbar stays on one line, which is the rule
+      // (week-clashes.md). Until 1.4 this check still asked for the words in full here, and failed from 1.2 on.
+      check('in a short week at 1440 by 900 the legend has its shorter words', form0 === 'short' && (await seen()) === SHORT, `${form0}: ${await seen()}`);
+      // The words in full are for a window with the room: the first width that holds them, found by trying, as the
+      // legend itself does. It is well short of the width where the two calendar-file buttons take their words (118 rem).
+      let roomy = null;
+      for (let w = SIZE.width + 10; w <= 1700 && roomy === null; w += 10) {
+        await page.setViewportSize({ width: w, height: SIZE.height });
+        await sleep(300);
+        if ((await fitNow()) === 'words') roomy = w;
+      }
+      check('a little wider, the short week has the legend’s words in full, on the one line', roomy !== null && (await seen()) === FULL && (await oneLine()), `${roomy} px wide: ${await seen()}`);
+      // And there the longest range the toolbar says takes the room back: the words give way to the shorter ones.
+      for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowLeft');
+      await sleep(900);
+      check('and there the week of 28 September – 4 October makes it give way to shorter words', (await rangeText(page)) === '28 September – 4 October 2026' && (await fitNow()) === 'short' && (await seen()) === SHORT && (await oneLine()), `${await rangeText(page)}, ${await fitNow()}: ${await seen()}`);
+      await page.keyboard.press('t');
+      await sleep(900);
+      check('back in the short week it has its words in full again', (await fitNow()) === 'words' && (await seen()) === FULL, `${await fitNow()}: ${await seen()}`);
+      await page.setViewportSize({ width: SIZE.width, height: SIZE.height });
+      await sleep(600);
+      check('and back at 1440 by 900 its shorter words', (await fitNow()) === 'short', await fitNow());
+    }
     for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowLeft');
     await sleep(900);
     const form = await fitNow();
     check('in the week of 28 September – 4 October the toolbar is still one line', (await rangeText(page)) === '28 September – 4 October 2026' && (await oneLine()), `${await rangeText(page)}, the legend as ${form}`);
-    check('the legend has the widest form the line has room for', form === 'words' ? (await seen()) === FULL : await legend.evaluate((el) => { const was = el.dataset.fit; const order = ['words', 'short', 'glyphs']; el.dataset.fit = order[order.indexOf(was) - 1]; const p = el.previousElementSibling; let q = p; while (q && !q.offsetWidth) q = q.previousElementSibling; const wraps = el.offsetTop >= q.offsetTop + q.offsetHeight; el.dataset.fit = was; return wraps; }), form);
+    check('the legend has the widest form the line has room for', await widest(form), form);
     if (SIZE.width === 1440 && SIZE.text === 1) {
-      check('at 1440 by 900 it gives way to shorter words', form === 'short' && (await seen()) === 'Live | Automation | From the rule | Conflict | Aired', `${form}: ${await seen()}`);
+      check('at 1440 by 900 it has its shorter words there too', form === 'short' && (await seen()) === SHORT, `${form}: ${await seen()}`);
       check('a shortened item keeps its full words: as its tooltip, and for a screen reader', (await legend.locator('.li').nth(1).getAttribute('title')) === 'Automation fills the gaps' && (await legend.locator('.li').nth(2).getAttribute('title')) === 'A date from the show’s rule' && (await legend.locator('.li').nth(0).getAttribute('title')) === null && (await legend.locator('.li').nth(1).locator('.full').innerText()).trim() === 'Automation fills the gaps' && (await legend.locator('.li').nth(1).locator('.short').getAttribute('aria-hidden')) === 'true');
       check('Conflict keeps its own tooltip', (await legend.locator('.li').nth(3).getAttribute('title')) === 'Where shows clash, one is open and the others fold beside it');
       await shot(page, '01b-toolbar-two-months');
@@ -215,7 +246,7 @@ if (run('subscribe')) {
     }
     await page.keyboard.press('t');
     await sleep(900);
-    check('back in this week the legend is as it was', (await rangeText(page)) === '9 – 15 November 2026' && (await oneLine()) && (SIZE.width !== 1440 || SIZE.text !== 1 || (await fitNow()) === 'words'), `${await rangeText(page)}: ${await fitNow()}`);
+    check('back in this week the legend is as it was', (await rangeText(page)) === '9 – 15 November 2026' && (await oneLine()) && (await fitNow()) === form0, `${await rangeText(page)}: ${await fitNow()}, was ${form0}`);
   }
 
   if (!wide) {

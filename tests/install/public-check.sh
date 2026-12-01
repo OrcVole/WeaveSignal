@@ -66,7 +66,8 @@ stub getent 'if [ "${1:-} ${2:-}" = "ahostsv4 station.test" ] && [ -n "${STUB_A-
   printf "%s     STREAM station.test\n" "${STUB_A-203.0.113.7}"; exit 0
 fi; exit 2'
 stub loginctl 'case "$*" in *show-user*) echo yes ;; esac'
-stub systemctl 'case "$*" in *is-enabled*) exit 0 ;; esac'
+# STUB_QUADLET makes the station's LiveKit unit active, as on a Quadlets station.
+stub systemctl 'case "$*" in *is-enabled*) exit 0 ;; *is-active*-livekit.service*) [ -n "${STUB_QUADLET:-}" ] || exit 3 ;; esac'
 low_file="$run/port-start"; echo 1024 > "$low_file"
 n=0
 install() { # arguments for weavesignal.sh; env in the caller; output in $out, the settings in $env_out
@@ -105,7 +106,9 @@ grep -qF "LiveKit's public address: 203.0.113.7 (the A record of $domain). STUN 
 [ "$(stat -c %a "$env_out")" = 600 ] || fail "the settings file is not mode 600"
 called "compose --env-file $env_out -p public-check -f compose.yaml -f public.yaml up -d" || { cat "$calls" >&2; fail "compose did not get -f public.yaml"; }
 grep -q "Open to the internet: TCP 80 and 443" "$out" && grep -qF "TCP 5349 (TURN over TLS)" "$out" || fail "the output does not list what to open"
-grep -qF "renew-turn" "$out" || fail "the output does not mention renewal"
+grep -qE "^  30 4 \* \* \* (XDG_RUNTIME_DIR=[^ ]+ )?PATH=.+ [^ ]+/deploy/compose/weavesignal\.sh --renew-turn --if-idle --engine podman --project public-check --env-file [^ ]+ >> " "$out" \
+  || { cat "$out" >&2; fail "the output does not give the daily crontab line for the renewal"; }
+! grep -qi "thirty days" "$out" || fail "the output still gives a fixed number of days"
 ! grep -qF "$(setting CONTROL_ADMIN_TOKEN)" "$out" || fail "the admin token was printed"
 pass "--public: the name, 443, 80 and 5349, derived addresses, forwarded_for, the overlay passed to Compose, mode 600"
 
@@ -118,6 +121,11 @@ pass "a second run changes nothing, and the route stays on without the flag"
 install --status; called "-f public.yaml ps" || fail "--status does not see the proxy"
 install --renew-turn; called "-f public.yaml restart livekit" || fail "--renew-turn did not restart LiveKit"
 pass "--status and --renew-turn use the overlay"
+# A Quadlets station (no Compose container, the unit active): its unit is what is restarted.
+STUB_QUADLET=1 install --renew-turn; called "systemctl --user --job-mode=ignore-dependencies restart public-check-livekit.service" || fail "--renew-turn did not restart a Quadlets station's LiveKit"
+! called "restart livekit" || fail "--renew-turn also asked Compose to restart a Quadlets station's LiveKit"
+if install --if-idle 2>/dev/null; then fail "--if-idle without --renew-turn was accepted"; fi
+pass "--renew-turn on a Quadlets station restarts its unit; --if-idle alone is refused"
 
 # LiveKit's public address and the STUN servers (ADR-0290).
 n=$((n + 1)); : > "$calls"; out="$run/out-nodeip.txt"

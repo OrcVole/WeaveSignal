@@ -48,6 +48,11 @@ export interface PhoneStatus {
    *  `PHONE_DEFAULT_VOICE`, changed with `PUT /api/v1/phone/consent`). */
   default_voice?: ConsentVoice | null;
   default_voice_help?: string;
+  /** The installation's `phone.consent_words` (`PHONE_CONSENT_WORDS`), which applies again when
+   *  the setting is put back (1.4, ADR-0298). Absent with the line off, and before 1.4. */
+  consent_words_file?: boolean | null;
+  /** The installation's `phone.default_voice` (`PHONE_DEFAULT_VOICE`), as above. */
+  default_voice_file?: ConsentVoice | null;
   /** Where the line's trunk and dispatch rule stand in LiveKit (1.2.1): calls reach the line
    *  only once they are `made`. Absent with the line off, and from a 1.2.0 station. */
   trunk?: PhoneTrunk | null;
@@ -111,7 +116,24 @@ export async function previewVoice(voice: Exclude<ConsentVoice, 'own'>): Promise
 
 /** Change whether the words play, or which shipped voice plays (an admin's): kept by the
  *  station, over the settings file, from the next call. */
-export const setConsent = (c: { consent_words?: boolean; default_voice?: ConsentVoice }) => ask<PhoneStatus>('PUT', '/api/v1/phone/consent', c);
+export const setConsent = (c: { consent_words?: boolean; default_voice?: ConsentVoice; reset?: ConsentSetting[] }) => ask<PhoneStatus>('PUT', '/api/v1/phone/consent', c);
+
+/** The two settings the studio may put back to the installation's (1.4, ADR-0298). */
+export type ConsentSetting = 'consent_words' | 'default_voice';
+
+/** What each setting would go back to, where its value in force differs from the installation's
+ *  (null where it does not, or the station does not say). Only while the screen may change them. */
+export function consentBacks(s: PhoneStatus | null | undefined): { words: boolean | null; voice: ConsentVoice | null } {
+  if (!s || !canSetConsent(s)) return { words: null, voice: null };
+  const words = typeof s.consent_words_file === 'boolean' && s.consent_words !== s.consent_words_file ? s.consent_words_file : null;
+  const voice = s.default_voice_file != null && s.default_voice !== s.default_voice_file ? s.default_voice_file : null;
+  return { words, voice };
+}
+
+/** A voice's name as the button names it. */
+export function voiceName(v: ConsentVoice): string {
+  return v === 'own' ? 'the station’s own only' : (DEFAULT_VOICES.find((d) => d.voice === v)?.name ?? v);
+}
 
 export interface PhoneBan {
   ban_key: string;

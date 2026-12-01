@@ -33,6 +33,10 @@
   import BankEditor from './BankEditor.svelte';
   import PackLoader from './PackLoader.svelte';
   import { sandboxed } from '../lib/api.ts';
+  import { windowDesk } from '../lib/playlistDesk.ts';
+  import Playlist from './Playlist.svelte';
+  import PlaylistChoose from './PlaylistChoose.svelte';
+  import PlaylistAdd from './PlaylistAdd.svelte';
 
   /** The duck depth the desk's mixer uses (crates/mixer, `DUCK_DB`). */
   const DUCK_DB = 12;
@@ -48,6 +52,9 @@
   const cat = $derived(studio.catalogue);
   const now = $derived(stationNow());
   const bank = $derived(bankAt(cat, studio.bank));
+  /** The playlist on this window's desk (1.4): the list F8 plays, or a preparing window's own
+   *  show's. Null with none on the desk, and at a station older than 1.4. */
+  const pdesk = $derived(windowDesk(v, studio.playlists, prep, studio.cartShow, now));
   /** The name of the show whose own banks this window works with, for the strip's words. */
   const showName = $derived(cartShowName());
   /** What the last press did, or why it did not: until it lapses or Esc puts it away. */
@@ -233,6 +240,12 @@
           >
         {/if}
       {/if}
+      <!-- The playlists (1.4): not drawn at a station older than 1.4, whose view has none. -->
+      {#if v?.playlist}
+        <button type="button" class="btn sm bankedit" aria-haspopup="dialog" data-testid="playlist-open" title="The playlists: put one on the desk, make one, rename or delete" onclick={() => (studio.playlistDialog = 'choose')}
+          ><svg aria-hidden="true"><use href="#g-next" /></svg>Playlist…</button
+        >
+      {/if}
       <div class="right">
         {#if dragging}
           <span class="state hollow hollow-accent sm"><svg class="g-accent" aria-hidden="true"><use href="#g-drop" /></svg>Drop on a pad</span>
@@ -360,7 +373,13 @@
     <CartEditor />
     <BankEditor />
     <PackLoader />
+    {#if v?.playlist}
+      <PlaylistChoose />
+      <PlaylistAdd desk={pdesk} />
+    {/if}
   </section>
+
+  {#if pdesk}<Playlist desk={pdesk} />{/if}
 
   <footer class="now" data-panel="carts.sounding">
     <span class="caps" data-panel-title>Sounding</span>

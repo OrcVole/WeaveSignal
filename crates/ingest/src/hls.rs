@@ -609,9 +609,13 @@ a.ts
             ok("application/vnd.apple.mpegurl", ended.as_bytes()),
             ok("application/vnd.apple.mpegurl", ended.as_bytes()),
         ]);
-        let mut o = crate::pull::open(&format!("http://127.0.0.1:{port}/radio/Index.m3u8"), true)
-            .await
-            .unwrap();
+        let mut o = crate::pull::open(
+            &format!("http://127.0.0.1:{port}/radio/Index.m3u8"),
+            true,
+            None,
+        )
+        .await
+        .unwrap();
         assert_eq!(o.format, "mpegts");
         let mut got = Vec::new();
         while let Some(b) = o.input.recv().await {
@@ -619,7 +623,12 @@ a.ts
         }
         assert_eq!(got, ts);
         // Opened again, an ended playlist is refused rather than replayed.
-        let e = crate::pull::open(&format!("http://127.0.0.1:{port}/radio/Index.m3u8"), true).await;
+        let e = crate::pull::open(
+            &format!("http://127.0.0.1:{port}/radio/Index.m3u8"),
+            true,
+            None,
+        )
+        .await;
         assert!(matches!(e, Err(PullError::Playlist(_))), "{:?}", e.err());
         assert_eq!(
             server.join().unwrap(),

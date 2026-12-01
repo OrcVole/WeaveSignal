@@ -33,6 +33,12 @@ The rules are short: a grace of 4 s, a place kept for 40 s.
 4. At the second show's post, after the grace, the SRT pull takes the air.
    The first pull, its door closed, is closed: a pull is never a private test.
 5. The SRT partner drops and comes back: LINK LOST, reopened, on air again.
+6. (1.4, ADR-0298) Two libsrt listeners that need a passphrase (GStreamer's `srtsink`, AES-128 and
+   AES-256): the passphrase typed in the address is taken out of it and kept sealed, and the pulls
+   stand by and are heard. A wrong passphrase, and one kept for a listener that wants none, never
+   stand by. The passphrase is in no answer, no pull address in the database, no log of the control
+   plane, the ingest or the desk, and no command line in the ingest's container. 1.3.3 fails this
+   step at once: it refuses the address (422).
 
 ## Found on its first runs (2026-11-21)
 

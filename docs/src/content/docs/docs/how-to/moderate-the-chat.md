@@ -16,7 +16,8 @@ Nothing here makes a station compliant with any law: the station decides how it 
 
 Before anyone sees a message, the chat applies the station's rules (ADR-0036):
 
-- a word filter (rustrict only, ADR-0037): a flagged message waits for you, however long;
+- a word filter (rustrict, ADR-0037): a flagged message waits for you, however long;
+- the station's own list of blocked words, which an admin, a producer or a presenter keeps in Settings ([Block words in the chat](/docs/how-to/block-words-in-the-chat/)): a message with one of them waits for you in the same way, marked *station word list*;
 - a rate limit, and accounts must be 10 minutes old to post;
 - links only from trusted chatters;
 - with **Hold new accounts** (`K`) on, messages from accounts under a day old wait 5 s for you, then go to the room by themselves; a guest's always do.
@@ -45,6 +46,8 @@ An intimate-image report comes first, with its 48-hour clock.
 Choose what happens (`1` hide, `2` hide and time out, `3` hide and ban) and why (`A` `S` `T` `I` `M` `E`; for a picture also `C`, [below](#chatters-pictures)), add a note for the log if you like, and press `⏎`.
 The chatter receives a statement of reasons at once: what was done, why, whether the word filter was involved, and that they may ask for a review within 14 days.
 Every act is logged with your name, the reason and the time.
+
+From 1.4 a ban also reaches the screener. If a banned chatter calls the studio from the player page while signed in to the chat, their caller is marked BANNED BEFORE, headed **Banned in the chat**, with the day and the reason you chose ([Screen callers](/docs/how-to/screen-callers/#pick-a-caller)). A time-out does not, and lifting the ban stops it for the next call. The caller is never told.
 
 ![The statement of reasons open on the held message: what happens to the chatter, why, a note for the log, and the words they will receive.](../../../../assets/screens/how-to-moderate-the-chat-statement.png)
 

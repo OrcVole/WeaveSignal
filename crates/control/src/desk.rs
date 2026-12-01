@@ -923,18 +923,49 @@ pub(crate) mod fake {
             let gone: Vec<_> = self.sounding.iter().filter(|s| s.6).cloned().collect();
             self.sounding.retain(|s| !s.6);
             for s in gone {
-                self.event("ended", &s.0, &s.3, s.4, s.5);
+                self.event("ended", &s.0, &s.3, s.4, s.5, Some("stopped"));
             }
         }
 
-        fn event(&mut self, kind: &str, cart: &str, mode: &str, cue: bool, play: u64) {
+        /// One play ends as the desk's pass would end it: `ran_out`, `stopped` or `failed`.
+        pub fn end_play(&mut self, play: u64, end: &str) {
+            let Some(at) = self.sounding.iter().position(|s| s.5 == play) else {
+                return;
+            };
+            let s = self.sounding.remove(at);
+            self.event("ended", &s.0, &s.3, s.4, s.5, Some(end));
+        }
+
+        /// The desk starts again: nothing sounds, and it numbers its plays and events from 1.
+        pub fn restart(&mut self, started_ms: u64) {
+            self.sounding.clear();
+            self.plays.clear();
+            self.play = 0;
+            self.started_ms = Some(started_ms);
+        }
+
+        /// The play number the desk gave the last fire.
+        pub fn last_play(&self) -> u64 {
+            self.play
+        }
+
+        fn event(
+            &mut self,
+            kind: &str,
+            cart: &str,
+            mode: &str,
+            cue: bool,
+            play: u64,
+            end: Option<&str>,
+        ) {
             let seq = self.plays.len() as u64 + 1;
             let pool = if mode == "bed" { "bed" } else { "shot" };
             self.plays.push(
                 json!({"seq": seq, "play": play, "event": kind, "cart": cart,
                 "mode": mode, "pool": pool, "player": 1, "cue": cue, "at_ms": 1_000 + seq,
                 "played_ms": if kind == "ended" { Some(500) } else { None },
-                "end": if kind == "ended" { Some("stopped") } else { None }}),
+                "end": end,
+                "error": (end == Some("failed")).then_some("the file could not be decoded")}),
             );
         }
 
@@ -967,7 +998,8 @@ pub(crate) mod fake {
                         "mode": self.mode, "delay": delay, "video": video, "phone": self.phone,
                         "desk_mode": self.desk_mode, "started_ms": self.started_ms,
                         "carts": {"ducked": self.mic_open || sweeping, "mic_open": self.mic_open,
-                            "sounding": sounding, "play_seq": self.plays.len()}})
+                            "sounding": sounding, "play_seq": self.plays.len(),
+                            "started_ms": self.started_ms.unwrap_or(0)}})
                 }
                 "cart_fire" => {
                     let file = v["file"].as_str().unwrap_or_default();
@@ -1001,7 +1033,7 @@ pub(crate) mod fake {
                         self.play,
                         false,
                     ));
-                    self.event("fired", &cart, &mode, cue, self.play);
+                    self.event("fired", &cart, &mode, cue, self.play, None);
                     json!({"ok": true, "pool": pool, "player": n, "play": self.play})
                 }
                 "cart_stop" => {

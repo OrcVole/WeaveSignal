@@ -131,14 +131,29 @@ struct Config {
     vban: Option<VbanConfig>,
 }
 
-/// A pull the control plane names: its key, its address, and whether the station's own network
-/// may be reached.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+/// A pull the control plane names: its key, its address, whether the station's own network
+/// may be reached, and for an SRT listener that needs one the passphrase (1.4), which `Debug`
+/// leaves out so no log line holds it. A changed passphrase is a changed job: the pull is
+/// opened again.
+#[derive(Clone, Deserialize, PartialEq)]
 struct PullJob {
     key_id: String,
     url: String,
     #[serde(default)]
     allow_private: bool,
+    #[serde(default)]
+    passphrase: Option<String>,
+}
+
+impl std::fmt::Debug for PullJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PullJob")
+            .field("key_id", &self.key_id)
+            .field("url", &self.url)
+            .field("allow_private", &self.allow_private)
+            .field("passphrase", &self.passphrase.as_ref().map(|_| "(kept)"))
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -519,7 +534,7 @@ async fn pull_task(shared: Ingest, job: PullJob, mut ended: tokio::sync::watch::
         }
         let tried = Instant::now();
         let opened = tokio::select! {
-            o = crate::pull::open(&job.url, job.allow_private) => o,
+            o = crate::pull::open(&job.url, job.allow_private, job.passphrase.as_deref()) => o,
             _ = ended.wait_for(|e| *e) => return,
         };
         let opened = match opened {

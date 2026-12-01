@@ -28,6 +28,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures::{SinkExt, StreamExt};
+use srt_protocol::options::{KeySize, Passphrase};
 use srt_tokio::SrtSocket;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -60,6 +61,12 @@ pub enum PullError {
     NoName(String),
     #[error("could not connect to {0}")]
     Connect(String),
+    /// An SRT call with a passphrase that no listener answered (1.4): the passphrase or its
+    /// length is wrong, or the listener wants none. The passphrase is never in the words.
+    #[error("could not connect to {0}: the passphrase is wrong, or the listener wants none")]
+    Passphrase(String),
+    #[error("the passphrase the station keeps cannot be used: {0}")]
+    BadPassphrase(&'static str),
     #[error("the server answered {0}")]
     Status(u16),
     #[error("the station cannot read this stream's type ({0}); MP3, AAC, Ogg or FLAC can be read")]
@@ -233,11 +240,15 @@ pub fn address_of(t: &PullTarget) -> String {
     format!("{host}:{}", t.port).chars().take(64).collect()
 }
 
-/// Open the pull at `url`, as its kind says.
-pub async fn open(url: &str, allow_private: bool) -> Result<Opened, PullError> {
+/// Open the pull at `url`, as its kind says; `passphrase` is an SRT listener's (1.4).
+pub async fn open(
+    url: &str,
+    allow_private: bool,
+    passphrase: Option<&str>,
+) -> Result<Opened, PullError> {
     let t = parse_pull_url(url, allow_private)?;
     match t.kind {
-        PullKind::Srt => open_srt(&t, allow_private).await,
+        PullKind::Srt => open_srt(&t, allow_private, passphrase).await,
         PullKind::Http => open_http(Arc::new(Fetcher::new(allow_private)), t).await,
         PullKind::Hls => crate::hls::open(Arc::new(Fetcher::new(allow_private)), t).await,
     }
@@ -291,9 +302,15 @@ pub async fn open_http(fetcher: Arc<Fetcher>, t: PullTarget) -> Result<Opened, P
 
 /// An SRT listener, called: its name resolved and every address checked, then each called in
 /// turn with the address's `streamid` (the access-control form `#!::r=…,m=request` is passed as
-/// written). The listener sends MPEG-TS. An address with a passphrase never gets here: the control
-/// plane does not keep one.
-pub async fn open_srt(t: &PullTarget, allow_private: bool) -> Result<Opened, PullError> {
+/// written). The listener sends MPEG-TS. With a passphrase (1.4, kept sealed by the control plane
+/// and handed over on its internal route) the call is encrypted, with the address's `pbkeylen`
+/// if it gives one; the passphrase never reaches a log or an error.
+pub async fn open_srt(
+    t: &PullTarget,
+    allow_private: bool,
+    passphrase: Option<&str>,
+) -> Result<Opened, PullError> {
+    let keys = srt_keys(t, passphrase)?;
     let found = tokio::time::timeout(RESOLVE, tokio::net::lookup_host((t.host.as_str(), t.port)))
         .await
         .map_err(|_| PullError::NoName(t.host.clone()))?
@@ -306,14 +323,20 @@ pub async fn open_srt(t: &PullTarget, allow_private: bool) -> Result<Opened, Pul
     let stream_id = t.query_value("streamid");
     let mut socket = None;
     for a in &addrs {
-        let call = srt_caller().call(*a, stream_id.as_deref());
+        let call = srt_caller(keys.clone()).call(*a, stream_id.as_deref());
         if let Ok(Ok(s)) = tokio::time::timeout(CONNECT, call).await {
             socket = Some(s);
             break;
         }
     }
     let Some(mut socket) = socket else {
-        return Err(PullError::Connect(address_of(t)));
+        // srt-tokio's own error is not passed on: it says nothing a person can act on, and
+        // nothing of it is needed to tell the two cases apart.
+        return Err(if keys.is_some() {
+            PullError::Passphrase(address_of(t))
+        } else {
+            PullError::Connect(address_of(t))
+        });
     };
     let (tx, rx) = mpsc::channel::<Bytes>(256);
     let task = tokio::spawn(async move {
@@ -342,10 +365,39 @@ pub const SRT_CALL_MSS: u64 = 1500;
 /// the pull got nothing (`just test-pull`, 2026-11-21). The station only receives on this
 /// connection, and srt-tokio uses the value only for the handshake and to cut what it sends, so
 /// the call announces SRT's real MSS.
-fn srt_caller() -> srt_tokio::SrtSocketBuilder {
+fn srt_caller(keys: Option<(KeySize, Passphrase)>) -> srt_tokio::SrtSocketBuilder {
     SrtSocket::builder().set(|o| {
         o.sender.max_payload_size = srt_tokio::options::PacketSize(SRT_CALL_MSS);
+        if let Some((size, pass)) = keys {
+            o.encryption.key_size = size;
+            o.encryption.passphrase = Some(pass);
+        }
     })
+}
+
+/// The call's encryption from the passphrase and the address's `pbkeylen` (unset leaves it to the
+/// listener, as SRT's documentation advises for a caller). Checked here with srt-protocol's own
+/// types, since the builder's `encryption()` panics on a value it does not take.
+fn srt_keys(
+    t: &PullTarget,
+    passphrase: Option<&str>,
+) -> Result<Option<(KeySize, Passphrase)>, PullError> {
+    let Some(p) = passphrase else {
+        return Ok(None);
+    };
+    let pass = Passphrase::try_from(p.to_owned())
+        .map_err(|_| PullError::BadPassphrase("it is not 10 to 79 characters"))?;
+    let size = match t.query_value("pbkeylen") {
+        None => KeySize::Unspecified,
+        Some(v) => v
+            .parse::<u16>()
+            .ok()
+            .and_then(|n| KeySize::try_from(n).ok())
+            .ok_or(PullError::BadPassphrase(
+                "the address's pbkeylen is not 16, 24 or 32",
+            ))?,
+    };
+    Ok(Some((size, pass)))
 }
 
 // ---- trying again ----
@@ -383,6 +435,31 @@ impl Backoff {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn an_srt_pull_calls_with_its_passphrase_and_key_length_and_never_says_it() {
+        let t = parse_pull_url("srt://192.0.2.10:9000?streamid=kettle&pbkeylen=32", false).unwrap();
+        let (size, pass) = srt_keys(&t, Some("Glen Affric 2026")).unwrap().unwrap();
+        assert_eq!(size, KeySize::AES256);
+        assert_eq!(pass.as_bytes(), b"Glen Affric 2026");
+        // No key length in the address: left to the listener.
+        let bare = parse_pull_url("srt://192.0.2.10:9000", false).unwrap();
+        assert_eq!(
+            srt_keys(&bare, Some("Glen Affric 2026"))
+                .unwrap()
+                .unwrap()
+                .0,
+            KeySize::Unspecified
+        );
+        assert!(srt_keys(&bare, None).unwrap().is_none());
+        // What srt-protocol would panic on in the builder is an error here, and none says it.
+        let e = srt_keys(&bare, Some("short")).unwrap_err().to_string();
+        assert!(!e.contains("short"), "{e}");
+        let odd = parse_pull_url("srt://192.0.2.10:9000?pbkeylen=20", false).unwrap();
+        assert!(srt_keys(&odd, Some("Glen Affric 2026")).is_err());
+        let job = PullError::Passphrase("192.0.2.10:9000".into()).to_string();
+        assert!(job.contains("passphrase is wrong") && !job.contains("Affric"));
+    }
     use std::io::Write;
     use std::net::TcpListener;
     use std::thread;
@@ -429,7 +506,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn an_http_stream_comes_with_its_format_and_its_bytes() {
         let (port, server) = serve(vec![ok("audio/mpeg", b"\xff\xfbabc")]);
-        let mut o = open(&format!("http://127.0.0.1:{port}/Live.MP3"), true)
+        let mut o = open(&format!("http://127.0.0.1:{port}/Live.MP3"), true, None)
             .await
             .unwrap();
         assert_eq!(o.format, "mp3");
@@ -449,7 +526,7 @@ pub(crate) mod tests {
             b"HTTP/1.0 200 OK\r\nServer: Icecast 2.5.0\r\nContent-Type: audio/mpeg\r\nCache-Control: no-cache\r\nicy-name: Kettle FM\r\nicy-br: 128\r\n\r\n\xff\xfb\x90\x00stream"
                 .to_vec(),
         ]);
-        let mut o = open(&format!("http://127.0.0.1:{port}/live"), true)
+        let mut o = open(&format!("http://127.0.0.1:{port}/live"), true, None)
             .await
             .unwrap();
         assert_eq!(o.format, "mp3");
@@ -470,14 +547,14 @@ pub(crate) mod tests {
             b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
             ok("audio/x-ms-wma", b"x"),
         ]);
-        let o = open(&format!("http://127.0.0.1:{port}/old"), true)
+        let o = open(&format!("http://127.0.0.1:{port}/old"), true, None)
             .await
             .unwrap();
         assert_eq!(o.format, "ogg");
         drop(o);
-        let e = open(&format!("http://127.0.0.1:{port}/gone"), true).await;
+        let e = open(&format!("http://127.0.0.1:{port}/gone"), true, None).await;
         assert!(matches!(e, Err(PullError::Status(404))), "{:?}", e.err());
-        let e = open(&format!("http://127.0.0.1:{port}/wma"), true).await;
+        let e = open(&format!("http://127.0.0.1:{port}/wma"), true, None).await;
         assert!(matches!(e, Err(PullError::ContentType(_))), "{:?}", e.err());
         let asked = server.join().unwrap();
         assert_eq!(asked[0], "GET /old HTTP/1.1");
@@ -486,13 +563,13 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn the_station_s_own_network_is_refused_before_any_connection() {
-        let e = open("http://127.0.0.1:9/live", false).await;
+        let e = open("http://127.0.0.1:9/live", false, None).await;
         assert!(
             matches!(e, Err(PullError::Address(PullUrlError::Private))),
             "{:?}",
             e.err()
         );
-        let e = open("srt://10.1.2.3:9000", false).await;
+        let e = open("srt://10.1.2.3:9000", false, None).await;
         assert!(matches!(e, Err(PullError::Address(PullUrlError::Private))));
         // A name the parse does not know as private, resolving to loopback, is refused by the
         // resolver's guard (where the system's hosts file has one: Fedora's and Debian's do).
@@ -578,9 +655,13 @@ pub(crate) mod tests {
             }
             s.close().await.unwrap();
         });
-        let mut o = open(&format!("srt://127.0.0.1:{port}?streamid=kettle"), true)
-            .await
-            .unwrap();
+        let mut o = open(
+            &format!("srt://127.0.0.1:{port}?streamid=kettle"),
+            true,
+            None,
+        )
+        .await
+        .unwrap();
         assert_eq!(o.format, "mpegts");
         let mut got = Vec::new();
         while let Some(b) = o.input.recv().await {
@@ -588,6 +669,85 @@ pub(crate) mod tests {
         }
         assert_eq!(got, vec![0, 1, 2, 3, 4]);
         listener.await.unwrap();
+    }
+
+    /// An encrypted call to a libsrt listener (the host's ffmpeg, built with libsrt), at each key
+    /// length and with the length left to the listener, and a wrong passphrase refused (1.4,
+    /// ADR-0306 point 6). Ignored: it needs `ffmpeg` with SRT on the PATH.
+    /// `cargo test -p weavesignal-ingest -- --ignored libsrt --nocapture`
+    #[tokio::test]
+    #[ignore = "needs ffmpeg built with libsrt on the PATH"]
+    async fn an_encrypted_call_to_a_libsrt_listener_comes_through_at_each_key_length() {
+        const PASS: &str = "LochNessAtDawn2026";
+        let cases: [(Option<u16>, Option<u16>, &str, bool); 9] = [
+            // (the listener's pbkeylen, the address's, the caller's passphrase, comes through)
+            (Some(16), Some(16), PASS, true),
+            (Some(24), Some(24), PASS, true),
+            (Some(32), Some(32), PASS, true),
+            (Some(16), None, PASS, true),
+            (Some(24), None, PASS, true),
+            (Some(32), None, PASS, true),
+            (None, None, PASS, true),
+            (Some(16), Some(16), "not the right one at all", false),
+            (Some(32), None, "not the right one at all", false),
+        ];
+        let mut report = Vec::new();
+        for (listen_len, call_len, pass, through) in cases {
+            let port = std::net::UdpSocket::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            let mut url = format!("srt://127.0.0.1:{port}?mode=listener&passphrase={PASS}");
+            if let Some(n) = listen_len {
+                url.push_str(&format!("&pbkeylen={n}"));
+            }
+            let mut ff = std::process::Command::new("ffmpeg")
+                .args(["-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi"])
+                .args(["-i", "sine=frequency=440", "-c:a", "mp2", "-f", "mpegts"])
+                .arg(&url)
+                .stdin(std::process::Stdio::null())
+                .spawn()
+                .expect("ffmpeg");
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            let mut call = format!("srt://127.0.0.1:{port}");
+            if let Some(n) = call_len {
+                call.push_str(&format!("?pbkeylen={n}"));
+            }
+            let got = match open(&call, true, Some(pass)).await {
+                Ok(mut o) => {
+                    let mut bytes = 0usize;
+                    let mut synced = false;
+                    let until = std::time::Instant::now() + Duration::from_secs(3);
+                    while std::time::Instant::now() < until {
+                        match tokio::time::timeout(Duration::from_secs(2), o.input.recv()).await {
+                            Ok(Some(b)) => {
+                                synced |= b.first() == Some(&0x47);
+                                bytes += b.len();
+                            }
+                            _ => break,
+                        }
+                    }
+                    Ok((bytes, synced))
+                }
+                Err(e) => Err(e.to_string()),
+            };
+            let _ = ff.kill();
+            let _ = ff.wait();
+            let ok = matches!(got, Ok((n, true)) if n > 10_000);
+            report.push(format!(
+                "listener pbkeylen {listen_len:?}, address pbkeylen {call_len:?}, right passphrase {}: {got:?}",
+                pass == PASS
+            ));
+            assert_eq!(ok, through, "{}", report.join("\n"));
+            if !through {
+                assert!(
+                    matches!(&got, Err(e) if e.contains("passphrase is wrong")),
+                    "{got:?}"
+                );
+            }
+        }
+        println!("{}", report.join("\n"));
     }
 
     #[test]

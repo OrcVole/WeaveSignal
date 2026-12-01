@@ -75,8 +75,9 @@ Each keeps its own licence and runs as its own process or library; none is modif
 | Component | Version tested | Licence | Used for |
 |---|---|---|---|
 | LiveKit server | 1.13.10 | Apache-2.0 | the live room, its TURN |
-| Liquidsoap | 2.5.0-rc1 | GPL-2.0-or-later | playout and `icecast.server`, running the fixed scripts in `playout/` |
-| GStreamer core, base, good, bad | 1.28.8 | LGPL-2.1-or-later | the desk's media pipeline |
+| Liquidsoap | 2.5.0-rc2, built from source with one upstream fix after the release and one change of our own applied (`deploy/images/liquidsoap`, `patches/`; see "Liquidsoap and FFmpeg" below) | GPL-2.0-or-later | playout and `icecast.server`, running the fixed scripts in `playout/` |
+| FFmpeg (`libavcodec`, `libavformat`, `libavfilter`, `libavdevice`, `libavutil`, `libswresample`, `libswscale`) | 8.0.1, Ubuntu 26.04's packages | GPL-2.0-or-later as Ubuntu builds it (`--enable-gpl`, never `--enable-nonfree`) | linked by Liquidsoap: decoding files and the desk's Matroska over SRT; never by our code |
+| GStreamer core, base, good, bad | 1.28.9 (Fedora 44's packages, the Compose images) and 1.28.2 (Ubuntu 26.04's, the Cloudron image); the SRT and `voaacenc` plugins in the Compose images are built from the 1.28.8 source | LGPL-2.1-or-later | the desk's media pipeline |
 | gst-plugins-rs (`webrtc`, with LiveKit) | 0.15.4 | MPL-2.0 | `livekitwebrtcsrc` and `livekitwebrtcsink` |
 | gst-plugins-rs (`isobmff`, `hlssink3`, `dav1d`) | 0.15.4 | MPL-2.0 | the video path (M5): `cmafmux`, `hlscmafsink`, `dav1ddec` |
 | SVT-AV1 | 3.1.2 (Fedora's, the Compose images); 2.3.0 (Ubuntu 26.04's `libsvtav1enc2`, the Cloudron image, ADR-0227) | BSD-3-Clause-Clear (with the AOM patent licence) | AV1 encoding without a GPU, through `svtav1enc` |
@@ -85,7 +86,7 @@ Each keeps its own licence and runs as its own process or library; none is modif
 | NVIDIA driver (NVENC, CUDA) | the host's | proprietary, not shipped | AV1 encoding where the station has an NVIDIA GPU (`nvav1enc`); never in our images |
 | libsrt | 1.5.7 | MPL-2.0 | SRT between the desk and playout |
 | libopus | as packaged | BSD-3-Clause | Opus, through GStreamer and Liquidsoap |
-| LAME (`libmp3lame`) | 3.100 (in Liquidsoap's image) | LGPL-2.0-or-later | the MP3 compatibility stream (ADR-0002), off unless the station turns it on; linked by Liquidsoap, not by our code. MP3's patents have expired (2017) |
+| LAME (`libmp3lame`) | Ubuntu 26.04's `libmp3lame0` (the Liquidsoap image and the Cloudron image) | LGPL-2.0-or-later | the MP3 compatibility stream (ADR-0002), off unless the station turns it on; linked by Liquidsoap, not by our code. MP3's patents have expired (2017) |
 | PostgreSQL | 18 | PostgreSQL | the control plane's data (ADR-0082) |
 | nginx | 1.30 (Alpine 3.24's package) | BSD-2-Clause | the HLS edge image (`deploy/images/edge`), a pull-through cache configured at start |
 | Icecast | 2.5.0 (Alpine 3.24's package) | GPL-2.0-only | the audio relay image (`deploy/images/edge`), configured at start; none of its code is in this repository |
@@ -131,6 +132,59 @@ The desk uses only these elements (ADR-0003 asks for the list); none is GPL.
 | rtmp-out: `voaacenc` | bad, built in the desk image against vo-aacenc (Apache-2.0); in the Cloudron image, Ubuntu's gstreamer1.0-plugins-bad | LGPL-2.1-or-later |
 
 `souphttpsrc`, `oggdemux`, `opusdec`, `srtsrc`, `matroskademux` and `qtdemux` appear in tests only (and, for RTMP out, `flvdemux` and `openh264dec`). The FLV tags RTMP out sends, classic and Enhanced RTMP, are written by the desk's own code (`crates/desk/src/flv.rs`). The desk image also carries FFmpeg (Fedora's `ffmpeg-free`, GPL-3.0-or-later as Fedora builds it) for the VMAF measurement; the server image does not.
+
+## Liquidsoap and FFmpeg
+
+**What 1.4 ships.** Every route runs one Liquidsoap build: the Cloudron image carries it, and the
+`weavesignal-liquidsoap` image (published beside the server image; the Compose bundle and the Quadlets
+run it for playout and the listener process) is it. Both carry Liquidsoap
+2.5.0-rc2 built by this project from the release's source (`deploy/images/liquidsoap/Containerfile`),
+linked to Ubuntu 26.04's own FFmpeg and codec libraries. The build removes Liquidsoap's fdk-aac module
+(and its NDI and StereoTool bindings, and its sound card and plugin modules) from the source tree
+before compiling, and fails unless the binary and every library it loads are free of fdk-aac and of any
+FFmpeg configured `--enable-nonfree` (`deploy/images/liquidsoap/check-free.sh`, run in both images).
+fdk-aac is not used anywhere in what 1.4 ships. Each image lists what it was built from:
+`/usr/share/weavesignal/liquidsoap-opam.txt` (Liquidsoap's source checksum, the OCaml compiler, the
+opam-repository commit, and every OCaml package with its version) and
+`/usr/share/weavesignal/packages.txt` (every Ubuntu package with its version).
+
+**What earlier releases carried.** From 1.0.0 to 1.3.4 the Cloudron image installed Savonet's
+Liquidsoap package `liquidsoap_2.5.0-ubuntu-resolute-ocaml5.5.1-1_amd64.deb` (2.5.0-rc1). That package's
+binary contains a static FFmpeg configured with `--enable-nonfree --enable-libfdk-aac`, and FFmpeg's
+own build then describes its libraries as "nonfree and unredistributable"; Liquidsoap's own fdk-aac
+encoder is linked too. This file said until 1.4 that fdk-aac was not used anywhere, which was not true
+of that image. WeaveSignal's scripts never encoded AAC with it. Upstream's `savonet/liquidsoap` images
+(2.5.0-rc1, used by the Compose bundle and the Quadlets from 1.0.0 to 1.3.4, and 2.5.0-rc2) are built
+the same way. WeaveSignal did not redistribute those images: a station's own Podman or Docker pulled
+them from Docker Hub. From 1.4 the bundle runs the project's image instead (`LIQUIDSOAP_IMAGE` in
+`.env` names another).
+
+**Source.** Liquidsoap, the OCaml libraries linked into it and libsrt are free software under the GPL,
+LGPL and other licences named in each package. The source of everything this build compiles is kept
+with each release on the project's forge (`https://forgejo.weavesignal.top/WeaveSignal/weavesignal/releases`):
+the Liquidsoap release tarball, the OCaml compiler's source, the opam-repository snapshot, the archive
+of every OCaml package at the version the image lists, libsrt's source, and the recipe in this
+repository. The `weavesignal-liquidsoap` image is amd64 only. The Ubuntu packages in the images are Ubuntu's, unmodified; their source is in Ubuntu's
+archive under the same package name and version (`apt-get source <package>=<version>`). Anyone who
+received an image can also ask for any of this source by email to info@weavesignal.top, for at least
+three years after that release.
+
+**One upstream fix is applied to the release's source** (`deploy/images/liquidsoap/patches/`), unchanged and
+under Liquidsoap's own licence (GPL-2.0-or-later): savonet/liquidsoap commit 485d1f919 (pull request #5687,
+2026-11-21, after 2.5.0-rc2), "icecast.server: put mount outputs on the server clock before they exist". Without
+it the listener server sometimes failed to build a stream mount ("Clocks icecast.server and … cannot be
+unified") and then stopped serving streams properly until restarted. The patch file is the corresponding source
+of that change, kept with this repository and with the sources published beside each release.
+
+**One change of our own is applied as well** (`patches/0002-harbor-dynamic-source-clients-keep-their-prebuffer.patch`,
+written by the WeaveSignal contributors on 2026-11-30; not from upstream, offered to it), under Liquidsoap's
+licence (GPL-2.0-or-later) as part of Liquidsoap: in `src/core/optionals/ffmpeg/lib/io/harbor_dynamic.ml`,
+`icecast.server`'s source clients keep their pre-buffer (the `buffer` of `input.harbor.dynamic.regexp`, 12 s)
+again, as Liquidsoap's own specification of it says (`spec/io.md` §10.6). In 2.5.0-rc2 a source client counted
+itself ready as soon as it held any data, so the listener mounts no longer held about 12 s of the programme as
+they did in 2.5.0-rc1, and a moment's stall of the listener process reached every listener as a gap. The patch
+file is the corresponding source of that change, kept with this repository and with the sources published
+beside each release.
 
 ## Rust dependencies
 

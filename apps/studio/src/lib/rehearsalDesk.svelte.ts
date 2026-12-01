@@ -12,14 +12,15 @@
 import type { Action } from '../../../../packages/ui/keymap.ts';
 import { cartKey } from '../../../../packages/ui/keymap.ts';
 import { cartAt, type Catalogue } from '../../../../packages/ui/carts.ts';
-import { FieldError, catalogue, moveRehearsal, sandboxed, type RehearsalPerson } from './api.ts';
+import { FieldError, catalogue, moveRehearsal, playlists, sandboxed, type RehearsalPerson } from './api.ts';
+import type { PlaylistCatalogue } from '../../../../packages/ui/playlist.ts';
 import { account } from './account.svelte.ts';
 import { firstName } from './format.ts';
 import { ownIdentity } from './invite.ts';
 import { onStationChange } from './reset.ts';
 import { mixCommand } from './rehearsal.ts';
 import { chooseDeskStudio, rehearsal, rehearsalPhase, sendRehearsal, takeRehearsalView } from './rehearsal.svelte.ts';
-import { LIVE_KEY_HERE, assignSlots, mayRun, movedWords, studioChoice, type Moved } from './rehearsalDesk.ts';
+import { LIVE_KEY_HERE, REHEARSAL_PLAYLIST, assignSlots, mayRun, movedWords, studioChoice, type Moved } from './rehearsalDesk.ts';
 import { say, studio } from './studio.svelte.ts';
 import { setup } from './wizard.svelte.ts';
 
@@ -34,6 +35,11 @@ const fresh = () => ({
   /** The station's carts version the catalogue was read at: a cart added or changed on the
    *  Carts tab during a rehearsal moves it, and the glance reads again. */
   catalogueVersion: null as number | null,
+  /** The rehearsed show's playlists beside the station's (1.4), for the rows of the list the
+   *  rehearsal plays; read as the catalogue is, when the show or the station's lists change. */
+  playlists: null as PlaylistCatalogue | null,
+  playlistsShow: null as string | null,
+  playlistsVersion: null as number | null,
   /** Who this window is talking to at the rehearsal desk, by identity (a held key or button). */
   talking: [] as string[],
   /** The station refused a press with 403: its sentence, kept for this session. The screen is
@@ -127,6 +133,26 @@ export async function settleCatalogue(version: number | null = null): Promise<vo
   }
 }
 
+/** Fetch the rehearsed show's playlists (1.4) when the session's show changes, or the station's
+ *  lists have changed since (`version`: the live view's `playlist.version`). Nothing is fetched
+ *  at a station whose rehearsal view carries no playlist. */
+export async function settleLists(version: number | null = null): Promise<void> {
+  const show = rehearsal.view?.playlist ? (rehearsal.view.session?.show ?? null) : null;
+  const stale = version !== null && rdesk.playlistsVersion !== null && version !== rdesk.playlistsVersion;
+  if (show === rdesk.playlistsShow && (rdesk.playlists || !show) && !stale) return;
+  if (show !== rdesk.playlistsShow) rdesk.playlists = null;
+  rdesk.playlistsShow = show;
+  rdesk.playlistsVersion = version;
+  if (!show) return;
+  try {
+    const cat = await playlists(show);
+    if (rdesk.playlistsShow === show) rdesk.playlists = cat;
+  } catch {
+    // The two lines say the list is being read; the next view tries again.
+    if (rdesk.playlistsShow === show) rdesk.playlistsShow = null;
+  }
+}
+
 /** A press the station answered: a 403 makes the screen read-only for this session. */
 async function press(c: Parameters<typeof sendRehearsal>[0]): Promise<boolean> {
   const ok = await sendRehearsal(c);
@@ -202,6 +228,25 @@ export async function runRehearsal(a: Action): Promise<void> {
       if (cart.missing || !cart.file) return void say('serious', 'File missing', `“${cart.label}” has no sound: its file is gone from the station. The key does nothing.`);
       const sounding = v.carts_sounding.some((s) => s.cart === cart.id && !s.stopping);
       await press(sounding ? { op: 'cart_stop', cart: cart.id } : { op: 'cart_fire', cart: cart.id });
+      return;
+    }
+    // F8, F9 and ⇧F8 (1.4): the rehearsed show's playlist, on the rehearsal's own mark. Every
+    // one of them goes to the rehearsal's route, and what has nothing to act on sends nothing.
+    case 'playlist-next':
+    case 'playlist-stop':
+    case 'playlist-cue': {
+      if (v.playlist === undefined) return void say('good', REHEARSAL_PLAYLIST.older.title, REHEARSAL_PLAYLIST.older.message, 8000);
+      const on = v.playlist;
+      if (!on) return void say('good', REHEARSAL_PLAYLIST.none(v.session.show_name).title, REHEARSAL_PLAYLIST.none(v.session.show_name).message, 9000);
+      if (a.type === 'playlist-stop') {
+        if (!on.playing) return void say('good', REHEARSAL_PLAYLIST.idle(on.name).title, REHEARSAL_PLAYLIST.idle(on.name).message);
+        await press({ op: 'playlist_stop' });
+        return;
+      }
+      if (on.next === null) return void say('good', REHEARSAL_PLAYLIST.ended(on.name).title, REHEARSAL_PLAYLIST.ended(on.name).message, 8000);
+      // The mark this window shows goes with Next, as on the live desk: a second press that
+      // finds it moved starts nothing.
+      await press(a.type === 'playlist-cue' ? { op: 'playlist_cue' } : { op: 'playlist_next', expect: on.next });
       return;
     }
     default:

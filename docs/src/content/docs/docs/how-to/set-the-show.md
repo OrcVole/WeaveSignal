@@ -9,7 +9,7 @@ sidebar:
 ---
 
 Three things the desk shows come from the control plane's settings (ADR-0102): the show's heading, the rundown and the callers banned before.
-The chat's moderation log does not fill the banned list yet ([planned](/docs/reference/release-one-status/#not-in-release-one)), and the rundown's own rows are settings.
+The chat's moderation log does not fill the banned list, and the rundown's own rows are settings. From 1.4 a caller signed in to the chat on the player page is also checked against the chat's bans as they call, beside this list ([Screen callers](/docs/how-to/screen-callers/#pick-a-caller)).
 The schedule does choose the slate's picture for the show on air ([Video in the desk](/docs/reference/desk-video/#the-slates-picture)).
 From 1.3.2 the join and player pages name the show the schedule has on air, and the `show` setting is what they say between shows. The desk's heading takes the `show` setting when it has one, else the schedule's show. A rundown with no rows of its own shows the show on air and the next to start.
 

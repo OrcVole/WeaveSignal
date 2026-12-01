@@ -38,6 +38,8 @@ import urllib.request
 from array import array
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "lib"))
+from first_sound import WAIT_S as FIRST_SOUND_WAIT_S, first_bytes  # noqa: E402
 E = os.environ
 # `soak.py --memory-report <run folder>` recomputes the memory section of a finished run from its
 # saved samples (see `memory_report`); it needs none of the run's environment.
@@ -224,14 +226,22 @@ class Listener(threading.Thread):
             try:
                 conn = http.client.HTTPConnection("127.0.0.1", LISTENERS_PORT, timeout=5)
                 conn.request("GET", "/programme.opus")
+                # Kept before the answer: for an HTTP/1.0 answer http.client drops `conn.sock`.
+                sock = conn.sock
                 r = conn.getresponse()
                 if r.status != 200:
                     raise OSError(f"HTTP {r.status}")
                 self.connects += 1
+                # A mount sends a new source only once it holds 12 s of it (1.4): the first bytes
+                # are waited for, within 30 s (tests/lib/first_sound.py), and the gaps counted
+                # from them; a mount that never sends counts as a drop.
+                sock.settimeout(FIRST_SOUND_WAIT_S + 5)
+                pending, _ = first_bytes(lambda: r.read1(16384))
+                sock.settimeout(5)
                 self._ffmpeg()
                 self.last_rx = now()
                 while not self.stop.is_set():
-                    chunk = r.read1(16384)
+                    chunk, pending = (pending, None) if pending else (r.read1(16384), None)
                     if not chunk:
                         raise OSError("the stream ended")
                     t = now()
@@ -1072,6 +1082,11 @@ def main():
 # ---- memory: the verdicts and the tables, from saved samples (also `--memory-report`) -------
 
 MIB = 1048576
+# The listener process's mark in the 4-hour run (ADR-0306 O1): see `listeners_mark`.
+MARK_MIB = 92
+MARK_RUN_S = 4 * 3600
+MARK_BASE_S = 180
+MARK_END_SLACK_S = 120
 
 
 def grew(start, end):
@@ -1143,23 +1158,52 @@ def memory_lines(a, cg_last_err=None):
     return out
 
 
-def memory_check_texts(a):
+def listeners_mark(cg_rows, duration):
+    """The listener process's own mark in the 4-hour run (ADR-0306 O1, release 1.4), measured as
+    for 1.3.4: its `anon` and `shmem` plus what it has swapped out and not back, from the first
+    reading at or after 180 s to the last, grew by 92 MiB or less. None for a run of any other
+    length, which keeps the one growth rule for every container; else (name, ok, detail). A run
+    without those readings to its end fails. The release's runner checks the same growth against a
+    second source of its own (the cgroup's `memory.swap.current`, logged beside the run)."""
+    if duration != MARK_RUN_S:
+        return None
+    name = (f"the listener process's own memory with swap (`anon` + `shmem` + swapped out) grew by {MARK_MIB} MiB or less "
+            f"from its reading at {MARK_BASE_S} s to the run's end, 4 h (ADR-0306)")
+    series = []
+    for r in cg_rows:
+        m = r.get("cg", {}).get("listeners", {})
+        if all(k in m for k in ("anon", "shmem", "pswpin", "pswpout")):
+            series.append((r["e"], (m["anon"] + m["shmem"] + (m["pswpout"] - m["pswpin"]) * 4096) / MIB))
+    start = next((x for x in series if x[0] >= MARK_BASE_S), None)
+    if start is None or series[-1][0] < duration - MARK_END_SLACK_S:
+        return (name, False, f"incomplete: {len(series)} readings, the last at {series[-1][0] if series else 0:.0f} s of {duration:.0f}")
+    g = series[-1][1] - start[1]
+    return (name, g <= MARK_MIB, f"{start[1]:.1f} MiB at {start[0]:.0f} s, {series[-1][1]:.1f} MiB at {series[-1][0]:.0f} s: growth {g:+.1f} MiB")
+
+
+def memory_check_texts(a, apart=()):
     """The two lines: (name, ok, detail). The verdict reads each container's own memory, the cgroup's
     `anon` and `shmem`; page cache is the kernel's to take back, and it moving from inactive to
     active made a flat process look as if it had grown in `podman stats` (2026-11-18). That figure
-    stays beside it as information. With too few cgroup readings the verdict falls back on it."""
+    stays beside it as information. With too few cgroup readings the verdict falls back on it.
+    `apart` names containers this rule leaves to a mark of their own (`listeners_mark`)."""
     total, anon, file_, only_total = memory_verdicts(a)
     own = sorted(set(anon) | {n for n, d in a["cg"].items() if d.get("shmem", (0, 0, 0, False))[3]})
+    own_judged = [n for n in own if n not in apart]
+    total_judged = [n for n in total if n not in apart]
+    left = f" ({', '.join(apart)} judged apart, by its own mark)" if apart else ""
     podman = (f"baseline at {a['base_at']:.0f} s; grew: {total or 'none'}; of those, own memory did not grow in: "
               f"{[n for n in only_total if n not in own] or 'none'}; page cache (`file`) grew: {file_ or 'none'}")
     complete = a["cg_samples"] - a["cg_failed"]
     if not a["cg"] or complete < 0.9 * a["cg_samples"]:
-        return (("no container's memory grew by more than 20 % (and 20 MiB) from its start reading to its end "
-                 "(`podman stats`: too few cgroup readings for the usual test)", not total, podman),
+        return ((f"no container's memory grew by more than 20 % (and 20 MiB) from its start reading to its end{left} "
+                 "(`podman stats`: too few cgroup readings for the usual test)", not total_judged, podman),
                 ("(information) the cgroup's own-memory test could not be made", None,
                  f"readings complete at {complete} of {a['cg_samples']} samples; see the log's WARNING lines"))
-    return (("no container's own memory (`anon` and `shmem`) grew by more than 20 % (and 20 MiB) from its start reading to its end", not own,
-             f"baseline at {a['base_at']:.0f} s; grew: {own or 'none'}; readings complete at {complete} of {a['cg_samples']} samples"),
+    return ((f"no container's own memory (`anon` and `shmem`) grew by more than 20 % (and 20 MiB) from its start reading to its end{left}", not own_judged,
+             f"baseline at {a['base_at']:.0f} s; grew: {own_judged or 'none'}"
+             + (f" (over it too, and judged apart: {sorted(set(own) - set(own_judged))})" if set(own) - set(own_judged) else "")
+             + f"; readings complete at {complete} of {a['cg_samples']} samples"),
             ("(information) the same test on `podman stats`, which counts active page cache (not part of the verdict)", None, podman))
 
 
@@ -1188,8 +1232,10 @@ def memory_report(out):
         print(f"no memory-meta.json: taking the run's length as {duration:.0f} s", file=sys.stderr)
     a = memory_analysis(rows, cg_rows, duration)
     last_err = next((r["err"] for r in reversed(cg_rows) if r.get("err")), None)
-    t, n = memory_check_texts(a)
-    text = ["## Verdicts", "", f"- **{'PASS' if t[1] else 'FAIL'}** {t[0]}: {t[2]}", f"- **INFO** {n[0]}: {n[2]}", "", "## Memory (MiB)", ""] + memory_lines(a, last_err)
+    mark = listeners_mark(cg_rows, duration)
+    t, n = memory_check_texts(a, apart=("listeners",) if mark else ())
+    verdicts = [f"- **{'PASS' if c[1] else 'FAIL'}** {c[0]}: {c[2]}" for c in (t, mark) if c]
+    text = ["## Verdicts", ""] + verdicts + [f"- **INFO** {n[0]}: {n[2]}", "", "## Memory (MiB)", ""] + memory_lines(a, last_err)
     open(os.path.join(out, "memory-recomputed.md"), "w").write("\n".join(text))
     print("\n".join(text))
 
@@ -1405,8 +1451,11 @@ def finish(obs, L, helper, containers, tracks, victim, t0, t_stop, interrupted, 
           f"link down at {len(link)} samples, {resets} resets of the link's age, {late} late blocks of {blocks}, longest pass {max(r.get('mix_max_us', 0) for r in rows)} us")
     # 8 memory: the verdict reads each container's own memory (cgroup anon and shmem)
     mem_a = memory_analysis(rows, obs.cg_rows, D)
-    mem_total, mem_anon = memory_check_texts(mem_a)
+    mark = listeners_mark(obs.cg_rows, D)
+    mem_total, mem_anon = memory_check_texts(mem_a, apart=("listeners",) if mark else ())
     check(*mem_total)
+    if mark:
+        check(*mark)
     check(*mem_anon)
     # 9 information: plan against play, warnings
     pairs = [(i["planned_at_ms"], (by_item[i["id"]][0]["started_at_ms"] - i["planned_at_ms"]) / 1000)

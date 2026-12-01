@@ -41,7 +41,7 @@ The selected caller:
 - whether they hear you, and what listeners hear ("none of this"), with their level;
 - *One line for* the presenter, and a *Note* the presenter sees and listeners do not;
 - *Name on air* (`N`);
-- BANNED BEFORE, with the date and reason, when it applies (from the station's `studio.banned` setting; for a telephone caller, from the numbers banned on the phone line, with **Ban this number…** on their card);
+- BANNED BEFORE, with the date and reason, when it applies (from the station's `studio.banned` setting; from 1.4, from the chat, when the caller was signed in to the chat on the player page as they called and that chat account is banned now, headed **Banned in the chat**; for a telephone caller, from the numbers banned on the phone line, with **Ban this number…** on their card);
 - *Send to desk* (`P`), or *Send again* after a decline; *To queue* (`W`); *Drop* (`⌃D ⌃D`);
 - DESK BUSY, when the presenter declined them, with the time and the reason (*Desk busy: ⟨presenter⟩ is not taking callers*);
 - the consent to record, accepted on the player page or given for them by the station; a caller without it cannot be sent to the desk, and *Send to desk* is disabled until it is on file.

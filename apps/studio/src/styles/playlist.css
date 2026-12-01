@@ -1,0 +1,172 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* SPDX-FileCopyrightText: 2026 The WeaveSignal contributors */
+/* The DJ's playlist (1.4; ADR-0304): the column beside the cart wall (`carts.playlist`), the two
+   lines on the desk (`desk.playlist`) and the two dialogs' own parts. No colour is new: every
+   word borrows a shape of the state vocabulary (packages/ui/playlist.ts). */
+
+/* ---- the Carts tab: the wall keeps six by four, the column takes width beside it ---- */
+.cartwall:has(> .plist) { grid-template-columns: minmax(0, 1fr) 20rem; }
+.cartwall:has(> .plist) > .now { grid-column: 1 / -1; }
+/* The smallest window (1,280 px), and a larger text size (zoom is seen by a container query):
+   the column narrows so the pads keep a name of two lines. */
+@container studio (max-width: 1340px) {
+  .cartwall:has(> .plist) { grid-template-columns: minmax(0, 1fr) 16rem; }
+  /* The strip keeps its five tabs on one line beside the column: a bank nobody has made says so
+     with its dashed edge and its tooltip, and gives up the words. */
+  .cartwall:has(> .plist) .bank.none .count { display: none; }
+  /* And the foot gives up its last hint (letters fire while Carts has the focus; F1 to F6 from
+     any tab), which is a line of its own at this width: the wall and the list get the line. */
+  .cartwall:has(> .plist) .now .keys .quiet { display: none; }
+}
+/* Where the wall itself goes to three columns and the tab scrolls, the list follows the wall. */
+@container studio (max-width: 1000px) {
+  /* Every row as tall as what it holds: the tab scrolls there (carts.css), and a row sized to
+     what is left over would give the wall nothing. */
+  .cartwall:has(> .plist) { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-rows: max-content; }
+  .cartwall > .plist { border-left: 0; border-top: 1px solid var(--hairline); max-height: 28rem; }
+}
+
+.plist { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; background: var(--surface); border-left: 1px solid var(--hairline); }
+.plist .plhead { display: grid; gap: var(--s-1); padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--hairline); min-width: 0; }
+.plist .l1 { display: flex; align-items: baseline; gap: var(--s-2); min-width: 0; min-height: 2.25rem; }
+.plist .l1 .caps { flex: none; align-self: center; }
+.plist .name { flex: 1 1 auto; min-width: 0; font-size: var(--fs-16); font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; align-self: center; }
+.plist .count { flex: none; align-self: center; font-family: var(--font-mono); font-size: var(--fs-13); color: var(--ink-2); }
+.plist .l2 { display: flex; align-items: center; gap: var(--s-2); position: relative; }
+.plist .whose { margin-left: auto; }
+/* The list's word is also the way to its one setting: after each track, wait or play on. */
+.plist .after summary { list-style: none; display: inline-flex; align-items: center; gap: var(--s-1); cursor: pointer; border-radius: var(--r-1); color: var(--ink-2); }
+.plist .after summary::-webkit-details-marker { display: none; }
+.plist .after .caret { width: 10px; height: 10px; }
+.plist .after[open] .caret { transform: rotate(180deg); }
+.plist .choice { position: absolute; z-index: 6; left: 0; right: 0; top: calc(100% + var(--s-1)); display: grid; gap: var(--s-2); padding: var(--s-3); border: 1px solid var(--axis); border-radius: var(--r-2); background: var(--surface-3); box-shadow: 0 6px 24px rgb(0 0 0 / 0.3); }
+.plist .opt { appearance: none; font: inherit; text-align: left; display: grid; gap: 2px; padding: var(--s-2) var(--s-3); border: 1px solid var(--hairline); border-radius: var(--r-2); background: var(--surface); color: var(--ink); cursor: pointer; }
+.plist .opt span { font-size: var(--fs-13); line-height: var(--lh-label); color: var(--ink-2); }
+.plist .opt[aria-pressed='true'] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.plist .opt:disabled { cursor: not-allowed; opacity: 0.6; }
+.plist .why { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s-2); align-items: start; margin: 0; font-size: var(--fs-13); line-height: var(--lh-label); color: var(--ink); }
+.plist .why svg { width: 14px; height: 14px; margin-top: 0.15em; }
+.plist .why.quiet { grid-template-columns: minmax(0, 1fr); color: var(--ink-2); }
+.plist .empty { margin: 0; padding: var(--s-4) var(--s-3); font-size: var(--fs-13); line-height: var(--lh-body); color: var(--ink-2); align-self: start; }
+.plist .empty b { color: var(--ink); }
+
+/* the rows: a number, the name, the time; the playing row and NEXT carry a mark and a word */
+.plist .rows { position: relative; list-style: none; margin: 0; padding: var(--s-1) 0; overflow: auto; min-height: 0; scrollbar-width: thin; }
+.plist .row { display: grid; grid-template-columns: 0.875rem 1.5rem minmax(0, 1fr) auto; column-gap: var(--s-1); align-items: baseline; padding: var(--s-1) var(--s-3) var(--s-1) var(--s-2); border-left: 3px solid transparent; font-size: var(--fs-14); line-height: var(--lh-label); color: var(--ink); cursor: default; }
+.plist .row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.plist .row .mark svg { width: 12px; height: 12px; }
+.plist .row .n { text-align: right; font-family: var(--font-mono); font-size: var(--fs-13); color: var(--ink-2); }
+.plist .row .what { display: grid; gap: 2px; min-width: 0; padding-left: var(--s-1); }
+.plist .row .label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plist .row .t { font-family: var(--font-mono); font-size: var(--fs-13); color: var(--ink-2); white-space: nowrap; }
+.plist .row .sub { display: flex; align-items: center; gap: var(--s-1); min-width: 0; font-size: var(--fs-12); color: var(--ink-2); }
+.plist .row .sub .say { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plist .row .sub .word { flex: none; letter-spacing: var(--tracking-caps); text-transform: uppercase; font-weight: 600; }
+.plist .row .sub .state { flex: none; height: 1.25rem; }
+/* a row already played: second ink, and the time it started */
+.plist .row.played .label { font-weight: 400; color: var(--ink-2); }
+/* the row that plays */
+.plist .row.playing, .plist .row.ending, .plist .row.stopping { background: var(--surface-2); border-left-color: var(--ink-2); }
+.plist .row.playing .t, .plist .row.ending .t, .plist .row.stopping .t { color: var(--ink); font-weight: 700; font-size: var(--fs-14); }
+.plist .row.ending .t, .plist .row.ending .sub .word { color: var(--status-warning); }
+.plist .row.stopping .t { color: var(--ink-2); }
+/* NEXT: the accent edge, its word and its key */
+.plist .row.next { border-left-color: var(--accent); }
+.plist .row.cued { border-left-color: var(--live-cue); }
+/* rows Next passes over */
+.plist .row.removed .label, .plist .row.missing .label { font-weight: 400; color: var(--ink-2); }
+/* a focused row's tools, in place: no drag is needed */
+.plist .row .tools { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1); padding-top: var(--s-1); }
+.plist .row .tools .ic { width: 1.75rem; padding: 0; justify-content: center; }
+.plist .row .tools svg { width: 14px; height: 14px; }
+
+.plist .plfoot { display: grid; gap: var(--s-2); padding: var(--s-2) var(--s-3) var(--s-3); border-top: 1px solid var(--hairline); }
+.plist .left { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--s-3); margin: 0; font-family: var(--font-mono); font-size: var(--fs-13); color: var(--ink-2); }
+.plist .left b { color: var(--ink); font-weight: 600; }
+.plist .acts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-2); }
+.plist .acts .btn { justify-content: center; min-height: 2.25rem; white-space: nowrap; }
+
+/* A short window (the smallest is 600 px high): the rows get the room. What the head and the
+   foot give up is said elsewhere: a row that cannot play says so itself, and the time the list
+   ends follows from what is left. */
+@media (max-height: 700px) {
+  .plist .why.quiet:not(.keep), .plist .left span { display: none; }
+  .plist .plhead { padding-top: var(--s-1); padding-bottom: var(--s-1); }
+  .plist .l1 { min-height: 1.75rem; }
+  .plist .plfoot { gap: var(--s-1); padding-top: var(--s-1); padding-bottom: var(--s-2); }
+  .plist .acts .btn { min-height: 1.75rem; font-size: var(--fs-13); }
+}
+
+/* ---- the Desk tab: two lines under the six carts ---- */
+.dplist { display: grid; gap: var(--s-1); margin-top: var(--s-2); padding-top: var(--s-2); border-top: 1px solid var(--hairline); min-width: 0; }
+.dplist .dh { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
+.dplist .dh b { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-13); font-weight: 600; color: var(--ink); }
+.dplist .dh .state { flex: none; height: 1.25rem; }
+.dplist .dl { display: grid; grid-template-columns: 0.875rem minmax(0, 1fr) auto; gap: var(--s-1); align-items: center; min-height: 1.75rem; font-size: var(--fs-13); color: var(--ink); }
+.dplist .dl svg { width: 10px; height: 10px; }
+.dplist .dl .w { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dplist .dl .w small { font-size: 1em; color: var(--ink-2); }
+.dplist .dl .t { font-family: var(--font-mono); color: var(--ink-2); white-space: nowrap; }
+.dplist .dl.playing .w { font-weight: 600; }
+.dplist .dl.playing .t { color: var(--ink); font-weight: 700; }
+.dplist .dl.ending .t { color: var(--status-warning); }
+.dplist .dl.quiet { color: var(--ink-2); }
+/* NEXT is a control: the same press as F8, with the key on it */
+.dplist button.dl { appearance: none; font: inherit; text-align: left; width: 100%; padding: 0 var(--s-1) 0 0; margin: 0; border: 1px solid transparent; border-radius: var(--r-1); background: transparent; cursor: pointer; }
+.dplist button.dl:hover:not(:disabled) { background: var(--surface-2); border-color: var(--hairline); }
+.dplist button.dl:disabled { cursor: not-allowed; }
+.dplist .nx { display: inline-flex; align-items: center; gap: var(--s-1); margin-right: var(--s-1); font-size: var(--fs-12); font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink); }
+.dplist .heldwhy { margin: 0; font-size: var(--fs-12); line-height: var(--lh-label); color: var(--ink); }
+
+/* Under the rehearsal's two lines: the two keys that have no button there. */
+/* Prose, so it wraps as a sentence in the narrow column; a key stays with its first words. */
+.plkeys { margin: 0; line-height: 1.7; }
+.plkeys span { white-space: nowrap; }
+.plkeys kbd { margin-right: var(--s-1); }
+
+/* ---- the dialogs (carts.playlist-choose, carts.playlist-add): guided dialogs, `dialog.wz` ---- */
+dialog.wz.pldlg { width: min(40rem, calc(var(--win-w, 100vw) - 2 * var(--s-4))); }
+dialog.wz.pldlg .body { display: grid; gap: var(--s-4); }
+dialog.wz.pldlg .pick input[type='checkbox'] { width: 1.1rem; height: 1.1rem; min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); }
+dialog.wz.pldlg .tabs .whole { border-style: dashed; padding-left: var(--s-2); }
+dialog.wz.pldlg .tabs .whole .band { display: none; }
+dialog.wz.pldlg .inl.ask { padding: var(--s-2); }
+dialog.wz.pldlg .f8 { display: flex; align-items: center; gap: var(--s-2); margin: 0; font-size: var(--fs-13); color: var(--ink-2); }
+dialog.wz.pldlg .owner { display: grid; gap: var(--s-2); }
+dialog.wz.pldlg .owner > h3 { margin: 0; font-size: var(--fs-14); font-weight: 600; color: var(--ink); display: flex; align-items: baseline; gap: var(--s-2); flex-wrap: wrap; }
+dialog.wz.pldlg .owner > h3 small { font-weight: 400; font-size: var(--fs-13); color: var(--ink-2); }
+dialog.wz.pldlg .lists { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
+dialog.wz.pldlg .lists li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-1) var(--s-3); align-items: center; padding: var(--s-2) var(--s-3); border: 1px solid var(--hairline); border-radius: var(--r-2); background: var(--surface-2); }
+dialog.wz.pldlg .lists li.on { border-color: var(--accent); }
+dialog.wz.pldlg .lists .nm { min-width: 0; display: grid; gap: 2px; }
+dialog.wz.pldlg .lists .nm b { overflow-wrap: anywhere; color: var(--ink); }
+dialog.wz.pldlg .lists .nm span { font-size: var(--fs-13); color: var(--ink-2); display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); }
+dialog.wz.pldlg .lists .do { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-1); }
+dialog.wz.pldlg .lists .inl { grid-column: 1 / -1; display: grid; gap: var(--s-2); }
+dialog.wz.pldlg .lists .inl .rowf { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; }
+dialog.wz.pldlg .lists .inl input[type='text'] { flex: 1 1 12rem; min-width: 0; }
+dialog.wz.pldlg .none { margin: 0; font-size: var(--fs-13); color: var(--ink-2); }
+dialog.wz.pldlg .newl { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; }
+dialog.wz.pldlg .newl input[type='text'] { flex: 1 1 12rem; min-width: 0; }
+/* adding carts: the banks as tabs, the carts in key order, each a tick */
+dialog.wz.pldlg .tabs { display: flex; flex-wrap: wrap; gap: var(--s-1); }
+dialog.wz.pldlg .tabs button { appearance: none; font: inherit; font-size: var(--fs-13); display: inline-flex; align-items: center; gap: var(--s-2); min-height: 2rem; padding: 0 var(--s-2) 0 0; border: 1px solid var(--axis); border-radius: var(--r-2); background: var(--surface-2); color: var(--ink-2); cursor: pointer; overflow: hidden; }
+dialog.wz.pldlg .tabs button .band { width: 5px; align-self: stretch; background: var(--bank-colour, var(--deemph)); }
+dialog.wz.pldlg .tabs button[aria-pressed='true'] { background: var(--surface-3); border-color: var(--ink-2); color: var(--ink); }
+dialog.wz.pldlg .pick { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-1) var(--s-3); max-height: 16rem; overflow: auto; }
+dialog.wz.pldlg .pick label { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: var(--s-2); align-items: center; padding: var(--s-1) var(--s-2); border: 1px solid transparent; border-radius: var(--r-1); font-weight: 400; cursor: pointer; }
+dialog.wz.pldlg .pick label:hover { background: var(--surface-2); }
+dialog.wz.pldlg .pick label.off { cursor: not-allowed; color: var(--ink-2); }
+dialog.wz.pldlg .pick .lb { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+dialog.wz.pldlg .pick .du { font-family: var(--font-mono); font-size: var(--fs-13); color: var(--ink-2); }
+dialog.wz.pldlg .picked { margin: 0; font-size: var(--fs-13); color: var(--ink); }
+@media (max-width: 40rem) { dialog.wz.pldlg .pick { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---- the one-column desk: the carts are below the fold, so the status bar says it ---- */
+/* (The desk's own rule for a status item is `.desk .statusbar .item`: these outrank it.) */
+.desk .statusbar .item.plbar { display: none; }
+@container (max-width: 1400px) {
+  .desk .statusbar .item.plbar { display: inline-flex; flex: 0 1 auto; min-width: 0; }
+  .desk .statusbar .item.plbar b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .desk .statusbar .item.plbar .nx { display: inline-flex; align-items: center; gap: var(--s-1); flex: none; }
+}

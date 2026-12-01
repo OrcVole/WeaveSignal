@@ -24,6 +24,7 @@
   import { phone, watchPhone } from '../lib/phone.svelte.ts';
   import { WITHHELD_BAN, WITHHELD_WHY, callerName, lineWords, phoneLine } from '../lib/phone.ts';
   import BanNumber from './BanNumber.svelte';
+  import { bannedNotice, bannedWhere } from '../lib/banned.ts';
   import { NO_SHOW_WORDS, showName } from '../lib/showName.ts';
 
   // The chat link starts with the screener and keeps going on the other tabs.
@@ -244,7 +245,7 @@
                   <span class="who"
                     ><span class="name">{callerName(c)}</span>
                     <span class="where"
-                      >{c.banned_before ? `${c.phone ? 'the number' : 'the account'} banned ${c.banned_before.date}` : c.phone ? (c.name ? phoneLine(c) : 'on the phone line') : c.identity}{c.dropped_ms !== null
+                      >{c.banned_before ? bannedWhere(c) : c.phone ? (c.name ? phoneLine(c) : 'on the phone line') : c.identity}{c.dropped_ms !== null
                         ? ` · ${c.phone ? 'ended' : 'dropped'} ${hms(c.dropped_ms)}`
                         : ''}</span
                     ></span
@@ -360,10 +361,11 @@
                 <span><b>No consent to record</b>{Who(sel)} did not agree to be recorded, so they cannot go to the desk. Screen them if you like, then drop them; they can {sel.phone ? 'ring again' : 'call again from the player page'}.</span>
               </div>
             {/if}
-            {#if sel.banned_before}
+            {#if bannedNotice(sel)}
+              {@const ban = bannedNotice(sel)!}
               <div class="notice" role="note">
                 <svg class="g-serious" aria-hidden="true"><use href="#g-fault" /></svg>
-                <span><b>Banned before, {sel.banned_before.date}</b>{sel.banned_before.reason}. Nothing is on air yet: screen them or drop them.</span>
+                <span><b>{ban.heading}</b>{ban.text}</span>
               </div>
             {/if}
             <div class="hear">

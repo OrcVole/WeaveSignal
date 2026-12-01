@@ -107,18 +107,31 @@ export function asSource(p: RehearsalPerson, slot: number): Source {
  *  - `live`: the window's own (tabs, Esc, the bank shown), as ever. */
 export type KeyRoute = 'live' | 'rehearsal' | 'swallow';
 
-/** The actions the rehearsal desk takes: a strip's four keys, and F1 to F6. */
-const toRehearsal = (t: Action['type']): boolean => t === 'on' || t === 'cue' || t === 'mute' || t === 'talk' || t === 'cart';
+/** The actions the rehearsal desk takes: a strip's four keys, F1 to F6, and from 1.4 the
+ *  playlist's F8, F9 and ⇧F8, on the rehearsal's own mark. They go to the rehearsal's route and
+ *  never to the live one: a rehearsal must not move the live mark or start a sound on air. */
+const toRehearsal = (t: Action['type']): boolean =>
+  t === 'on' || t === 'cue' || t === 'mute' || t === 'talk' || t === 'cart' || t === 'playlist-next' || t === 'playlist-stop' || t === 'playlist-cue';
 
 /** Route one action. Only the Desk tab has a rehearsal desk: on every other tab the keys are
  *  the live studio's, as those tabs show it. On the Desk tab with the rehearsal desk shown, the
- *  slot keys and F1 to F6 drive the rehearsal, and every other key that changes the air (Dump,
+ *  slot keys, F1 to F6 and the playlist's keys drive the rehearsal, and every other key that changes the air (Dump,
  *  the handover, End show, Restart playout, the picture, the callers' keys) does nothing. */
 export function routeKey(a: Action, tab: Tab, deskStudio: DeskStudio): KeyRoute {
   if (tab !== 'desk' || deskStudio !== 'rehearsal') return 'live';
   if (toRehearsal(a.type)) return 'rehearsal';
   return changesAir(a) ? 'swallow' : 'live';
 }
+
+/** What the playlist's keys say at the rehearsal desk when they have nothing to act on, and the
+ *  one thing Cue does differently there: the rehearsal desk takes every cued cart out at once. */
+export const REHEARSAL_PLAYLIST = {
+  older: { title: 'No playlist in this rehearsal studio', message: 'This station is older than 1.4, so F8, F9 and ⇧F8 do nothing in its rehearsal studio. Nothing was sent to the live desk either.' },
+  none: (show: string) => ({ title: 'No playlist to rehearse', message: `Neither ${show} nor the station has a playlist on its desk. Put one there with Playlist… on the Carts tab: a rehearsal plays the list the show would play on air, on a mark of its own.` }),
+  ended: (name: string) => ({ title: 'The list has ended', message: `The rehearsal has played “${name}” to its last track. The live list is where it was: a rehearsal never moves it.` }),
+  idle: (name: string) => ({ title: 'Nothing to stop', message: `“${name}” is not playing a track in the rehearsal. A cart fired by its own key is stopped by that key.` }),
+  cueWhy: 'Hear the NEXT track in the presenters’ ears only. Pressed again it takes it out, and with it every other cart cued at the rehearsal desk.',
+} as const;
 
 /** Said once when a live key is pressed at the rehearsal desk. */
 export const LIVE_KEY_HERE = {

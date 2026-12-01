@@ -692,7 +692,7 @@ Request body: [BankRequest](#schema-bankrequest).
 
 Needs: staff: any staff session, or the station key; or an API token with `carts:fire`.
 
-`toggle`, `fire`, `stop`, `cue` a cart; `stop_last`; `fade_all`; `clear_cue`. Carts sound in the desk (ADR-0117). A cart in a show's own bank starts only while that show is the one the station's step comes from (409 otherwise); anything sounding can be stopped. Answers with the new studio view.
+`toggle`, `fire`, `stop`, `cue` a cart; `stop_last`; `fade_all`; `clear_cue`. Carts sound in the desk (ADR-0117). A cart in a show's own bank starts only while that show is the one the station's step comes from (409 otherwise); anything sounding can be stopped. From 1.4, the playlist on the desk (the show's own if that show has one on the desk, else the station's): `playlist_next` plays its NEXT row, passing over rows that are REMOVED or FILE MISSING, and fades the row of it that sounds; `expect` is the row the window shows as NEXT, and if the mark has moved since (another press, or play-through) nothing starts (409, saying who). A press within a second of a start by play-through, or with no `expect` within a second of any start, is taken as the same press (409). A row that will not start stays NEXT and the list is HELD. `playlist_stop` fades the row the list started; the mark stays. `playlist_cue` cues the NEXT row into the presenters' ears, or takes it out. Answers with the new studio view.
 
 Request body: [CartCommand](#schema-cartcommand).
 
@@ -742,6 +742,119 @@ Request body: [PackLoad](#schema-packload).
 | 409 | It does not fit the current state (or the desk refused it). | [Problem](#schema-problem) |
 | 422 | The request is well formed but not acceptable; the sentence names the problem, and `field` the field. | [Problem](#schema-problem) |
 | 429 | Too many requests just now: per address on the open routes, per API token elsewhere. `Retry-After` says how many seconds to wait. | [Problem](#schema-problem) |
+| 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
+
+### GET /api/v1/playlists
+
+**The playlists**
+
+Needs: staff: any staff session, or the station key; or an API token with `carts:read`.
+
+The station's playlists, which any show may use, and with `show` that show's own beside them, each with its rows in order. A row is a cart of the wall: it says REMOVED (`removed`) once its cart was taken off the wall, and FILE MISSING (`missing`) as the wall does; such rows are passed over when the list plays. A studio window asks for the same show as for the carts. Fetch it again when the studio view's `playlist.version` moves.
+
+| Parameter | In | Type | Needed | Meaning |
+|---|---|---|---|---|
+| `show` | query | string | no | A show's slug: its own lists come beside the station's. Left out, the station's alone. |
+
+| Status | Meaning | Body |
+|---|---|---|
+| 200 | The lists. | [PlaylistCatalogue](#schema-playlistcatalogue) |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is an API token without the scope this route needs ("This API token does not hold the `…` scope."); or a staff session whose role may not do this. | [Problem](#schema-problem) |
+| 429 | Too many requests just now: per address on the open routes, per API token elsewhere. `Retry-After` says how many seconds to wait. | [Problem](#schema-problem) |
+
+### POST /api/v1/playlists
+
+**Make a playlist**
+
+Needs: staff: any staff session, or the station key; or an API token with `carts:write`.
+
+An empty list for the station (`show` left out) or a show. A station's list holds the station's carts and may be put on the desk by any show; a show's holds its own carts and the station's. Who may: for the station's, any member of staff or an API token with `carts:write`; for a show's, its presenter, a producer or an admin, a preparing window too, and never a token (403). A name already used by the owner is 409, as is a 21st list.
+
+Request body: [NewPlaylist](#schema-newplaylist).
+
+| Status | Meaning | Body |
+|---|---|---|
+| 201 | The list made, and the lists. | [PlaylistMade](#schema-playlistmade) |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is an API token without the scope this route needs ("This API token does not hold the `…` scope."); or a staff session whose role may not do this. | [Problem](#schema-problem) |
+| 404 | There is no such thing. | [Problem](#schema-problem) |
+| 409 | It does not fit the current state (or the desk refused it). | [Problem](#schema-problem) |
+| 422 | The request is well formed but not acceptable; the sentence names the problem, and `field` the field. | [Problem](#schema-problem) |
+| 429 | Too many requests just now: per address on the open routes, per API token elsewhere. `Retry-After` says how many seconds to wait. | [Problem](#schema-problem) |
+| 500 | The playlists failed. | [Problem](#schema-problem) |
+| 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
+
+### PUT /api/v1/playlists/run
+
+**Put a playlist on the desk, or move its mark**
+
+Needs: staff: any staff session, or the station key; or an API token with `carts:write`.
+
+Which of an owner's lists is on the desk, and the mark (NEXT): the row Next plays. Each owner, the station and each show, has one list on the desk at most; Next plays the show's own while that show is the one the station's step comes from, else the station's. With `next`, the mark goes to that row (Next from here); with `restart`, to the first row; with neither, it stays where it was if the list was already on the desk, and is the first row if not. `playlist` left out takes the owner's list off the desk. Nothing starts. Who may: as for changing the owner's lists; for the station's desk and for the desk of the show the step comes from, a live window only (a preparing window is 409), so the next DJ chooses their list while preparing.
+
+Request body: [RunRequest](#schema-runrequest).
+
+| Status | Meaning | Body |
+|---|---|---|
+| 200 | The lists of the owner, with the station's, and their runs. | [PlaylistCatalogue](#schema-playlistcatalogue) |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is an API token without the scope this route needs ("This API token does not hold the `…` scope."); or a staff session whose role may not do this. | [Problem](#schema-problem) |
+| 404 | There is no such thing. | [Problem](#schema-problem) |
+| 409 | It does not fit the current state (or the desk refused it). | [Problem](#schema-problem) |
+| 422 | The request is well formed but not acceptable; the sentence names the problem, and `field` the field. | [Problem](#schema-problem) |
+| 429 | Too many requests just now: per address on the open routes, per API token elsewhere. `Retry-After` says how many seconds to wait. | [Problem](#schema-problem) |
+| 500 | The playlists failed. | [Problem](#schema-problem) |
+| 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
+
+### PUT /api/v1/playlists/{id}
+
+**Change a playlist**
+
+Needs: staff: any staff session, or the station key; or an API token with `carts:write`.
+
+Saves the whole list: its `name`, `play_through` and every row in its new order, each a row it has (`id`) or a new row (`cart`); rows left out go. A row whose cart is the station's or the list's own show's may be added, the same cart more than once; a station list takes station carts only. `version` is the version the window read: if anyone saved the list since, the save is refused (409, naming who) and the window reads it again. If the row the mark is on goes, the mark moves to the row after it; rows put at the end of a list that has ended are next. Who may: as for making it.
+
+| Parameter | In | Type | Needed | Meaning |
+|---|---|---|---|---|
+| `id` | path | string (uuid) | yes | The list's id |
+
+Request body: [PlaylistSave](#schema-playlistsave).
+
+| Status | Meaning | Body |
+|---|---|---|
+| 200 | The lists of its owner, with the station's. | [PlaylistCatalogue](#schema-playlistcatalogue) |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is an API token without the scope this route needs ("This API token does not hold the `…` scope."); or a staff session whose role may not do this. | [Problem](#schema-problem) |
+| 404 | There is no such thing. | [Problem](#schema-problem) |
+| 409 | It does not fit the current state (or the desk refused it). | [Problem](#schema-problem) |
+| 422 | The request is well formed but not acceptable; the sentence names the problem, and `field` the field. | [Problem](#schema-problem) |
+| 429 | Too many requests just now: per address on the open routes, per API token elsewhere. `Retry-After` says how many seconds to wait. | [Problem](#schema-problem) |
+| 500 | The playlists failed. | [Problem](#schema-problem) |
+| 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
+
+### DELETE /api/v1/playlists/{id}
+
+**Delete a playlist**
+
+Needs: staff: any staff session, or the station key; or an API token with `carts:write`.
+
+Deletes the list and its rows at the version the window read (409 if anyone saved it since). If it was on its owner's desk, that owner then has no list on the desk; a row of it that is sounding plays out, and nothing follows it. The carts stay on the wall. Who may: as for making it.
+
+| Parameter | In | Type | Needed | Meaning |
+|---|---|---|---|---|
+| `id` | path | string (uuid) | yes | The list's id |
+| `version` | query | integer (int64) | yes | The version the window read. |
+
+| Status | Meaning | Body |
+|---|---|---|
+| 200 | The lists of its owner, with the station's. | [PlaylistCatalogue](#schema-playlistcatalogue) |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is an API token without the scope this route needs ("This API token does not hold the `…` scope."); or a staff session whose role may not do this. | [Problem](#schema-problem) |
+| 404 | There is no such thing. | [Problem](#schema-problem) |
+| 409 | It does not fit the current state (or the desk refused it). | [Problem](#schema-problem) |
+| 429 | Too many requests just now: per address on the open routes, per API token elsewhere. `Retry-After` says how many seconds to wait. | [Problem](#schema-problem) |
+| 500 | The playlists failed. | [Problem](#schema-problem) |
 | 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
 
 ### PUT /api/v1/shows/{show}/carts/banks/{bank}/slots/{slot}
@@ -1819,7 +1932,7 @@ Request body: [PlayoutSettings](#schema-playoutsettings).
 
 Needs: staff: any staff session, or the station key; or an API token with `playout:read`.
 
-The station's zone and whether anyone has chosen it (ADR-0189). The studio asks an admin to choose once, with the configuration's zone offered; any signed-in staff may read it.
+The station's zone and whether anyone has chosen it (ADR-0189), and the settings file's zone (`settings_value`, 1.4). The studio asks an admin to choose once, with the configuration's zone offered, and offers the file's zone back beside a zone that differs from it; any signed-in staff may read it.
 
 | Status | Meaning | Body |
 |---|---|---|
@@ -2443,7 +2556,7 @@ Routes that need no bearer: the player, now playing, the feeds, the HLS files, a
 
 Needs: nobody (no bearer).
 
-A listener's call from the player page, with their consent to record (the words from `GET /api/v1/player`) and the answered challenge. Answers with a pass and a room token for the caller's booth. 409 (`field` `consent`) when the words have changed since the page loaded; 429 over the per-address limit.
+A listener's call from the player page, with their consent to record (the words from `GET /api/v1/player`) and the answered challenge. A listener signed in to the chat on the player page also sends `chat_session`: the station checks that chat account against the chat's bans and, if it is banned, the screener sees BANNED BEFORE with the ban's day and reason (ADR-0304); the answer is the same either way, and the call is never refused for it. Answers with a pass and a room token for the caller's booth. 409 (`field` `consent`) when the words have changed since the page loaded; 429 over the per-address limit.
 
 Request body: [CallInRequest](#schema-callinrequest).
 
@@ -3172,7 +3285,7 @@ Every key the show has, live and ended, newest first, never a secret; where the 
 
 Needs: staff: any staff session, or the station key.
 
-A key for one person to send to this show from their own software (ADR-0284). The reply holds the key's secret, the monitor link's secret and the details for Icecast and SRT: **shown this once**; the station keeps neither in a readable form. The show then comes from the host's own studio (`source: push`). With `hint` `pull` and a `url`, the station opens the stream itself while the slot's door is open (`source: pull`): `http://` or `https://` (Icecast or any HTTP audio in MP3, AAC, Ogg or FLAC), an HLS playlist (`.m3u8`, MPEG-TS, AAC or MP3 segments), or `srt://host:port` with any `streamid=` (the station calls the listener; MPEG-TS). The address may hold no user name, password or SRT passphrase (422). Its name is resolved when it is saved, and an address inside the station's own network is refused (422) unless the installation sets `WEAVESIGNAL_PULL_ALLOW_PRIVATE`. The reply's secret is unused for a pull; its monitor link works as any key's. For an admin, a producer or the show's presenter; an API token never.
+A key for one person to send to this show from their own software (ADR-0284). The reply holds the key's secret, the monitor link's secret and the details for Icecast and SRT: **shown this once**; the station keeps neither in a readable form. The show then comes from the host's own studio (`source: push`). With `hint` `pull` and a `url`, the station opens the stream itself while the slot's door is open (`source: pull`): `http://` or `https://` (Icecast or any HTTP audio in MP3, AAC, Ogg or FLAC), an HLS playlist (`.m3u8`, MPEG-TS, AAC or MP3 segments), or `srt://host:port` with any `streamid=` (the station calls the listener; MPEG-TS), and from 1.4 a `passphrase=` (10 to 79 characters, once) and `pbkeylen=` (16, 24 or 32) when the listener needs one: the passphrase is taken out of the address, sealed, and never shown again (`details.pull.passphrase` says `kept`). The address may hold no user name or password (422). Its name is resolved when it is saved, and an address inside the station's own network is refused (422) unless the installation sets `WEAVESIGNAL_PULL_ALLOW_PRIVATE`. The reply's secret is unused for a pull; its monitor link works as any key's. For an admin, a producer or the show's presenter; an API token never.
 
 | Parameter | In | Type | Needed | Meaning |
 |---|---|---|---|---|
@@ -3707,7 +3820,7 @@ Lift the ban with this ban key. An admin's.
 
 Needs: staff: any staff session, or the station key.
 
-Change `consent_words` (play the words before a caller joins the queue) or `default_voice` (`alba`, `edinburgh` or `own`: which shipped recording plays until the station records its own), or both; a field left out stays as it is. Each wins over the installation's setting (`PHONE_CONSENT_WORDS`, `PHONE_DEFAULT_VOICE`) from the next call, and is kept in the database. The station's own recording, once made, plays instead of either voice; `own` with no recording closes the line while the words are on. An admin's.
+Change `consent_words` (play the words before a caller joins the queue) or `default_voice` (`alba`, `edinburgh` or `own`: which shipped recording plays until the station records its own), or both; a field left out stays as it is. Each wins over the installation's setting (`PHONE_CONSENT_WORDS`, `PHONE_DEFAULT_VOICE`) from the next call, and is kept in the database. `reset` (1.4) names settings to put back to the installation's instead, which then applies again; `GET /api/v1/phone` says what the installation's are (`consent_words_file`, `default_voice_file`). The station's own recording, once made, plays instead of either voice; `own` with no recording closes the line while the words are on. An admin's.
 
 Request body: [PhoneConsentChange](#schema-phoneconsentchange).
 
@@ -3902,7 +4015,7 @@ Frees the rehearsal studio from a booking that is not over: 204. One that is ove
 
 Needs: staff: any staff session, or the station key.
 
-The rehearsal desk's switches (`on_air`: into the rehearsal's mix, never the air; `mute`, `cue`, `talk`, `talk_to`) and its carts (`cart_fire`, `cart_stop`, `cart_stop_all`). Nothing else: any other op, `dump` and `picture` among them, is 422 naming it. These never reach the live desk. A cart fires from the rehearsed show's own banks or the station's, whatever show is on air; another show's is 409, and its plays are not in the per-play log. Whoever may run the session's show (403 otherwise), from a live or a preparing window. 409 with no session open. Answers with the rehearsal view.
+The rehearsal desk's switches (`on_air`: into the rehearsal's mix, never the air; `mute`, `cue`, `talk`, `talk_to`) and its carts (`cart_fire`, `cart_stop`, `cart_stop_all`), and from 1.4 the rehearsed show's playlist (`playlist_next` with the row it `expect`s, `playlist_stop`, `playlist_cue`): the list the live desk would play for that show, on a mark of the rehearsal's own that starts where the live mark stands and ends with the session. The live mark never moves, nothing reaches the per-play log, and nothing follows a row by itself (play-through does not run in rehearsal); 409 when no list is on the desk, the list has ended, nothing from NEXT on can play, the mark moved since `expect` was read, or nothing the list started is sounding. Nothing else: any other op, `dump` and `picture` among them, is 422 naming it. These never reach the live desk. A cart fires from the rehearsed show's own banks or the station's, whatever show is on air; another show's is 409, and its plays are not in the per-play log. Whoever may run the session's show (403 otherwise), from a live or a preparing window. 409 with no session open. Answers with the rehearsal view.
 
 Request body: [RehearsalCommand](#schema-rehearsalcommand).
 
@@ -4944,6 +5057,7 @@ The audience as the app shows it, and the figures its CDN warning (ADR-0017) rea
 
 | Field | Type | Needed | Meaning |
 |---|---|---|---|
+| `chat` | boolean | no | The ban was made in the chat, on the chat account the caller was signed in to on the player page when they called (1.4, ADR-0304). False for the station's `studio.banned` setting and for a phone number's ban. Only staff see a chat ban: an API token's view leaves it out (`View::without_chat_bans`). |
 | `date` | string | yes | The day it was made, as the screener reads it (`2026-09-12`). |
 | `reason` | string | yes |  |
 
@@ -5038,6 +5152,7 @@ The station's look on its public pages; every part is `null` until it is set.
 | Field | Type | Needed | Meaning |
 |---|---|---|---|
 | `challenge` | [ChallengeAnswer](#schema-challengeanswer), or null | no |  |
+| `chat_session` | string, or null | no | The caller's chat session, when they are signed in to the chat on the player page (1.4, ADR-0304): the station checks that chat account against the chat's bans, and the screener sees BANNED BEFORE if it is banned. It never refuses a call, and the answer is the same either way. Left out, or not a session of this station's chat: not matched. |
 | `consent` | [ConsentGiven](#schema-consentgiven), or null | no |  |
 | `name` | string | yes |  |
 | `topic` | string | yes |  |
@@ -5177,6 +5292,17 @@ One of:
 
 - **`op` is `clear_cue`**. `Esc`: take every cued cart out of the cue.
 
+- **`op` is `playlist_next`**. `F8` (1.4): play the NEXT row of the playlist on the desk, and fade the row of it that sounds. `expect` is the row the window shows as NEXT: if the mark has moved since (another press, or play-through), nothing starts (409).
+
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `expect` | string (uuid), or null | no |  |
+
+- **`op` is `playlist_stop`**. `F9` (1.4): fade the row the playlist started. The mark stays; nothing follows it.
+
+- **`op` is `playlist_cue`**. `⇧F8` (1.4): cue the playlist's NEXT row into the presenters' ears, or take it out.
+
 
 ### Schema: CartEdit
 
@@ -5247,6 +5373,7 @@ The cart wall in the studio's view (every change is an event); the banks and car
 | `slot` | integer (int32) | yes | 1 to `SLOTS`. |
 | `true_peak_dbtp` | number (float), or null | no |  |
 | `missing` | boolean | yes |  |
+| `playlists` | integer | yes | How many playlists hold it, the station's and every show's (1.4): removing it leaves a REMOVED row in each, so the removal says so first. |
 
 ### Schema: Challenge
 
@@ -6546,6 +6673,7 @@ A key with what the studio's row shows.
 | `key_id` | string | yes | The public part: the SRT stream id, and the Icecast password's first part. |
 | `label` | string | yes | Who it is for: their name on the desk. |
 | `last_used_ms` | integer (int64), or null | no |  |
+| `pull_passphrase` | boolean | yes | For a pull from an SRT listener (migration 0074, 1.4): whether the station keeps a passphrase for it. The passphrase itself is sealed and never shown back. |
 | `pull_url` | string, or null | no | For a pull (migration 0042): the address the station opens while the slot's door is open, as it was saved (plain HTTP, an HLS playlist, or an SRT listener with its stream id). |
 | `revoked_ms` | integer (int64), or null | no | When it ended, if it has. |
 | `show_id` | string (uuid) | yes |  |
@@ -6562,6 +6690,7 @@ A keyed show's window, as the desk's Playout panel tells it (1.3.2).
 | Field | Type | Needed | Meaning |
 |---|---|---|---|
 | `confirmed` | boolean | yes | Playout itself answered at the last look (1.3.2). False while playout does not answer: then `kept` and `public_hears` are what the listener process's fallback does by design, not something playout said, and the studio words them as "not confirmed". True whenever playout answered, whatever it said. |
+| `end_ms` | integer (int64), or null | no | The scheduled end of that window, in milliseconds since the Unix epoch: what the desk sends after it is public. `null` when there is nothing to warn of: the window ends because the show opens to everyone then, or another keyed window keeps the public gate shut straight after it. |
 | `kept` | boolean | yes | Playout's public gate is shut, as playout itself answered at the last look (every two seconds), or playout is away and the listener process plays its own fallback: either way the public stream does not carry the show. False is the studio's alarm: playout refused, has keyed shows off, or does not know them. |
 | `public_hears` | string, or null | no | What the public stream plays meanwhile, as playout says: `slate_file` (the station's `keyed.slate`), `fallback` (its fallback files), `default_loop` (the loop WeaveSignal ships) or `silence`; `listener_fallback` while playout is away; `null` when it does not say (an older playout script) or the gate is not shut. |
 | `show` | string (uuid) | yes | The keyed show whose window is open (with its margins). |
@@ -6630,6 +6759,17 @@ A refusal of the host's software, in words.
 | `reason` | string | yes | `wrong_key`, `ended`, `not_your_slot`, `in_use`, `too_many`, `turned_away`, `format`, `desk_full` or `too_fast`. |
 | `words` | string | yes | What the page says. |
 
+### Schema: LastStartView
+
+Who started the last row, and when.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `at_ms` | integer (int64) | yes |  |
+| `by` | string | yes | The person who pressed Next, by name; empty for play-through. |
+| `row` | string (uuid) | yes |  |
+| `through` | boolean | yes | Started by play-through, not a key. |
+
 ### Schema: LastSweep
 
 The last sweep, as logged.
@@ -6667,6 +6807,51 @@ A lost link and the place kept for it.
 | `name` | string | yes |  |
 | `place_kept_until_ms` | integer (int64) | yes | Until when the place is kept for it. |
 | `show` | string, or null | no |  |
+
+### Schema: ListState
+
+What a list on the desk is doing.
+
+one of `waits_for_next`, `plays_through`, `held`, `ended`
+
+### Schema: ListedPlaylist
+
+A list as a window shows it.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `changed_by` | string | yes | Who made the last change, by name; empty when not known. |
+| `id` | string (uuid) | yes |  |
+| `name` | string | yes |  |
+| `play_through` | boolean | yes | When a row runs out, the next one starts by itself (PLAYS THROUGH); otherwise each row waits for Next (WAITS FOR NEXT). |
+| `rows` | array of [ListedRow](#schema-listedrow) | yes |  |
+| `show` | string, or null | no | The show whose own list it is, by its slug; `null` for the station's. |
+| `version` | integer (int64) | yes | Send it back with a save: a list changed since is refused (409). |
+
+### Schema: ListedRow
+
+A row of a list.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `cart` | string (uuid), or null | no | The cart it plays; `null` once that cart was taken off the wall. |
+| `detail` | string | yes | The cart's second line (an artist, say); empty for a REMOVED row. |
+| `duration_ms` | integer (int32), or null | no | Its length in ms; `null` for a REMOVED row. A bed loops: it plays until Next or Stop. |
+| `id` | string (uuid) | yes | The row's own id: a save names the rows it keeps by it, and the mark names it. |
+| `label` | string | yes | The cart's name; for a REMOVED row, the name it had. |
+| `missing` | boolean | yes | FILE MISSING: the cart's file is not on the disk. The row is passed over too. |
+| `mode` | [CartMode](#schema-cartmode), or null | no |  |
+| `removed` | boolean | yes | REMOVED: its cart is off the wall. The row is passed over when the list plays. |
+
+### Schema: ListedRun
+
+An owner's run, as the listing shows it.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `next` | string (uuid), or null | no | The row Next plays; `null` once the list has ended, or while it has no rows. |
+| `playlist` | string (uuid) | yes | The list on that desk. |
+| `show` | string, or null | no | The show whose desk it is, by its slug; `null` for the station's. |
 
 ### Schema: ListenDeviceEnd
 
@@ -7321,7 +7506,17 @@ The new episodes' own fields; the rest is filled in or inherited.
 | `hint` | string | yes | `icecast`, `srt`, `whip`, `bridge` or `vban`: how they will send (a hint, not a lock); or `pull`: the station opens the stream at `url` itself while the slot's door is open. |
 | `label` | string | yes | Who it is for: their name on the desk, 1 to 120 characters. |
 | `staff_id` | string (uuid), or null | no | The member of staff it is for, if one. |
-| `url` | string, or null | no | For `pull` only: `http://` or `https://` (Icecast or any HTTP audio), a playlist ending `.m3u8` (HLS), or `srt://host:port` with any `streamid=` (the station is the caller). No user name, password or SRT passphrase. An address inside the station's own network is refused unless the installation allows it. |
+| `url` | string, or null | no | For `pull` only: `http://` or `https://` (Icecast or any HTTP audio), a playlist ending `.m3u8` (HLS), or `srt://host:port` with any `streamid=` (the station is the caller), and from 1.4 a `passphrase=` (and `pbkeylen=`) the listener needs, which is taken out and sealed. No user name or password. An address inside the station's own network is refused unless the installation allows it. |
+
+### Schema: NewPlaylist
+
+A new list.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `name` | string | yes | 1 to 80 characters, used once by each owner (whatever its capitals). |
+| `play_through` | boolean | no | Play through: when a row runs out the next starts by itself. Off when left out. |
+| `show` | string, or null | no | The show whose own list it is, by its slug; left out or `null`, the station's. |
 
 ### Schema: NewRecording
 
@@ -7406,6 +7601,24 @@ What listeners are told is playing.
 | `now` | [Current](#schema-current), or null | no |  |
 | `on_air` | string | yes | `desk` (a live show), `automation`, `fallback`, `silence`, or `unknown` while playout is not answering. The default loop WeaveSignal ships (ADR-0130) is told as `fallback`: to a listener it is the station's fallback, and only the studio is told it is the default. |
 | `up_next_shown` | boolean | yes | False when `next` is left out, for either reason. |
+
+### Schema: OnDesk
+
+The list on the desk.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `held` | string, or null | no | Why play-through stopped itself (HELD), in a sentence. |
+| `last` | [LastStartView](#schema-laststartview), or null | no |  |
+| `name` | string | yes |  |
+| `next` | string (uuid), or null | no | The row Next plays (NEXT); `null` once the list has ended, or while it has no rows. |
+| `play_through` | boolean | yes |  |
+| `played` | array of [RowPlayed](#schema-rowplayed) | yes | The rows of this list that have played, each with when it last started. |
+| `playing` | [RowPlaying](#schema-rowplaying), or null | no |  |
+| `playlist` | string (uuid) | yes |  |
+| `show` | string, or null | no | The show whose own list it is, by its slug; `null` for the station's. |
+| `skipped` | array of string (uuid) | yes | The rows the last start passed over (FILE MISSING or REMOVED). |
+| `state` | [ListState](#schema-liststate) | yes |  |
 
 ### Schema: OpenDateOut
 
@@ -7632,6 +7845,7 @@ A change to the phone line's consent settings; a field left out stays as it is.
 |---|---|---|---|
 | `consent_words` | boolean, or null | no | Play the consent words before a caller joins the queue (`phone.consent_words`). |
 | `default_voice` | [PhoneVoice](#schema-phonevoice), or null | no |  |
+| `reset` | array of string | no | Settings to put back to the installation's (1.4, ADR-0298): `consent_words`, `default_voice`, or both. A setting named here is forgotten, so the installation's (`PHONE_CONSENT_WORDS`, `PHONE_DEFAULT_VOICE`) applies again from the next call. A setting cannot be both changed and put back in one request. |
 
 ### Schema: PhoneStatus
 
@@ -7642,8 +7856,10 @@ The phone line's state.
 | `at_gate` | integer | yes | Calls hearing the words now. |
 | `closed` | [Closed](#schema-closed), or null | no |  |
 | `consent_words` | boolean | yes | Whether the consent words play: the setting an admin changed in the studio (`PUT /api/v1/phone/consent`), else `phone.consent_words`. With the line off, false. |
+| `consent_words_file` | boolean, or null | no | The installation's `phone.consent_words` (`PHONE_CONSENT_WORDS`), which applies while no admin has changed it in the studio, and again after `reset` (1.4, ADR-0298). Absent with the line off. |
 | `consent_words_help` | string | yes | The description of the consent words setting (`phone.consent_words`, `PHONE_CONSENT_WORDS` on Compose and the Quadlets), for the studio to show beside its switch: what the words are, when to leave them on (a licensed broadcaster, calls recorded or kept) and when an internet-only station may turn them off. Plain words, not legal advice. |
 | `default_voice` | [PhoneVoice](#schema-phonevoice) | yes | Which shipped recording plays until the station records its own: the setting an admin changed in the studio (`PUT /api/v1/phone/consent`), else `phone.default_voice` (`PHONE_DEFAULT_VOICE` on every install route): `alba` (the default), `edinburgh` or `own`. The station's own recording, once made, plays instead of either. With the line off, the default. |
+| `default_voice_file` | [PhoneVoice](#schema-phonevoice), or null | no |  |
 | `default_voice_help` | string | yes | The description of `default_voice`, for the studio beside its choice. |
 | `in_queue` | integer | yes | Phone callers in the queue. |
 | `lines` | integer (int32) | yes | Calls at once (`phone.lines`); 0 with the line off. |
@@ -7740,6 +7956,48 @@ One row of the per-play log.
 | `stream_url` | string | yes | The listener stream through the proxy; empty when not set up. |
 | `streams` | array of [StreamChoice](#schema-streamchoice) | yes | Every stream the listener may choose (ADR-0232): the Opus one at `stream_url` first, then each MP3 stream that is on, lowest rate first. Empty when the stream is not set up. |
 | `video` | [VideoInfo](#schema-videoinfo), or null | no |  |
+
+### Schema: PlaylistCatalogue
+
+`GET /api/v1/playlists`: the station's lists, and with `?show=` that show's beside them.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `max_lists` | integer | yes | Lists an owner may have. |
+| `max_rows` | integer | yes | Rows a list may hold. |
+| `playlists` | array of [ListedPlaylist](#schema-listedplaylist) | yes | The station's lists (`show` null) first, then the show's. |
+| `runs` | array of [ListedRun](#schema-listedrun) | yes | Which list is on the desk for the station and for that show, with its mark. A show's list on the desk is the one Next plays while that show is the one the step comes from. |
+| `show` | string, or null | no | The show whose own lists are here beside the station's, by its slug; `null`: the station's alone. |
+| `version` | integer (int64) | yes |  |
+
+### Schema: PlaylistMade
+
+A list made: its id, and the lists of its owner (with the station's).
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `catalogue` | [PlaylistCatalogue](#schema-playlistcatalogue) | yes |  |
+| `id` | string (uuid) | yes |  |
+
+### Schema: PlaylistSave
+
+A list as saved: the whole list, its rows in their new order.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `name` | string | yes |  |
+| `play_through` | boolean | yes |  |
+| `rows` | array of [RowSave](#schema-rowsave) | yes | Every row, in order: a row the list has by its `id`, or a new row by its `cart`. Rows left out are removed. At most 200. |
+| `version` | integer (int64) | yes | The version the window read (`version` in the listing). |
+
+### Schema: PlaylistView
+
+The playlists in the studio's view (every change is an event); the lists themselves come from `GET /api/v1/playlists` when `version` moves.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `on_desk` | [OnDesk](#schema-ondesk), or null | no |  |
+| `version` | integer (int64) | yes | Moves whenever a list changes, or a cart it holds: fetch the lists again. |
 
 ### Schema: PlayoutLink
 
@@ -8083,6 +8341,7 @@ What a pull opens.
 | Field | Type | Needed | Meaning |
 |---|---|---|---|
 | `kind` | [PullKind](#schema-pullkind) | yes | `http` (Icecast or any HTTP audio), `hls` (a playlist) or `srt` (the station calls an SRT listener). |
+| `passphrase` | string, or null | no | For an SRT pull (1.4): `kept` when the station keeps a passphrase for it, `unreadable` when it keeps one it can no longer open (the token key changed: end the key and pull again with the passphrase); absent when there is none. The passphrase itself is never shown. |
 | `url` | string | yes | The address, as it was saved (normalised: the host in lower case, the port written). |
 
 ### Schema: PullJob
@@ -8093,6 +8352,7 @@ A pull the ingest is to hold open.
 |---|---|---|---|
 | `allow_private` | boolean | yes | Whether it may open an address inside the station's own network. |
 | `key_id` | string | yes |  |
+| `passphrase` | string, or null | no | For an SRT listener that needs one (1.4): the passphrase to call it with. Only on this internal route, to the ingest on this machine; never logged. |
 | `url` | string | yes | The address as saved; the ingest checks it again, and every address its name resolves to, at each connection. |
 
 ### Schema: PullKind
@@ -8226,6 +8486,17 @@ One of:
 |---|---|---|---|
 | `cue` | boolean, or null | no |  |
 
+- **`op` is `playlist_next`**. `F8` (1.4): play the rehearsal list's NEXT row at the rehearsal desk and fade the row of it that sounds; the rehearsal's own mark moves, never the live one. `expect` is the row the window shows as NEXT: if the mark has moved since, nothing starts (409).
+
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `expect` | string (uuid), or null | no |  |
+
+- **`op` is `playlist_stop`**. `F9` (1.4): fade the row the rehearsal's list started. The mark stays.
+
+- **`op` is `playlist_cue`**. `⇧F8` (1.4): cue the NEXT row into the presenters' ears, or take the cue out.
+
 
 ### Schema: RehearsalDesk
 
@@ -8288,6 +8559,8 @@ The rehearsal studio as the studio app shows it (`GET /api/v1/rehearsal`).
 | `max_people` | integer (int32) | yes | The most people the rehearsal room takes at once (`rehearsal.max_people`). |
 | `may_run` | boolean | yes | Whether the person asking may run the open session (1.3.1): whoever may change its show's step. False with no session open. It is the asker's own, filled in for each request and each event. |
 | `people` | array of [RehearsalPerson](#schema-rehearsalperson) | yes | The people at the rehearsal desk. `on` is in the rehearsal's mix, never on air. |
+| `playlist` | [OnDesk](#schema-ondesk), or null | no |  |
+| `playlist_words` | string, or null | no | What the list says while a playlist is shown: play-through does not run in rehearsal ("In rehearsal the list waits for Next."). |
 | `session` | [SessionView](#schema-sessionview), or null | no |  |
 | `window` | [HandoverWindow](#schema-handoverwindow), or null | no |  |
 
@@ -8487,6 +8760,37 @@ One period as the screen shows it.
 | `source` | string | yes |  |
 | `swept` | boolean | yes | Whether this release keeps records of the kind (and so deletes them). |
 
+### Schema: RowPlayed
+
+A row that has played.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `row` | string (uuid) | yes |  |
+| `started_ms` | integer (int64) | yes |  |
+
+### Schema: RowPlaying
+
+A row sounding.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `cart` | string (uuid) | yes |  |
+| `ends_ms` | integer (int64), or null | no | When it ends; `null` for a bed, which loops until Next or Stop. |
+| `play` | integer (int64) | yes | The desk's number for this play, as the wall's `sounding` carries it. |
+| `row` | string (uuid) | yes |  |
+| `started_ms` | integer (int64) | yes |  |
+| `stopping` | boolean | yes | Fading out (300 ms). |
+
+### Schema: RowSave
+
+One row of a save: exactly one of `id` (a row the list has, which keeps its id wherever it moves) and `cart` (a new row for that cart).
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `cart` | string (uuid), or null | no |  |
+| `id` | string (uuid), or null | no |  |
+
 ### Schema: RtmpChangeBody
 
 | Field | Type | Needed | Meaning |
@@ -8616,6 +8920,17 @@ A rule said back in words, by the control plane, in British English (design sect
 | `notes` | array of string | yes | Dates the calendar cannot give, said rather than hidden. |
 | `sentence` | string | yes | *Every month on the first Tuesday, 20:00 to 21:00, from 1 December, for 10 episodes.* |
 | `short` | string | yes | *First Tue monthly, 20:00–21:00*, for lists and tooltips. |
+
+### Schema: RunRequest
+
+What goes on an owner's desk.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `next` | string (uuid), or null | no | Next from here: a row of the list for the mark. Left out, the mark stays where it was if the list was already on the desk, and is the first row if it was not. |
+| `playlist` | string (uuid), or null | no | One of that owner's lists; `null` or left out takes the owner's list off the desk. |
+| `restart` | boolean | no | Start the list again: the mark on its first row, and its rows no longer counted as played. Ignored with `next`. |
+| `show` | string, or null | no | Whose desk: a show's slug, or left out for the station's. |
 
 ### Schema: Rundown
 
@@ -8963,6 +9278,7 @@ A show key as it is kept (never its secret).
 | `key_id` | string | yes | The public part: the SRT stream id, and the Icecast password's first part. |
 | `label` | string | yes | Who it is for: their name on the desk. |
 | `last_used_ms` | integer (int64), or null | no |  |
+| `pull_passphrase` | boolean | yes | For a pull from an SRT listener (migration 0074, 1.4): whether the station keeps a passphrase for it. The passphrase itself is sealed and never shown back. |
 | `pull_url` | string, or null | no | For a pull (migration 0042): the address the station opens while the slot's door is open, as it was saved (plain HTTP, an HLS playlist, or an SRT listener with its stream id). |
 | `revoked_ms` | integer (int64), or null | no | When it ended, if it has. |
 | `show_id` | string (uuid) | yes |  |
@@ -9600,6 +9916,7 @@ Where the player finds the HLS: `live` (AV1 with Opus) and `audio` (the same Opu
 | `mode` | [StationMode](#schema-stationmode), or null | no |  |
 | `notices` | array of [Notice](#schema-notice) | yes |  |
 | `now_ms` | integer (int64) | yes |  |
+| `playlist` | [PlaylistView](#schema-playlistview) | yes | The DJ's playlists (1.4): the version of the lists, and the list on the desk. |
 | `post` | [PostView](#schema-postview), or null | no |  |
 | `seats` | [Seats](#schema-seats) | yes |  |
 | `show` | [StudioShow](#schema-studioshow) | yes |  |
@@ -9709,5 +10026,6 @@ Documentation of the answers the handlers build with `json!`; the handlers send 
 | Field | Type | Needed | Meaning |
 |---|---|---|---|
 | `set` | boolean | yes | Whether an admin has chosen it. |
+| `settings_value` | string | yes | The settings file's zone (`publishing.zone`, `PUBLISHING_ZONE`), which a new station starts with (1.4, ADR-0298). Where it differs from `zone` the studio offers it back; going back saves it as chosen, through `PUT /api/v1/playout/settings`. |
 | `zone` | string | yes | An IANA zone name. |
 

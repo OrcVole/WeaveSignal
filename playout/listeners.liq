@@ -15,7 +15,7 @@
 # Two more optional streams (ADR-0002, ADR-0232): MP3 beside the Opus one, for directories,
 # smart speakers and listeners who choose it, at two rates (128 and 320 kbit/s by default), each
 # off unless the data says `listeners.compat.enabled` or `listeners.compat_high.enabled`. LAME
-# encodes them (not fdk-aac, which Ubuntu's Liquidsoap links and which blocks the app store).
+# encodes them (not fdk-aac, which is not free software and is left out of the project's Liquidsoap build).
 # Each takes the same programme, on the same port, under its own mount.
 #
 # Playout does not hold the listener mount (M4; rehearsal 02). Playout sends its programme here
@@ -190,22 +190,32 @@ settings.harbor.bind_addrs := [data.listeners.bind]
 # listener's connection number and how long it has listened, and nothing that identifies a
 # person: no address, no user agent (ADR-0115). The control plane turns it into listener hours
 # and sessions (ADR-0046).
-def anonymous_status(mounts) =
+def anonymous_status(stats) =
   def listener(l) =
     {id=l.id, duration=l.duration}
   end
   def mount(m) =
-    let (name, st) = m
-    {mount=name, listeners=list.map(listener, st.listeners)}
+    {mount=m.mount, listeners=list.map(listener, m.listeners)}
   end
-  json.stringify(compact=true, {mounts=list.map(mount, mounts)})
+  json.stringify(compact=true, {mounts=list.map(mount, stats.mounts)})
 end
+# Liquidsoap 2.5.0-rc2's icecast.server takes one record (rc1 took arguments). Kept as in rc1:
+# the port, the source password, an encoder per listener (late listeners get the Ogg headers), the
+# anonymous /status.json, and a source that sends nothing for 30 s dropped (rc2's own default is
+# 10 s; the watchdog's thresholds below assume 30). It binds the same loopback address as the feed
+# (it sets settings.harbor.bind_addrs itself). New in rc2 and loopback-only like the rest of this
+# port: an HTML status page at /, /status-json.xsl and /health; the admin pages refuse everyone
+# (no admin password). The proxies publish only the stream mounts.
 listener_server =
   icecast.server(
-    port=data.listeners.port,
-    password=password,
-    dedicated_encoder=true,
-    serve_json=anonymous_status
+    {
+      port=data.listeners.port,
+      bind_address=data.listeners.bind,
+      source_password=password,
+      dedicated_encoder=true,
+      source_timeout=30.,
+      status_json=anonymous_status
+    }
   )
 
 # ---- The watchdog (1.3.4; ADR-0296 point 3) ----
@@ -221,8 +231,8 @@ listener_server =
 #
 # A mount is dead when its output has been refused as taken at least 10 times in a row, over at
 # least `stuck_s` (90 s), with no connection and no stop or start between, and the server still
-# holds a source for that mount. icecast.server drops a source that sends nothing for 30 s
-# (`source-timeout`), so a mount left taken for a moment by a stop and start (`keyed.stop`,
+# holds that mount (rc2: it is in the server's statistics). icecast.server drops a source that
+# sends nothing for 30 s (`source_timeout`, set above), so a mount left taken for a moment by a stop and start (`keyed.stop`,
 # `keyed.start`) or a dropped connection frees itself well before 90 s. Errors other than "already
 # taken" (a server not yet answering at start-up) end a run of refusals.
 #
@@ -345,10 +355,14 @@ def wd_watch(~id, ~mount, ~public, ~wait_s=0.) =
     st.connected := false
     clear()
   end
-  # The output's error, as the server's words ("403, Mountpoint already taken (HTTP/1.0)").
+  # The output's error, as the server's words: "409, Conflict (HTTP/1.0)" from Liquidsoap
+  # 2.5.0-rc2's icecast.server (its Icecast 2.5 replies), "403, Mountpoint in use" under its other
+  # compatibility modes, "403, Mountpoint already taken (HTTP/1.0)" from rc1's.
   def refused(message) =
     if
-      string.contains(substring="Mountpoint already taken", message)
+      string.contains(substring="409, Conflict", message)
+      or string.contains(substring="Mountpoint in use", message)
+      or string.contains(substring="Mountpoint already taken", message)
     then
       if st.refusals() == 0 then st.since := wd_clock() end
       st.refusals := st.refusals() + 1
@@ -892,9 +906,11 @@ then
     )
 
   # Audio time sent while connected, for the byte count: the stream is constant bit rate.
+  # Synchronous (in order, one at a time): Liquidsoap 2.5.0-rc2 may run asynchronous handlers in
+  # parallel, which could lose a frame's count or put a disconnect before its connect.
   ignore(
     io_out.on_frame(
-      synchronous=false,
+      synchronous=true,
       fun () ->
         if
           io_connected()
@@ -905,7 +921,7 @@ then
   )
   ignore(
     io_out.on_connect(
-      synchronous=false,
+      synchronous=true,
       fun () ->
         begin
           io_connected := true
@@ -917,7 +933,7 @@ then
   )
   ignore(
     io_out.on_disconnect(
-      synchronous=false,
+      synchronous=true,
       fun () ->
         begin
           io_connected := false
@@ -1038,16 +1054,9 @@ wd_held_said = ref(0.)
 
 # People connected to any mount of this process now (key holders included).
 def wd_listening() =
-  n = ref(0)
-  list.iter(
-    fun (m) ->
-      begin
-        let (_, st) = m
-        n := n() + list.length(st.listeners)
-      end,
-    listener_server.stats()
+  list.fold(
+    fun (n, m) -> n + list.length(m.listeners), 0, listener_server.stats().mounts
   )
-  n()
 end
 
 # The watched outputs whose mount is dead: not stopped, not connected, refused as taken at least
@@ -1066,11 +1075,14 @@ def wd_ripe(mono) =
   )
 end
 
-# Of those, the dead ones: the server still holds a source on the mount (the fault's state). One
-# refused while the server holds none is a different fault (the harbor's own slot still taken):
-# the watchdog says so, at the held-back line's pace, and does not restart for it.
+# Of those, the dead ones: the server still holds the mount (the fault's state): it is in the
+# server's statistics, which list every mount with an output (rc2 has no `get_source`; a mount
+# whose feeder has gone and that has no fallback is shut down and leaves the list). One refused
+# while the server holds no such mount is a different fault: the watchdog says so, at the
+# held-back line's pace, and does not restart for it.
 def wd_dead(ripe) =
-  list.filter(fun (st) -> null.defined(listener_server.get_source(st.mount)), ripe)
+  held = list.map(fun (m) -> m.mount, listener_server.stats().mounts)
+  list.filter(fun (st) -> list.mem(st.mount, held), ripe)
 end
 
 def wd_describe(mono, dead) =
@@ -1222,14 +1234,14 @@ def wd_check_now() =
     then
       changed = wd_held_kind() != "no_source"
       wd_held_kind := "no_source"
-      wd_held := "refused as taken, but the server holds no source on the mount"
+      wd_held := "refused as taken, but the server holds no such mount"
       if
         changed or mono - wd_held_said() >= 300.
       then
         wd_held_said := mono
         log.critical(
           label="watchdog",
-          "A STREAM MOUNT IS REFUSED and the watchdog does not restart for it, because the listener server holds no source on it (not the known fault): #{wd_describe(mono, unexplained)}. If it lasts, restart the listener process by hand and report it with this log."
+          "A STREAM MOUNT IS REFUSED and the watchdog does not restart for it, because the listener server holds no such mount (not the known fault): #{wd_describe(mono, unexplained)}. If it lasts, restart the listener process by hand and report it with this log."
         )
       end
     else
@@ -1313,12 +1325,20 @@ def wd_check_now() =
 end
 
 # An error in the check must not end the process (a thread that raises takes Liquidsoap down,
-# outside every limit above): it is logged and the next check runs 5 s later.
+# outside every limit above): it is logged and the next check runs 5 s later. One check at a time:
+# Liquidsoap 2.5.0-rc2 runs script code on several cores at once, and two checks together could
+# both decide to restart.
+wd_checking = ref(false)
 def wd_check() =
-  try
-    wd_check_now()
-  catch err do
-    log.severe(label="watchdog", "the check failed: #{error.message(err)}")
+  if
+    not wd_checking.exchange(true)
+  then
+    try
+      wd_check_now()
+    catch err do
+      log.severe(label="watchdog", "the check failed: #{error.message(err)}")
+    end
+    wd_checking := false
   end
 end
 
