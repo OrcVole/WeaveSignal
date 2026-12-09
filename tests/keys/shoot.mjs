@@ -409,7 +409,7 @@ for (const size of SIZES) {
         if (await d2.count()) await d2.click();
         await page.locator('[data-panel="calendar.show-access"]').waitFor();
         await page.locator('input[name="access-steeped"][value="key"]').check();
-        await page.locator('[data-panel="calendar.show-access"] select').selectOption('fallback');
+        await page.getByLabel('What the public hears while').selectOption('fallback');
         await page.locator('[data-panel="calendar.show-access"] button', { hasText: 'Save who can listen' }).click();
         await page.locator('[data-testid="access-note"]').waitFor();
         const body = sent(st, 'PUT', /shows\/steeped\/access$/).at(-1)?.body;

@@ -2235,13 +2235,238 @@
         ]
       }
     },
+    "/api/v1/library/between-shows": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Play between shows",
+        "description": "The library's categories, which are ticked for automation to play between shows, and whether the station's default clock was set another way (1.5).",
+        "operationId": "get_between_shows",
+        "responses": {
+          "200": {
+            "description": "Play between shows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BetweenBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ScopeMissing"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
+          },
+          {
+            "api_token": [
+              "playout:read"
+            ]
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Change Play between shows",
+        "description": "Admin only. The station writes one clock, `Between shows`, that plays the ticked categories in turn, makes it the default clock (the hours the week gives no other clock) and makes the plan again from the next whole hour, a week ahead. A default clock set another way is never replaced without `replace: true` (409 otherwise, and nothing changes). An empty list removes the clock and, when it was the default, the default (1.5).",
+        "operationId": "put_between_shows",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BetweenInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Play between shows as saved, and the new plan's gaps.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BetweenSaved"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
+          }
+        ],
+        "x-admin": true
+      }
+    },
+    "/api/v1/library/space": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "The library's space",
+        "description": "What the library's files take, what the disk has free, what an upload must leave free, and the upload limits (1.5).",
+        "operationId": "library_space",
+        "responses": {
+          "200": {
+            "description": "The space.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ScopeMissing"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
+          },
+          {
+            "api_token": [
+              "playout:read"
+            ]
+          }
+        ]
+      }
+    },
     "/api/v1/library/tracks": {
       "get": {
         "tags": [
           "library"
         ],
         "summary": "The music library",
+        "description": "The tracks that match the search and filters, sorted, a page at a time, each with `planned_uses` (how many items of the planned log name it in the next 24 hours), with the totals for the whole library. Everything left out: every track by title. Admins, producers and presenters (1.5: screeners no longer); token `playout:read`.",
         "operationId": "list_tracks",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Words found in the title, the artist or the album, any case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "description": "One category.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "length",
+            "in": "query",
+            "description": "`short` (under 1 minute), `mid` (1 to 10 minutes) or `long` (over 10 minutes).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "loudness",
+            "in": "query",
+            "description": "`near` (within 3 LU of the library's level as it came in), `quieter`, `louder` or\n`unmeasured`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "playing",
+            "in": "query",
+            "description": "`on` or `off`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`title` (the default), `artist`, `category`, `length` (short first), `loudness` (quiet\nfirst) or `added` (newest first).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "The first track to give, counted from 0.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many to give, at most 1000; left out, every one from `offset`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The tracks.",
@@ -2258,6 +2483,9 @@
           },
           "403": {
             "$ref": "#/components/responses/ScopeMissing"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -2301,7 +2529,8 @@
           {
             "name": "title",
             "in": "query",
-            "required": true,
+            "description": "Left out or empty: the file's own tags give it (1.5); with neither, 422 `needs-details`.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -2309,7 +2538,8 @@
           {
             "name": "artist",
             "in": "query",
-            "required": true,
+            "description": "As `title`.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -2348,7 +2578,7 @@
           }
         ],
         "requestBody": {
-          "description": "The audio file, at most `playout.library_max_upload_mb`.",
+          "description": "The audio file, at most `playout.library_max_upload_mb` (700 MB by default) and `playout.library_max_seconds` long (3 hours by default). It is received into a temporary file and never held whole in memory.",
           "content": {
             "application/octet-stream": {
               "schema": {
@@ -2365,6 +2595,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Track"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The upload did not arrive whole.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -2403,6 +2643,16 @@
           },
           "503": {
             "$ref": "#/components/responses/Unavailable"
+          },
+          "507": {
+            "description": "The file, or the FLAC it becomes, would leave less than `playout.library_min_free_mb` free on the station's disk.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2480,6 +2730,195 @@
             "api_token": [
               "library:write"
             ]
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Change a track",
+        "description": "Its words, its category, or its switch (`enabled: false` switches it off: automation stops choosing it). A field left out stays. Changing the category or the switch makes the plan again from the next whole hour, a week ahead. An admin or a producer (1.5).",
+        "operationId": "patch_track",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The track",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrackPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The track as saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatchedBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ScopeMissing"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
+          },
+          {
+            "api_token": [
+              "library:write"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/library/tracks/{id}/audio": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Listen to a track",
+        "description": "The track's FLAC as the library keeps it (at its own level: playout applies `gain_db`), with ranges, for staff to listen to: with a staff bearer, or with a ticket from `POST .../listen` for an audio element. Admins, producers and presenters; never an API token. Where the station sets `publishing.listen_public` (Cloudron), its public address passes this route with a ticket only, the ticket being the credential (1.5).",
+        "operationId": "track_audio",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The track",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "ticket",
+            "in": "query",
+            "description": "A ticket from the `listen` route; without one, the request needs a staff bearer.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The FLAC.",
+            "content": {
+              "audio/flac": {}
+            }
+          },
+          "206": {
+            "description": "The range asked for."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/library/tracks/{id}/listen": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "A ticket to listen to a track",
+        "description": "For a plain audio element, which cannot send the window's bearer: the track's audio path with a ticket that opens that one file, with ranges, for 15 minutes; with `publishing.listen_public` set, the whole address on the station's public address. Admins, producers and presenters; never an API token (1.5).",
+        "operationId": "track_listen",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The track",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The ticket.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListenTicket"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
           }
         ]
       }
@@ -3222,6 +3661,189 @@
           },
           "422": {
             "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
+          },
+          {
+            "api_token": [
+              "keys:manage"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/listener-keys/{id}/address": {
+      "post": {
+        "tags": [
+          "keys"
+        ],
+        "summary": "Give a listener key a personal stream address",
+        "description": "A producer, an admin, or an API token with `keys:manage`. Makes the key's personal stream address (`/members/<address>.opus`, and `.mp3` when the station has its MP3 stream on), for a radio app, a smart speaker or a relay that cannot enter a key. A key that had one gets a new one: the old address stops at once, and a stream open on it ends within seconds. The address plays only the keyed show on now that the key opens, and only while the key works: revoking, pausing or ending the key stops it, its devices count against the key's device limit, and its listens against its listens. Logged (`address_made`). 409 for a key that was revoked.",
+        "operationId": "listener_keys_address_make",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The key's id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The addresses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListenerKeyStreamAddress"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ScopeMissing"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
+          },
+          {
+            "api_token": [
+              "keys:manage"
+            ]
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "keys"
+        ],
+        "summary": "Take a listener key's personal stream address away",
+        "description": "A producer, an admin, or an API token with `keys:manage`. The address stops at once (a stream open on it ends within seconds); the key itself goes on working. Logged (`address_removed`). 404 when the key has none.",
+        "operationId": "listener_keys_address_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The key's id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Taken away."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ScopeMissing"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
+          },
+          {
+            "api_token": [
+              "keys:manage"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/listener-keys/{id}/address/show": {
+      "post": {
+        "tags": [
+          "keys"
+        ],
+        "summary": "Show a listener key's personal stream address again",
+        "description": "A producer, an admin, or an API token with `keys:manage`. The key's personal stream address, to copy it again. A POST, logged (`address_shown`, by whom). 404 when the key has none; 409 when the station's token key changed since it was made (make a new one).",
+        "operationId": "listener_keys_address_show",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The key's id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The addresses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListenerKeyStreamAddress"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ScopeMissing"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -10278,7 +10900,7 @@
           "keys"
         ],
         "summary": "Set a show's access rule",
-        "description": "A producer or an admin (a staff session; never an API token: which shows are keyed is a person's decision). `rule` is `public` or `key`; `opens_at_ms` makes the show public from then on; `slate` is what the public hears meanwhile. Changing the rule changes who may hear the show at once for new listeners.",
+        "description": "A producer or an admin (a staff session; never an API token: which shows are keyed is a person's decision). `rule` is `public` or `key`; `opens_at_ms` makes the show public from then on; `slate` is what the public hears meanwhile, and `slate_cart` (1.5) the cart whose recording it hears for an `announcement` or a `teaser` (a cart of this station with a recording, else 422; `null`: the station's own slate). Changing the rule changes who may hear the show at once for new listeners.",
         "operationId": "show_access_put",
         "parameters": [
           {
@@ -12134,7 +12756,7 @@
           "shows"
         ],
         "summary": "Name the episode's published files",
-        "description": "The files are in `publishing.episodes_dir`: their tags and the card are written into them, last.",
+        "description": "The files are in `publishing.episodes_dir`: their tags and the card are written into them, last. Since 1.5 held to publishing's roles and caller rule: the show's presenter, a producer, an admin or a token with `shows:write` (403 otherwise), and refused when the station saw callers and keeps nothing after the show (409 `callers-not-kept`); a file published this way has a caller when the station saw one, and comes down with the programme-recordings period. Uploading the file is `PUT …/podcast`.",
         "operationId": "shows_put_files",
         "parameters": [
           {
@@ -12233,6 +12855,581 @@
             "api_token": [
               "shows:write"
             ]
+          }
+        ]
+      }
+    },
+    "/api/v1/shows/{show}/series/{series}/episodes/{episode}/podcast": {
+      "get": {
+        "tags": [
+          "shows"
+        ],
+        "summary": "An episode's podcast",
+        "description": "Whether the episode is published as a podcast episode, its files, who published it, whether a caller is heard and when it comes down, whether the show is keyed, the limits, and why a publish would be refused now. Admins, producers and presenters; never an API token (1.5).",
+        "operationId": "podcast_state",
+        "parameters": [
+          {
+            "name": "show",
+            "in": "path",
+            "description": "The show's slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "series",
+            "in": "path",
+            "description": "The series' number in the show",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "episode",
+            "in": "path",
+            "description": "The episode's number in the series",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PodcastView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "shows"
+        ],
+        "summary": "Publish an episode as a podcast, or replace its file",
+        "description": "The finished MP3 or M4A as the body (at most 3 hours; 700 MB for an MP3, 200 MB for an M4A): the station checks what it is, writes in the title, the card and the tags, and publishes it in the show's feed and on its page. It does not cut, convert or change its loudness. A published file is replaced, and the old one (and its Opus copy) deleted, only once the new one is in. `caller` (`yes` or `no`) must be sent unless the station saw a caller on air in the episode, when the file counts as having one. An episode with a caller comes down, and its file is deleted, when the programme-recordings period ends; where that period is nothing it is refused (409, `callers-not-kept`). Refused before the body is read: not aired (409 `not-aired`), a keyed show (409 `keyed`), no caller answer (422 `caller-answer`), the cards not drawn (409), no public address (503). The show's presenter, a producer or an admin; never an API token (1.5).",
+        "operationId": "podcast_publish",
+        "parameters": [
+          {
+            "name": "show",
+            "in": "path",
+            "description": "The show's slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "series",
+            "in": "path",
+            "description": "The series' number in the show",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "episode",
+            "in": "path",
+            "description": "The episode's number in the series",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "caller",
+            "in": "query",
+            "description": "`yes` or `no`. Needed unless the station saw a caller on air in the episode (then the\nfile counts as having one, whatever is sent).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The MP3 or M4A.",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "$ref": "#/components/schemas/File"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The episode's podcast state, published.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PodcastView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The upload did not arrive whole (`broken`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "description": "Larger than the station takes (`too-big`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "507": {
+            "description": "Too little free disk space (`no-room`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "shows"
+        ],
+        "summary": "Unpublish an episode",
+        "description": "It leaves the show's podcast feed and its page, and the station deletes its files. Copies already downloaded cannot be called back. Allowed for a keyed show's file published before. As publishing (1.5).",
+        "operationId": "podcast_unpublish",
+        "parameters": [
+          {
+            "name": "show",
+            "in": "path",
+            "description": "The show's slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "series",
+            "in": "path",
+            "description": "The series' number in the show",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "episode",
+            "in": "path",
+            "description": "The episode's number in the series",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The episode's podcast state, not published.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PodcastView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/shows/{show}/series/{series}/episodes/{episode}/podcast/audio": {
+      "get": {
+        "tags": [
+          "shows"
+        ],
+        "summary": "Listen to a published episode",
+        "description": "The published file, with ranges, for staff: with a staff bearer, or a ticket from `listen`. Served for a keyed show's file published before too (never to the public). Admins, producers and presenters; never an API token. Where the station sets `publishing.listen_public` (Cloudron), its public address passes this route with a ticket only, the ticket being the credential (1.5).",
+        "operationId": "podcast_audio",
+        "parameters": [
+          {
+            "name": "show",
+            "in": "path",
+            "description": "The show's slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "series",
+            "in": "path",
+            "description": "The series' number in the show",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "episode",
+            "in": "path",
+            "description": "The episode's number in the series",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "file",
+            "in": "query",
+            "description": "`enclosure` (the MP3 or M4A, the default) or `opus`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticket",
+            "in": "query",
+            "description": "A ticket from the `listen` route, for an audio element.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file."
+          },
+          "206": {
+            "description": "The range asked for."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/shows/{show}/series/{series}/episodes/{episode}/podcast/listen": {
+      "post": {
+        "tags": [
+          "shows"
+        ],
+        "summary": "A ticket to listen to a published episode",
+        "description": "For a plain audio element: the `audio` route's path with a ticket that opens that one file, with ranges, for 15 minutes; with `publishing.listen_public` set, the whole address on the station's public address. Works for a keyed show's file published before (staff only). Admins, producers and presenters (1.5).",
+        "operationId": "podcast_listen",
+        "parameters": [
+          {
+            "name": "show",
+            "in": "path",
+            "description": "The show's slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "series",
+            "in": "path",
+            "description": "The series' number in the show",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "episode",
+            "in": "path",
+            "description": "The episode's number in the series",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "file",
+            "in": "query",
+            "description": "`enclosure` (the MP3 or M4A, the default) or `opus`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticket",
+            "in": "query",
+            "description": "A ticket from the `listen` route, for an audio element.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The ticket.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListenTicket"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
+          }
+        ]
+      }
+    },
+    "/api/v1/shows/{show}/series/{series}/episodes/{episode}/podcast/opus": {
+      "put": {
+        "tags": [
+          "shows"
+        ],
+        "summary": "Add an Opus copy to a published episode",
+        "description": "An Ogg Opus file of the same episode as the body (at most 3 hours and 200 MB): apps that play Opus get it. It replaces an earlier copy. The episode must be published (409 otherwise) and the show open to everyone (409 `keyed`). As publishing (1.5).",
+        "operationId": "podcast_put_opus",
+        "parameters": [
+          {
+            "name": "show",
+            "in": "path",
+            "description": "The show's slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "series",
+            "in": "path",
+            "description": "The series' number in the show",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "episode",
+            "in": "path",
+            "description": "The episode's number in the series",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The Ogg Opus file.",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "$ref": "#/components/schemas/File"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The episode's podcast state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PodcastView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The upload did not arrive whole.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "description": "Larger than the station takes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "507": {
+            "description": "Too little free disk space.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff_session": []
+          },
+          {
+            "station_key": []
           }
         ]
       }
@@ -14431,6 +15628,83 @@
         ]
       }
     },
+    "/members/{file}": {
+      "get": {
+        "tags": [
+          "listen"
+        ],
+        "summary": "A key's personal stream address",
+        "description": "No bearer: the address is the credential (staff make it: `POST /api/v1/listener-keys/{id}/address`). `file` is `<address>.opus`, or `<address>.mp3` when the station has its MP3 stream on. Plays the keyed show on now that the key opens, from the station's keyed stream, while the key works; it is a device of the key (the same app on the same network is the same device) and its connection begins a listen, as entering the key does. Refused (403 with a `code`) when nothing the key opens is on now (`not_on_now`), while one keyed show hands over to another (`changing_show`), for a key paused, revoked, ended or not yet started, at a limit of the key (`too_many_devices`, `people_limit`, `listens_used_up`), or for an address that is not one (`not_recognised`, counted as a wrong key). A refused connection uses no device and no listen. An open stream ends within seconds when the key is revoked or paused, at the key's end and the show's, and within 15 s when the address is taken away or replaced, its device signed out or the key narrowed. Wrong addresses are limited per address as keys are (429-like refusals carry `too_many_tries`).",
+        "operationId": "keyed_address_stream",
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "description": "`<address>.opus` or `<address>.mp3`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The stream, until it is ended.",
+            "content": {
+              "audio/ogg": {}
+            }
+          },
+          "403": {
+            "description": "Not now, or not at all (`code` says why)."
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {}
+        ]
+      },
+      "head": {
+        "tags": [
+          "listen"
+        ],
+        "summary": "Probe a personal stream address",
+        "description": "No bearer: the address is the credential. Answers as `GET` would begin (200 with the stream's type, or the same 403) and counts nothing: no device, no listen.",
+        "operationId": "keyed_address_probe",
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "description": "`<address>.opus` or `<address>.mp3`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`GET` would play now."
+          },
+          "403": {
+            "description": "Not now, or not at all (`code` says why)."
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/whip/{key}": {
       "post": {
         "tags": [
@@ -15135,6 +16409,100 @@
           }
         },
         "additionalProperties": false
+      },
+      "BetweenBody": {
+        "type": "object",
+        "description": "Play between shows as it stands.",
+        "required": [
+          "categories",
+          "default_set_elsewhere",
+          "clock_count"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CategoryView"
+            },
+            "description": "Every category in the library, with what is ticked."
+          },
+          "clock": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The clock Play between shows wrote, if any."
+          },
+          "clock_count": {
+            "type": "integer",
+            "description": "How many clocks the station has.",
+            "minimum": 0
+          },
+          "default_clock": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The station's default clock, which plays every hour the week names no other."
+          },
+          "default_clock_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "That clock's name, to say what would be replaced."
+          },
+          "default_set_elsewhere": {
+            "type": "boolean",
+            "description": "`true` when a default clock was set another way (the API, or the week's own settings):\nchanging Play between shows then needs `replace: true`."
+          }
+        }
+      },
+      "BetweenInput": {
+        "type": "object",
+        "description": "The categories to play between shows.",
+        "required": [
+          "categories"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ticked categories, in the order the clock plays them; empty stops Play between shows\n(its clock is removed, and with it the default when it was that clock)."
+          },
+          "replace": {
+            "type": "boolean",
+            "description": "Replace a default clock that was set another way. Without it, that case is refused (409)\nand nothing changes."
+          }
+        },
+        "additionalProperties": false
+      },
+      "BetweenSaved": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BetweenBody"
+          },
+          {
+            "type": "object",
+            "required": [
+              "gaps"
+            ],
+            "properties": {
+              "gaps": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The plan, made again from the next whole hour a week ahead: what it could not fill."
+              }
+            }
+          }
+        ],
+        "description": "What a change to Play between shows did."
       },
       "BookingClash": {
         "type": "object",
@@ -16114,6 +17482,48 @@
             }
           }
         ]
+      },
+      "CategoryView": {
+        "type": "object",
+        "description": "A category of the library, as Play between shows offers it.",
+        "required": [
+          "name",
+          "tracks_on",
+          "tracks",
+          "duration_ms_on",
+          "ticked",
+          "clocks"
+        ],
+        "properties": {
+          "clocks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The clocks that play it (by name); empty: no clock does, so automation never plays it."
+          },
+          "duration_ms_on": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The length of its tracks switched on, together.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "ticked": {
+            "type": "boolean"
+          },
+          "tracks": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tracks_on": {
+            "type": "integer",
+            "description": "Tracks switched on, and all tracks, in it.",
+            "minimum": 0
+          }
+        }
       },
       "Challenge": {
         "type": "object",
@@ -18628,6 +20038,36 @@
         "format": "binary",
         "description": "A file as the whole body: audio to normalise, a picture."
       },
+      "FileView": {
+        "type": "object",
+        "description": "A published file as the episode records it.",
+        "required": [
+          "file",
+          "mime",
+          "length",
+          "duration_ms"
+        ],
+        "properties": {
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "file": {
+            "type": "string",
+            "description": "Its name, served at `/media/episodes/{file}` while the show is open to everyone."
+          },
+          "length": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its size in bytes, and its length.",
+            "minimum": 0
+          },
+          "mime": {
+            "type": "string"
+          }
+        }
+      },
       "FilesInput": {
         "type": "object",
         "required": [
@@ -19998,7 +21438,7 @@
               "string",
               "null"
             ],
-            "description": "What the public stream plays meanwhile, as playout says: `slate_file` (the station's\n`keyed.slate`), `fallback` (its fallback files), `default_loop` (the loop WeaveSignal\nships) or `silence`; `listener_fallback` while playout is away; `null` when it does not\nsay (an older playout script) or the gate is not shut."
+            "description": "What the public stream plays meanwhile, as playout says: `show` (the show's own slate, a\ncart's recording; 1.5), `slate_file` (the station's\n`keyed.slate`), `fallback` (its fallback files), `default_loop` (the loop WeaveSignal\nships) or `silence`; `listener_fallback` while playout is away; `null` when it does not\nsay (an older playout script) or the gate is not shut."
           },
           "show": {
             "type": "string",
@@ -20282,6 +21722,37 @@
           "warning",
           "serious"
         ]
+      },
+      "Limits": {
+        "type": "object",
+        "description": "What publishing takes, for the studio to say before sending.",
+        "required": [
+          "max_seconds",
+          "max_mp3_bytes",
+          "max_m4a_bytes",
+          "max_opus_bytes"
+        ],
+        "properties": {
+          "max_m4a_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "max_mp3_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "max_opus_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "max_seconds": {
+            "type": "number",
+            "format": "double"
+          }
+        }
       },
       "Link": {
         "type": "object",
@@ -20694,6 +22165,26 @@
           }
         }
       },
+      "ListenTicket": {
+        "type": "object",
+        "description": "A ticket to listen with.",
+        "required": [
+          "path",
+          "expires_ms"
+        ],
+        "properties": {
+          "expires_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the ticket ends, in Unix milliseconds; a request after it is refused (401).",
+            "minimum": 0
+          },
+          "path": {
+            "type": "string",
+            "description": "What to give an audio element, with the ticket: a path on the station's own address, or,\nwhere the station sets `publishing.listen_public` (its own address is behind a login an\naudio element cannot pass, as on Cloudron), the whole address on its public address\n(`https://…`), to be used as it is."
+          }
+        }
+      },
       "ListenToken": {
         "type": "object",
         "required": [
@@ -20897,7 +22388,8 @@
           "listens_used",
           "created_ms",
           "created_by",
-          "updated_ms"
+          "updated_ms",
+          "has_address"
         ],
         "properties": {
           "all_shows": {
@@ -20924,6 +22416,10 @@
               "null"
             ],
             "format": "int64"
+          },
+          "has_address": {
+            "type": "boolean",
+            "description": "Whether it has a personal stream address (1.5); the address itself is shown only by a\ndeliberate call."
           },
           "has_email": {
             "type": "boolean",
@@ -21756,6 +23252,25 @@
           "paused",
           "revoked"
         ]
+      },
+      "ListenerKeyStreamAddress": {
+        "type": "object",
+        "required": [
+          "opus"
+        ],
+        "properties": {
+          "mp3": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The same as MP3, when the station has its MP3 stream on."
+          },
+          "opus": {
+            "type": "string",
+            "description": "The Opus stream at the key's personal address, `…/members/<address>.opus`: paste it into\na radio app, a smart speaker's stream player or a relay. It plays the keyed show on now\nthat the key opens, while the key works; at other times it is refused (403)."
+          }
+        }
       },
       "ListenerKeyTemplate": {
         "type": "object",
@@ -23574,6 +25089,31 @@
           "invite"
         ]
       },
+      "PatchedBody": {
+        "type": "object",
+        "description": "What a change to a track did.",
+        "required": [
+          "track",
+          "replanned",
+          "gaps"
+        ],
+        "properties": {
+          "gaps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the new plan could not fill, in words."
+          },
+          "replanned": {
+            "type": "boolean",
+            "description": "Whether the plan from the next hour on was made again (a switch or a category changed)."
+          },
+          "track": {
+            "$ref": "#/components/schemas/TrackView"
+          }
+        }
+      },
       "Period": {
         "oneOf": [
           {
@@ -24421,6 +25961,146 @@
           }
         }
       },
+      "PodcastRefusal": {
+        "type": "object",
+        "description": "Why a publish would be refused now, with its kind.",
+        "required": [
+          "kind",
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`not-aired`, `keyed` or `callers-not-kept`."
+          }
+        }
+      },
+      "PodcastView": {
+        "type": "object",
+        "description": "An episode's publishing state.",
+        "required": [
+          "state",
+          "callers_seen",
+          "keyed",
+          "commercial_music",
+          "may_change",
+          "limits"
+        ],
+        "properties": {
+          "caller_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The programme-recordings period in days, which an episode with a caller follows: `null`\nwhen it has no end, 0 when nothing is kept after the show (an episode with a caller is\nthen refused).",
+            "minimum": 0
+          },
+          "caller_heard": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether a caller is heard in the published file."
+          },
+          "callers_seen": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many callers the station saw on air in this episode. More than 0: any file\npublished counts as having a caller, whatever is answered.",
+            "minimum": 0
+          },
+          "comes_down_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When an episode with a caller comes down (Unix milliseconds): the published one's date\nwhen it has a caller, else the date a file with a caller would come down. `null`: never."
+          },
+          "commercial_music": {
+            "type": "boolean",
+            "description": "Whether the show is marked as playing commercial music (ADR-0219): the stronger reminder."
+          },
+          "enclosure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FileView",
+                "description": "The published file (MP3 or M4A) and its Opus copy."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "keyed": {
+            "type": "boolean",
+            "description": "Whether the show is kept for people with a key now."
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          },
+          "may_change": {
+            "type": "boolean",
+            "description": "Whether the person asking may publish, replace and unpublish here."
+          },
+          "opus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FileView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "published_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who published the file now public, and when (Unix milliseconds)."
+          },
+          "published_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "refusal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PodcastRefusal",
+                "description": "Why a publish would be refused now, before any file is chosen."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "`not-aired`, `not-published`, `published`, `held-back` (the show is kept for people with\na key), `taken-down` (by the station, when the time callers agreed to ended) or\n`cannot-publish` (callers were on air and the station keeps nothing after the show)."
+          },
+          "taken_down_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the station took it down and why."
+          },
+          "taken_down_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "Pool": {
         "type": "string",
         "description": "Which of the desk's cart players a cart sounds in.",
@@ -25002,6 +26682,13 @@
               "null"
             ],
             "description": "The field that was refused, where the route names one (`422`)."
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What kind of refusal it is, where a route tells them apart for the studio (1.5, uploads):\n`too-big`, `too-long`, `not-audio`, `no-room`, `broken`, `needs-details`, `not-aired`,\n`keyed`, `callers-not-kept`, `caller-answer`, `not-podcast`."
           }
         }
       },
@@ -28264,6 +29951,14 @@
             "type": "string",
             "description": "What the public hears while the show is keyed: `announcement`, `fallback` or `teaser`."
           },
+          "slate_cart": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The show's own slate (1.5): the cart whose recording the public hears, on a loop, while\nthe show is on and `slate` is `announcement` or `teaser`; `null`, or a cart with no\nfile: the station's slate."
+          },
           "slate_note": {
             "type": "string",
             "description": "A line the announcement slate shows (a sign-up address, when the public programme\nreturns); empty: the station's default."
@@ -28298,6 +29993,14 @@
           "slate": {
             "type": "string",
             "description": "What the public hears while the show is keyed: `announcement` (default), `fallback` or\n`teaser`."
+          },
+          "slate_cart": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The show's own slate (1.5): one of the station's carts (the show's own bank's or the\nstation's) whose recording the public hears on a loop while the show is on, for an\n`announcement` or a `teaser`; `null` or left out: the station's own slate."
           },
           "slate_note": {
             "type": "string",
@@ -29146,6 +30849,72 @@
             "items": {
               "$ref": "#/components/schemas/SourceView"
             }
+          }
+        }
+      },
+      "SpaceBody": {
+        "type": "object",
+        "description": "The library's space.",
+        "required": [
+          "used_bytes",
+          "tracks",
+          "free_bytes",
+          "disk_bytes",
+          "min_free_bytes",
+          "max_upload_bytes",
+          "max_seconds",
+          "warn_free_bytes",
+          "other_bytes"
+        ],
+        "properties": {
+          "disk_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The bytes free on the disk that holds the library, and its size.",
+            "minimum": 0
+          },
+          "max_seconds": {
+            "type": "number",
+            "format": "double"
+          },
+          "max_upload_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The largest upload (`playout.library_max_upload_mb`) and the longest track\n(`playout.library_max_seconds`), for the studio to say before sending.",
+            "minimum": 0
+          },
+          "min_free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What an upload must leave free (`playout.library_min_free_mb`); an upload that would\nleave less is refused.",
+            "minimum": 0
+          },
+          "other_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What else the disk holds: its size, less what is free and what the library takes (the\nstation's other files and anything else on the same disk).",
+            "minimum": 0
+          },
+          "tracks": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "used_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The bytes the library's files take.",
+            "minimum": 0
+          },
+          "warn_free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Under this much free, the studio warns (`SPACE LOW`): four times the reserve.",
+            "minimum": 0
           }
         }
       },
@@ -30086,6 +31855,21 @@
           "enabled"
         ],
         "properties": {
+          "added_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who added it: a member of staff's name, `station key`, or an API token's name (1.5;\ntracks added before 1.5 have none)."
+          },
+          "added_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it was added, in Unix milliseconds (1.5; read from the library, ignored on a write)."
+          },
           "album": {
             "type": "string"
           },
@@ -30143,17 +31927,127 @@
           }
         }
       },
+      "TrackPatch": {
+        "type": "object",
+        "description": "A track's changes: a field left out stays as it is.",
+        "properties": {
+          "album": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "artist": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`false` switches the track off: automation stops choosing it."
+          },
+          "isrc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` or an empty string clears it."
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "TrackView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Track"
+          },
+          {
+            "type": "object",
+            "required": [
+              "planned_uses"
+            ],
+            "properties": {
+              "planned_uses": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Items still to play in the planned log that name this track (the log already made; a\nreplan may choose it again unless it is switched off or deleted).",
+                "minimum": 0
+              }
+            }
+          }
+        ],
+        "description": "A track with how many items of the planned log still name it."
+      },
       "TracksBody": {
         "type": "object",
+        "description": "The tracks, and the totals the list's count line needs.",
         "required": [
-          "tracks"
+          "tracks",
+          "matching",
+          "matching_ms",
+          "all",
+          "all_ms",
+          "switched_off",
+          "library_lufs"
         ],
         "properties": {
+          "all": {
+            "type": "integer",
+            "description": "The whole library: how many, their length together, and how many are switched off.",
+            "minimum": 0
+          },
+          "all_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "library_lufs": {
+            "type": "number",
+            "format": "double",
+            "description": "The library's level (LUFS), against which `near`, `quieter` and `louder` are read."
+          },
+          "matching": {
+            "type": "integer",
+            "description": "How many match, and their length together.",
+            "minimum": 0
+          },
+          "matching_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "switched_off": {
+            "type": "integer",
+            "minimum": 0
+          },
           "tracks": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Track"
-            }
+              "$ref": "#/components/schemas/TrackView"
+            },
+            "description": "The page of tracks that match, in order, each with its planned uses."
           }
         }
       },
@@ -30746,6 +32640,13 @@
                     "null"
                   ],
                   "description": "The field that was refused, where the route names one (`422`)."
+                },
+                "kind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "What kind of refusal it is, where a route tells them apart for the studio (1.5, uploads):\n`too-big`, `too-long`, `not-audio`, `no-room`, `broken`, `needs-details`, `not-aired`,\n`keyed`, `callers-not-kept`, `caller-answer`, `not-podcast`."
                 }
               }
             }
@@ -30773,6 +32674,13 @@
                     "null"
                   ],
                   "description": "The field that was refused, where the route names one (`422`)."
+                },
+                "kind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "What kind of refusal it is, where a route tells them apart for the studio (1.5, uploads):\n`too-big`, `too-long`, `not-audio`, `no-room`, `broken`, `needs-details`, `not-aired`,\n`keyed`, `callers-not-kept`, `caller-answer`, `not-podcast`."
                 }
               }
             }
@@ -30800,6 +32708,13 @@
                     "null"
                   ],
                   "description": "The field that was refused, where the route names one (`422`)."
+                },
+                "kind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "What kind of refusal it is, where a route tells them apart for the studio (1.5, uploads):\n`too-big`, `too-long`, `not-audio`, `no-room`, `broken`, `needs-details`, `not-aired`,\n`keyed`, `callers-not-kept`, `caller-answer`, `not-podcast`."
                 }
               }
             }
@@ -30827,6 +32742,13 @@
                     "null"
                   ],
                   "description": "The field that was refused, where the route names one (`422`)."
+                },
+                "kind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "What kind of refusal it is, where a route tells them apart for the studio (1.5, uploads):\n`too-big`, `too-long`, `not-audio`, `no-room`, `broken`, `needs-details`, `not-aired`,\n`keyed`, `callers-not-kept`, `caller-answer`, `not-podcast`."
                 }
               }
             }
@@ -30864,6 +32786,13 @@
                     "null"
                   ],
                   "description": "The field that was refused, where the route names one (`422`)."
+                },
+                "kind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "What kind of refusal it is, where a route tells them apart for the studio (1.5, uploads):\n`too-big`, `too-long`, `not-audio`, `no-room`, `broken`, `needs-details`, `not-aired`,\n`keyed`, `callers-not-kept`, `caller-answer`, `not-podcast`."
                 }
               }
             }
@@ -30891,6 +32820,13 @@
                     "null"
                   ],
                   "description": "The field that was refused, where the route names one (`422`)."
+                },
+                "kind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "What kind of refusal it is, where a route tells them apart for the studio (1.5, uploads):\n`too-big`, `too-long`, `not-audio`, `no-room`, `broken`, `needs-details`, `not-aired`,\n`keyed`, `callers-not-kept`, `caller-answer`, `not-podcast`."
                 }
               }
             }
@@ -30918,6 +32854,13 @@
                     "null"
                   ],
                   "description": "The field that was refused, where the route names one (`422`)."
+                },
+                "kind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "What kind of refusal it is, where a route tells them apart for the studio (1.5, uploads):\n`too-big`, `too-long`, `not-audio`, `no-room`, `broken`, `needs-details`, `not-aired`,\n`keyed`, `callers-not-kept`, `caller-answer`, `not-podcast`."
                 }
               }
             }
@@ -30945,6 +32888,13 @@
                     "null"
                   ],
                   "description": "The field that was refused, where the route names one (`422`)."
+                },
+                "kind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "What kind of refusal it is, where a route tells them apart for the studio (1.5, uploads):\n`too-big`, `too-long`, `not-audio`, `no-room`, `broken`, `needs-details`, `not-aired`,\n`keyed`, `callers-not-kept`, `caller-answer`, `not-podcast`."
                 }
               }
             }
@@ -30956,7 +32906,7 @@
       "api_token": {
         "type": "http",
         "scheme": "bearer",
-        "description": "An API token (`rsa_…`, ADR-0195) from `POST /api/v1/tokens`, made by an admin for one integration with the scopes it needs. A token reaches only the routes its scopes open (each such route lists `api_token` with the scope it needs) and is never an admin: no route marked `x-admin` takes one. Each token is limited per minute (`429`). The scopes:\n\n- `studio:read`: Read the studio's view: sources, callers (with the names and topics they gave), chat modes, notices; and follow it live.\n- `desk:control`: Work the desk: on air, mute, cue, talk, and dump the profanity delay.\n- `screener:control`: Work the screener: screen, send, decline and drop callers; end a pass.\n- `chat:moderate`: Change the chat's modes (slow mode, hold new, links). The chat's own moderation routes are not reachable with a token.\n- `carts:read`: Read the cart wall's banks and carts, and the playlists.\n- `carts:fire`: Fire, stop and cue carts; stop the last; fade all; Next, Stop and Cue of the playlist on the desk.\n- `carts:write`: Make and rename banks; load, change and empty cart slots; load the default pack; make, change and delete the station's playlists (a show's are a person's).\n- `schedule:read`: Read the clocks, the week, the log of what is to play, the episodes airing in a range, and the rehearsal studio's bookings.\n- `schedule:write`: Change clocks, the week and the log; generate a day.\n- `playout:read`: Read playout's status and zone, the logger, and the track library.\n- `library:write`: Add tracks to the library and delete them.\n- `reports:read`: Read the play and audience reports.\n- `shows:read`: Read shows, series, episodes and corrections; read a calendar file into proposed shows.\n- `shows:write`: Change shows, series and episodes; put an episode on air; correct one; publish its files; draw cards; make shows from a calendar file.\n- `video:read`: Read the video slate's still and the cameras' thumbnails.\n- `video:write`: Change or remove the video slate's still.\n- `keys:manage`: Make, read, change, extend, pause, resume, revoke and replace listener keys; read their text, devices and log; issue and export key families; read the leak report and a show's access rule. Not erasing a key and not changing which shows are keyed: those are a person's.\n- `sources:read`: Read the hosts' own studios connected or due (ADR-0280): their state, way in, format and level; and the rota of the coming hours, who is down for each show and whether they are ready. Never a key."
+        "description": "An API token (`rsa_…`, ADR-0195) from `POST /api/v1/tokens`, made by an admin for one integration with the scopes it needs. A token reaches only the routes its scopes open (each such route lists `api_token` with the scope it needs) and is never an admin: no route marked `x-admin` takes one. Each token is limited per minute (`429`). The scopes:\n\n- `studio:read`: Read the studio's view: sources, callers (with the names and topics they gave), chat modes, notices; and follow it live.\n- `desk:control`: Work the desk: on air, mute, cue, talk, and dump the profanity delay.\n- `screener:control`: Work the screener: screen, send, decline and drop callers; end a pass.\n- `chat:moderate`: Change the chat's modes (slow mode, hold new, links). The chat's own moderation routes are not reachable with a token.\n- `carts:read`: Read the cart wall's banks and carts, and the playlists.\n- `carts:fire`: Fire, stop and cue carts; stop the last; fade all; Next, Stop and Cue of the playlist on the desk.\n- `carts:write`: Make and rename banks; load, change and empty cart slots; load the default pack; make, change and delete the station's playlists (a show's are a person's).\n- `schedule:read`: Read the clocks, the week, the log of what is to play, the episodes airing in a range, and the rehearsal studio's bookings.\n- `schedule:write`: Change clocks, the week and the log; generate a day.\n- `playout:read`: Read playout's status and zone, the logger, the track library, its space and Play between shows.\n- `library:write`: Add tracks to the library, change their words, category and switch, and delete them.\n- `reports:read`: Read the play and audience reports.\n- `shows:read`: Read shows, series, episodes and corrections; read a calendar file into proposed shows.\n- `shows:write`: Change shows, series and episodes; put an episode on air; correct one; publish its files; draw cards; make shows from a calendar file.\n- `video:read`: Read the video slate's still and the cameras' thumbnails.\n- `video:write`: Change or remove the video slate's still.\n- `keys:manage`: Make, read, change, extend, pause, resume, revoke and replace listener keys; read their text, devices and log; issue and export key families; read the leak report and a show's access rule. Not erasing a key and not changing which shows are keyed: those are a person's.\n- `sources:read`: Read the hosts' own studios connected or due (ADR-0280): their state, way in, format and level; and the rota of the coming hours, who is down for each show and whether they are ready. Never a key."
       },
       "ingest": {
         "type": "http",

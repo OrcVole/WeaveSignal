@@ -13,7 +13,7 @@ It is an NSIS installer and it is not signed (ADR-0076).
 
 ## Download it
 
-Download `WeaveSignal_1.4.0_x64-setup.exe` and the checksum file `SHA256SUMS-1.4.0-windows` from the assets of [release v1.4.0 on the Forgejo](https://forgejo.weavesignal.top/WeaveSignal/weavesignal/releases/tag/v1.4.0); the updater reads the same files from `https://weavesignal.top/updates/`.
+Download `WeaveSignal_1.5.0_x64-setup.exe` and the checksum file `SHA256SUMS-1.5.0-windows` from the assets of [release v1.5.0 on the Forgejo](https://forgejo.weavesignal.top/WeaveSignal/weavesignal/releases/tag/v1.5.0); the updater reads the same files from `https://weavesignal.top/updates/`.
 
 Edge holds the installer at first: it says the file *isn't commonly downloaded*. To keep it:
 
@@ -29,7 +29,7 @@ The release lists it in `SHA256SUMS-<version>-windows`.
 In PowerShell, in the folder you saved it to:
 
 ```powershell
-Get-FileHash .\WeaveSignal_1.4.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\WeaveSignal_1.5.0_x64-setup.exe -Algorithm SHA256
 ```
 
 The `Hash` it prints must match the line for the installer, letter for letter (case does not matter).
@@ -78,7 +78,7 @@ It shows the desk and sends your keys; you hear the station, and speak into the 
 
 ## Remove it
 
-Open **Settings**, then **Apps**, then **Installed apps**, find **WeaveSignal** (it lists the version, 1.4.0 here), open the **…** menu and choose **Uninstall**, then **Uninstall** again.
+Open **Settings**, then **Apps**, then **Installed apps**, find **WeaveSignal** (it lists the version, 1.5.0 here), open the **…** menu and choose **Uninstall**, then **Uninstall** again.
 The uninstaller opens a window with a box, **Delete the application data**, which is not ticked.
 If the app is still open, a message says *WeaveSignal is running! Click OK to kill it*: close the app first, or choose **OK**.
 Either way the program folder, the Start menu entry and the desktop shortcut are gone.

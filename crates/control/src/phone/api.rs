@@ -352,7 +352,7 @@ async fn put_words(
     cfg.loudness_lufs = Some(cfg.loudness_lufs.unwrap_or(WORDS_LUFS));
     let (flac, report) = match crate::media::normalise(&cfg, body.to_vec()).await {
         Ok(r) => r,
-        Err(crate::media::WorkerError::Refused(e)) => {
+        Err(crate::media::WorkerError::Refused(e) | crate::media::WorkerError::TooLong(e)) => {
             return problem(StatusCode::UNPROCESSABLE_ENTITY, e);
         }
         Err(e) => {

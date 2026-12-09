@@ -151,7 +151,12 @@ export function words(rule, today) {
 
 /** Kettle FM, as the week holds it on Friday 13 November 2026 at 10:00. */
 export class Station {
-  constructor({ today = '2026-11-13', nowMinutes = 600, version = '1.0.4', role = 'producer', publicUrl = 'https://kettle.example' } = {}) {
+  constructor({ today = '2026-11-13', nowMinutes = 600, version = '1.0.4', role = 'producer', publicUrl = 'https://kettle.example', zoneSet = true, keyed = false } = {}) {
+    // Whether anyone has chosen the station's time zone (ADR-0189): false draws Choose the time zone… in the toolbar.
+    this.zoneSet = zoneSet;
+    // A station with keyed shows (1.3.2) answers their list, which draws New keyed show in the toolbar for a
+    // producer or an admin; false is a station that does not answer it (the toolbar as it was before 1.3.2).
+    this.keyed = keyed;
     // The station's public address (`publishing.public_url`), sent with the week from 1.0.5:
     // null for a station that has none. A station older than rules sends no such key.
     this.publicUrl = publicUrl;
@@ -437,6 +442,8 @@ export class Station {
     const url = new URL(path, 'http://station');
     const p = url.pathname;
     if (p === '/health') return [200, { status: 'ok', version: this.version, database: 'ok' }];
+    if (p === '/api/v1/public/keyed-shows' && this.keyed) return [200, { shows: [], get_a_key_text: '', get_a_key_url: '' }];
+    if (p === '/api/v1/sessions/me' && this.role === 'admin') return [200, { kind: 'station', role: 'admin' }];
     if (p === '/api/v1/sessions/me') return [200, this.role === 'presenter' ? { kind: 'staff', role: 'presenter', account: { id: 'a-ailsa', username: 'ailsa', name: 'Ailsa Drummond', role: 'presenter', disabled_ms: null, created_ms: 1 } } : { kind: 'staff', role: 'producer', account: { id: 'a-shona', username: 'shona', name: 'Shona Campbell', role: 'producer', disabled_ms: null, created_ms: 1 } }];
     if (p === '/api/v1/shows' && method === 'GET') return [200, this.shows.map((s) => this.show(s))];
     if (p === '/api/v1/schedule/episodes') return [200, this.week(+url.searchParams.get('from_ms'), +url.searchParams.get('to_ms'))];
@@ -454,7 +461,7 @@ export class Station {
     if (p === '/api/v1/schedule/clocks') return [200, { clocks: [{ id: 'day', name: 'Daytime mix', slots: [] }] }];
     if (p === '/api/v1/schedule/week') return [200, { hours: [] }];
     if (p === '/api/v1/playout/settings') return [200, { time_zone: ZONE, artist_separation_min: 60, title_separation_min: 120, album_separation_min: 30, mode: 'auto', default_clock: 'day' }];
-    if (p === '/api/v1/playout/zone') return [200, { zone: ZONE, set: true }];
+    if (p === '/api/v1/playout/zone') return [200, { zone: ZONE, set: this.zoneSet }];
     let m;
     if ((m = /^\/api\/v1\/shows\/([^/]+)$/.exec(p))) {
       let s = this.shows.find((x) => x.slug === m[1]);

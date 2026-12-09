@@ -19,6 +19,7 @@
 #   /api/v1/now-playing...  the title now playing (the open routes of the station's website)
 #   /api/v1/public/...      the open routes for a station's website
 #   /hls/...                the video, when the station has video on
+#   /members/...            a key's personal stream address (1.5), for a radio app on this network
 #   /programme.opus         the listener process's mount, and the two MP3 mounts when they are on
 #
 # Not passed: the studio's API and sign-in, /setup/, /join/ (call-in and invitations), the chat,
@@ -74,7 +75,7 @@ configs:
 
       	# The player and what it reads. The control plane answers only these from here.
       	@player {
-      		path / /assets/* /api/v1/player /api/v1/branding /api/v1/branding/* /api/v1/now-playing /api/v1/now-playing/events /api/v1/public/* /hls/*
+      		path / /assets/* /api/v1/player /api/v1/branding /api/v1/branding/* /api/v1/now-playing /api/v1/now-playing/events /api/v1/public/* /hls/* /members/*
       	}
       	handle @player {
       		reverse_proxy 127.0.0.1:${CONTROL_PORT:-7310} {

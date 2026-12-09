@@ -4,6 +4,7 @@
 // turned into the control plane's commands. One place, so a button and its key never differ.
 
 import { keysUi } from './keys.svelte.ts';
+import { libraryUi, ls } from './library.svelte.ts';
 import { onStationChange } from './reset.ts';
 import { tick } from 'svelte';
 import * as api from './api.ts';
@@ -429,6 +430,12 @@ export async function run(a: Action): Promise<void> {
           return;
         }
       }
+      // On the Library tab Esc closes the track's page, never over changes not saved (the page
+      // then says so). The page is this window's own, so a preparing window's Esc closes it too.
+      if (studio.tab === 'library') {
+        if (ls.selected) libraryUi.close += 1;
+        return;
+      }
       // On the Schedule tab Esc is ‹ Shows: it closes what the editor column holds and clears
       // the selection, unless an editor holds changes that are not saved (the tab then says so).
       // The selection is this window's own, so a preparing window's Esc clears it too.
@@ -724,6 +731,10 @@ export async function run(a: Action): Promise<void> {
     case 'keys':
       // The Keys tab's own keys (N, /): the tab acts on each press once.
       keysUi[a.what] += 1;
+      return;
+    case 'library':
+      // The Library tab's own keys (N, /, ↑ ↓, ⏎, Space): the tab acts on each press once.
+      libraryUi[a.what] += 1;
       return;
     case 'mod-hide':
     case 'mod-timeout':

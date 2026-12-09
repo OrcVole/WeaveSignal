@@ -9,6 +9,11 @@
 //   words    Live · Automation fills the gaps · A date from the show's rule · Conflict · Aired, frozen
 //   short    Live · Automation · From the rule · Conflict · Aired
 //   glyphs   the five glyphs alone
+//   tight    the glyphs alone, and the toolbar's two longest buttons shortened (1.5): Choose the
+//            time zone… says Time zone…, and New keyed show is its key alone (each keeps its
+//            words as its tooltip and for a screen reader). A station whose zone nobody has chosen,
+//            with keyed shows, in a week across two months (30 November – 6 December) had no
+//            room even for the glyphs at 1440 by 900, and the legend took a line of its own.
 //
 // The full words stay for a screen reader in every form, and are each item's tooltip in the
 // shorter two. It is tried, not worked out: each form is set and the line looked at, so the
@@ -16,8 +21,8 @@
 // Where even the glyphs do not fit (a window far narrower than the studio's own), the legend
 // takes a line of its own with its words, as it did.
 
-export type LegendForm = 'words' | 'short' | 'glyphs';
-const FORMS: readonly LegendForm[] = ['words', 'short', 'glyphs'];
+export type LegendForm = 'words' | 'short' | 'glyphs' | 'tight';
+const FORMS: readonly LegendForm[] = ['words', 'short', 'glyphs', 'tight'];
 
 /** A Svelte action on the legend: keep `data-fit` at the widest form that stays on the line of
  *  what is before it, and tell `said` when it changes. */
@@ -39,12 +44,14 @@ export function legendFit(el: HTMLElement, said?: (form: LegendForm) => void): {
     let form: LegendForm = 'words';
     for (const f of FORMS) {
       el.dataset.fit = f;
+      bar.toggleAttribute('data-tight', f === 'tight');
       if (beside()) {
         form = f;
         break;
       }
     }
     el.dataset.fit = form;
+    bar.toggleAttribute('data-tight', form === 'tight');
     if (form !== now) said?.((now = form));
   };
   // The toolbar's width (the window, the text size) and everything before the legend (the
@@ -68,6 +75,7 @@ export function legendFit(el: HTMLElement, said?: (form: LegendForm) => void): {
   void document.fonts?.ready.then(fit);
   return {
     destroy() {
+      bar.removeAttribute('data-tight');
       size.disconnect();
       content.disconnect();
     },

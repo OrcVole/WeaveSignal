@@ -22,9 +22,15 @@
    the glyphs alone. The full words are kept for a screen reader in every form, clipped as .sr-only is. */
 .schedule .toolbar .legend .short { display: none; }
 .schedule .toolbar .legend[data-fit='short'] .short { display: inline; }
-.schedule .toolbar .legend[data-fit='short'] .full:not(.same), .schedule .toolbar .legend[data-fit='glyphs'] .full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.schedule .toolbar .legend[data-fit='glyphs'] .short { display: none; }
-.schedule .toolbar .legend[data-fit='glyphs'] .li { padding: var(--s-1); margin: calc(-1 * var(--s-1)); }
+.schedule .toolbar .legend[data-fit='short'] .full:not(.same), .schedule .toolbar .legend[data-fit='glyphs'] .full, .schedule .toolbar .legend[data-fit='tight'] .full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.schedule .toolbar .legend[data-fit='glyphs'] .short, .schedule .toolbar .legend[data-fit='tight'] .short { display: none; }
+.schedule .toolbar .legend[data-fit='glyphs'] .li, .schedule .toolbar .legend[data-fit='tight'] .li { padding: var(--s-1); margin: calc(-1 * var(--s-1)); }
+/* Last (1.5), the toolbar's two longest buttons give way too: Choose the time zone… says Time zone…, and New keyed show is
+   its key alone; the words stay for a screen reader (clipped as .sr-only is) and in each button's tooltip. */
+.schedule .toolbar .tl-short { display: none; }
+.schedule .toolbar[data-tight] .tl-short { display: inline; }
+.schedule .toolbar[data-tight] .tl-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.schedule .toolbar .btn.newkeyed, .schedule .toolbar .btn.zone-choose { position: relative; }
 .schedule .toolbar .legend svg { width: 12px; height: 12px; }
 .schedule .toolbar .legend .past { display: inline-block; width: 12px; height: 12px; border: 1px solid var(--axis); background: var(--surface-2); opacity: 0.6; border-radius: 2px; }
 .schedule .toolbar .load { font-size: var(--fs-13); color: var(--muted); }
@@ -373,6 +379,11 @@
 .schedule .swatches button[aria-pressed='true'] { border-color: var(--accent); }
 .schedule .editor .foot { padding: var(--s-3) var(--s-4); border-top: 1px solid var(--hairline); display: grid; gap: var(--s-2); }
 .schedule .editor .foot .r { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+/* An aired episode's foot holds the Podcast panel (1.5), which is taller than the buttons it
+   replaced. Where the pane is too short for the head, a few fields and that foot (a 600 px
+   window, or the pane under the week at larger text), the pane scrolls as one, so nothing in
+   the foot is out of reach and the fields keep a height that can be read. */
+.schedule .editor:has(.foot [data-panel='calendar.episode-publish']) { grid-template-rows: auto minmax(8rem, 1fr) auto; overflow-y: auto; }
 .schedule .editor .foot .btn { min-height: 2.25rem; }
 /* Delete show… (ADR-0279) sits away from Save, at the left of the foot */
 .schedule .editor .foot .r .del { margin-right: auto; }
@@ -523,3 +534,25 @@
 
 /* New keyed show, beside New show: the same dialog with Keyed show ticked */
 .schedule .btn.newkeyed svg { width: 12px; height: 12px; }
+
+/* ---- calendar.episode-publish (1.5): in the aired episode's foot, in place of the two grey buttons ---- */
+.schedule .publish { display: grid; gap: var(--s-2); border: 1px solid var(--axis); border-radius: var(--r-2); background: var(--surface); padding: var(--s-3); min-width: 0; }
+.schedule .publish .ph { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+.schedule .publish .ph h3 { font-size: var(--fs-12); letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--ink-2); font-weight: 600; }
+.schedule .publish .lines { display: grid; gap: var(--s-1); font-size: var(--fs-13); line-height: var(--lh-body); color: var(--ink-2); }
+.schedule .publish .lines b { color: var(--ink); font-weight: 600; }
+.schedule .publish .lines .fact { color: var(--ink); font-variant-numeric: tabular-nums; }
+.schedule .publish .lines .comes { display: flex; gap: var(--s-2); align-items: baseline; }
+.schedule .publish .lines .comes svg { width: 12px; height: 12px; flex: none; color: var(--ink-2); position: relative; top: 1px; }
+.schedule .publish .lines .err { color: var(--ink); border-left: 3px solid var(--status-critical); padding-left: var(--s-2); }
+.schedule .publish .r { display: flex; gap: var(--s-2); flex-wrap: wrap; align-items: center; }
+.schedule .publish .r .time { font-family: var(--font-mono); font-size: var(--fs-13); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.schedule .publish .linkish { appearance: none; background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--axis); text-underline-offset: 3px; }
+.schedule .publish .state .gk { color: var(--ink-2); }
+.schedule .publish .linkish { min-height: 1.5rem; }
+.schedule .publish .pbar { width: 100%; }
+/* the publish dialog can be taller than a small window: its buttons stay in sight while the rest scrolls */
+.kdialog[data-panel='calendar.episode-publish.file'] .acts { position: sticky; bottom: calc(-1 * var(--s-5)); background: var(--surface); padding: var(--s-3) 0 var(--s-5); margin-bottom: calc(-1 * var(--s-5)); border-top: 1px solid var(--hairline); }
+.kdialog[data-panel='calendar.episode-publish.file'] fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: var(--s-1); min-width: 0; }
+.kdialog[data-panel='calendar.episode-publish.file'] .opt { font-weight: 400; color: var(--ink-2); }
+.kdialog[data-panel='calendar.episode-publish.file'] .filebox.over { border-color: var(--accent); border-style: solid; }

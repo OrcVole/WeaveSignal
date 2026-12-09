@@ -43,6 +43,9 @@ const LISTENER_SEAL_LABEL: &[u8] = b"weavesignal-control/listener-key-seal/v1";
 const LISTENER_EMAIL_LABEL: &[u8] = b"weavesignal-control/listener-key-email/v1";
 const LISTENER_ADDR_LABEL: &[u8] = b"weavesignal-control/listener-key-address/v1";
 const LISTENER_TOKEN_LABEL: &[u8] = b"weavesignal-control/listener-key-token/v1";
+const LISTENER_STREAM_LABEL: &[u8] = b"weavesignal-control/listener-key-stream-address/v1";
+const LISTENER_STREAM_DEVICE_LABEL: &[u8] =
+    b"weavesignal-control/listener-key-stream-address-device/v1";
 // A pull's SRT passphrase (1.4, ADR-0298), sealed in `show_key`.
 const PULL_PASS_LABEL: &[u8] = b"weavesignal-control/pull-passphrase/v1";
 
@@ -176,6 +179,28 @@ impl ApiKey {
         let mut m = self.mac(LISTENER_EMAIL_LABEL);
         m.update(email.trim().to_lowercase().as_bytes());
         m.finalize().into_bytes().into()
+    }
+
+    /// The keyed hash a key's personal stream address (1.5, `/members/<address>.opus`) is found
+    /// by. The address is a random secret; this is not it.
+    pub fn listener_stream_hash(&self, address: &str) -> [u8; 32] {
+        let mut m = self.mac(LISTENER_STREAM_LABEL);
+        m.update(address.as_bytes());
+        m.finalize().into_bytes().into()
+    }
+
+    /// The device a personal stream address's listener is (1.5): the same key, app and network
+    /// address make the same device, so a radio app that reconnects keeps its one place on the
+    /// key, and another app or another network is another device. A random-looking UUID.
+    pub fn listener_stream_device(&self, key: Uuid, addr_hash: &[u8; 8], app: &str) -> Uuid {
+        let mut m = self.mac(LISTENER_STREAM_DEVICE_LABEL);
+        m.update(key.as_bytes());
+        m.update(addr_hash);
+        m.update(app.as_bytes());
+        let full = m.finalize().into_bytes();
+        let mut b = [0u8; 16];
+        b.copy_from_slice(&full[..16]);
+        uuid::Builder::from_random_bytes(b).into_uuid()
     }
 
     /// A listener's address as a keyed hash, cut to 8 bytes (64 bits): enough to tell addresses

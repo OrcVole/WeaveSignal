@@ -33,9 +33,24 @@
 #   RELAY_ORIGIN_PASSWORD   station): the listener credential, or RELAY_ORIGIN_PASSWORD_FILE
 #   RELAY_ADMIN_PASSWORD    Icecast's admin password, or RELAY_ADMIN_PASSWORD_FILE; unset, a
 #                           random one is made and the admin pages are effectively closed
+#   RELAY_KEYED_ADDRESS     keyed shows (1.5): a machine key's personal stream address (the 32
+#                           hex digits of /members/<address>.opus), or RELAY_KEYED_ADDRESS_FILE.
+#                           With it the relay also carries the keyed mounts (RELAY_KEYED_MOUNTS),
+#                           pulled from the station's /members/<address>.<opus|mp3>, which plays
+#                           whatever keyed show is on now and refuses the rest of the time (the
+#                           relay tries again every RELAY_RETRY_S). The edge beside it checks each
+#                           listener's token before passing them on (EDGE_KEYED_PUBLIC_KEY), so the
+#                           relay must take no listener of its own: it refuses to start with keyed
+#                           mounts unless RELAY_BIND is loopback (127.0.0.1 or ::1). The address is
+#                           a secret: it is written only to files of mode 600, and with the hop
+#                           (https) Icecast never sees it
+#   RELAY_KEYED_MOUNTS      the keyed mounts to carry, space-separated (/programme-keyed.opus; add
+#                           /programme-keyed.mp3 when the station has its MP3 stream on). Each
+#                           ends in .opus or .mp3, which picks the address it is pulled from
 #
 # The hop takes only the mounts listed here and answers 404 to anything else. The relay takes nothing else of the station's: it pulls each mount as any listener does,
-# without asking for ICY metadata. Its own source and relay passwords are random at every
+# without asking for ICY metadata. With keyed mounts it holds one secret of the station's, the
+# machine key's address (revoke the key, or give it a new address, to cut the relay off). Its own source and relay passwords are random at every
 # start, and it accepts no source but its relays, so nobody can push a stream to an edge.
 set -eu
 
@@ -82,6 +97,27 @@ fi
 admin=$(secret RELAY_ADMIN_PASSWORD)
 [ -n "$admin" ] || { admin=$(random); echo "weavesignal-relay: no RELAY_ADMIN_PASSWORD; the admin pages are closed"; }
 origin_password=$(secret RELAY_ORIGIN_PASSWORD)
+keyed_address=$(secret RELAY_KEYED_ADDRESS)
+keyed_mounts=""
+if [ -n "$keyed_address" ]; then
+  keyed_mounts=${RELAY_KEYED_MOUNTS:-/programme-keyed.opus}
+  case $keyed_address in
+    *[!0-9a-f]*) echo "weavesignal-relay: RELAY_KEYED_ADDRESS is the 32 hex digits of a personal stream address" >&2; exit 2 ;;
+  esac
+  [ ${#keyed_address} = 32 ] || { echo "weavesignal-relay: RELAY_KEYED_ADDRESS is the 32 hex digits of a personal stream address" >&2; exit 2; }
+  # Icecast takes every listener that reaches it: with keyed mounts only the edge may.
+  case $bind in
+    127.0.0.1|::1) ;;
+    *) echo "weavesignal-relay: with RELAY_KEYED_ADDRESS the relay must listen on loopback only (RELAY_BIND=127.0.0.1): its keyed mounts are reached through the edge, which checks each listener's token" >&2; exit 2 ;;
+  esac
+  for m in $keyed_mounts; do
+    case $m in /*.opus|/*.mp3) ;; *) echo "weavesignal-relay: a keyed mount starts with / and ends in .opus or .mp3 ($m)" >&2; exit 2 ;; esac
+    case $m in *[!A-Za-z0-9._/~-]*) echo "weavesignal-relay: a mount holds letters, digits and . _ ~ - / only ($m)" >&2; exit 2 ;; esac
+    for p in $mounts; do [ "$p" != "$m" ] || { echo "weavesignal-relay: $m is both a public and a keyed mount" >&2; exit 2; }; done
+  done
+fi
+# Where a keyed mount is pulled from at the station: its personal stream address, by extension.
+keyed_upstream() { printf '/members/%s.%s' "$keyed_address" "${1##*.}"; }
 
 # With the hop, the hop sends the listener login (so Icecast's own needs none, and the password
 # is written only to the hop's configuration, mode 600); without it, Icecast does.
@@ -116,6 +152,25 @@ for m in $mounts; do
       <port>$up_port</port>
       <mount>$(xml "$m")</mount>
       $login
+    </upstream>
+  </relay>"
+done
+for m in $keyed_mounts; do
+  count=$((count + 1))
+  # With the hop Icecast asks the hop for the mount's own name and the hop holds the address;
+  # without it (a bench, a private link) Icecast asks the station for the address itself.
+  if [ "$scheme" = https ]; then up_mount=$m; else up_mount=$(keyed_upstream "$m"); fi
+  relays="$relays
+  <relay>
+    <local-mount>$(xml "$m")</local-mount>
+    <on-demand>false</on-demand>
+    <upstream type=\"default\">
+      <relay-shoutcast-metadata>false</relay-shoutcast-metadata>
+    </upstream>
+    <upstream type=\"normal\">
+      <server>$up_server</server>
+      <port>$up_port</port>
+      <mount>$(xml "$up_mount")</mount>
     </upstream>
   </relay>"
 done
@@ -185,6 +240,15 @@ if [ "$scheme" = https ]; then
       proxy_pass https://$RELAY_ORIGIN_HOST:$origin_port;
     }"
   done
+  for m in $keyed_mounts; do
+    # The keyed mount's own name in, the machine key's address out; no login (the address is
+    # the credential) and never logged (access_log is off).
+    locations="$locations
+    location = $m {
+      proxy_set_header Authorization \"\";
+      proxy_pass https://$RELAY_ORIGIN_HOST:$origin_port$(keyed_upstream "$m");
+    }"
+  done
   hop=/run/weavesignal-relay/hop.conf
   cat > "$hop" <<NGINX
 worker_processes 1;
@@ -230,6 +294,7 @@ NGINX
   done
   [ -s /run/weavesignal-relay/hop.pid ] || { echo "weavesignal-relay: the TLS hop did not start" >&2; exit 1; }
 fi
+[ -z "$keyed_mounts" ] || echo "weavesignal-relay: and the keyed mounts$(printf ' %s' $keyed_mounts), with a machine key's stream address (not shown)"
 echo "weavesignal-relay: relaying$(printf ' %s' $mounts) from $scheme://$RELAY_ORIGIN_HOST:$origin_port${hop_pid:+ through the hop on 127.0.0.1:$hop_port} on $port"
 if [ -z "$hop_pid" ]; then exec icecast -c "$conf"; fi
 

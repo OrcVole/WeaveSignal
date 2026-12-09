@@ -279,6 +279,42 @@ impl Live {
         v
     }
 
+    /// [`Live::serving`] with each show's end held `guard_ms` longer (1.5). A personal stream
+    /// address starts no stream while two shows are in this, so a show's stream never reaches a
+    /// relay before every edge, whatever its clock, has stopped letting the previous show's
+    /// tokens through to that relay (they are good until their show's serving ends, plus the
+    /// clock skew, on a clock up to the skew apart).
+    pub fn serving_guarded(&self, now: i64, guard_ms: i64) -> Vec<Uuid> {
+        let s = self.s.lock().unwrap();
+        let m = s.margins;
+        let mut v: Vec<Uuid> = s
+            .windows
+            .iter()
+            .filter(|w| {
+                w.shut_from(&m) <= now
+                    && now < w.shut_until(&m) + DROP_AFTER_MS + DOWN_MS + guard_ms.max(0)
+            })
+            .map(|w| w.show)
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    /// When a relay may carry the sound of `show`'s window that starts its margins at
+    /// `shut_from_ms` (1.5): after every other show's window that began before it has left the
+    /// relay's one keyed mount, `guard_ms` after that window's listeners are dropped (the guard
+    /// [`Live::serving_guarded`] keeps). `shut_from_ms` when no such window is that close.
+    pub fn listen_from(&self, show: Uuid, shut_from_ms: i64, guard_ms: i64) -> i64 {
+        let s = self.s.lock().unwrap();
+        let m = s.margins;
+        s.windows
+            .iter()
+            .filter(|w| w.show != show && w.shut_from(&m) < shut_from_ms)
+            .map(|w| w.shut_until(&m) + DROP_AFTER_MS + DOWN_MS + guard_ms.max(0))
+            .fold(shut_from_ms, i64::max)
+    }
+
     /// The window of `show` that a token made at `now` is for: the one whose margins hold
     /// `now`, else the next. `(nbf_ms, exp_ms)`: from its lead to its tail and the HLS lag.
     pub fn token_window(&self, show: Uuid, now: i64) -> Option<(i64, i64)> {
@@ -526,6 +562,24 @@ pub fn window_file(playout_socket: &Path) -> PathBuf {
     playout_socket.with_file_name("keyed-window")
 }
 
+/// Where the control plane records the keyed show's own slate for playout (1.5): beside the
+/// window's file, as playout's script expects (`keyed-slate`, the argument of `keyed.slate`).
+pub fn slate_file(window_file: &Path) -> PathBuf {
+    window_file.with_file_name("keyed-slate")
+}
+
+/// The argument of `keyed.slate` for a show's slate: `station` (no slate of its own),
+/// `fallback`, or `cart <file> <gain dB>`.
+pub fn slate_command(slate: Option<&db::Slate>) -> String {
+    match slate {
+        None => "station".to_owned(),
+        Some(db::Slate::Fallback) => "fallback".to_owned(),
+        Some(db::Slate::Cart { file, gain_db }) => {
+            format!("cart {file} {:.1}", gain_db.clamp(-40.0, 20.0))
+        }
+    }
+}
+
 fn write_window_file(path: &Path, on: bool) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, if on { "on\n" } else { "off\n" })?;
@@ -578,6 +632,8 @@ struct Run {
     overrun_told: Option<(Uuid, i64)>,
     /// The keyed show now playing names, with its name (looked up once per show).
     named: Option<(Uuid, String)>,
+    /// A show's slate playout refused (its file missing at playout), not asked for again.
+    slate_refused: Option<String>,
 }
 
 /// What the desk's Playout panel is told about a keyed show's window (`KeyedOnAir`).
@@ -826,12 +882,57 @@ impl Driver {
     /// it stands. A refusal or no answer while it must be shut is an alarm.
     async fn tell(&self, run: &mut Run, show: Option<Uuid>) {
         let shut = show.is_some();
+        // The show's own slate (1.5), recorded and told before the gate shuts for it.
+        let slate = match show {
+            None => Ok(None),
+            Some(s) => db::show_slate(&self.db, self.station, s).await,
+        };
+        let slate = match slate {
+            Ok(v) => slate_command(v.as_ref()),
+            Err(e) => {
+                // The station's own slate is still a slate: the show stays kept either way.
+                tracing::warn!(error = %e, "keyed shows: cannot read the show's slate");
+                "station".to_owned()
+            }
+        };
+        if let Some(f) = &self.window_file {
+            let path = slate_file(f);
+            if let Err(e) = std::fs::write(&path, &slate) {
+                tracing::warn!(error = %e, file = %path.display(), "keyed shows: cannot write the slate's file");
+            }
+        }
         if let Some(f) = &self.window_file
             && let Err(e) = write_window_file(f, shut)
         {
             tracing::warn!(error = %e, file = %f.display(), "keyed shows: cannot write the window's file");
         }
-        let answer = self.playout.command("keyed.status").await;
+        let mut answer = self.playout.command("keyed.status").await;
+        let said = answer
+            .as_ref()
+            .ok()
+            .and_then(|a| serde_json::from_str::<serde_json::Value>(a).ok())
+            .and_then(|v| v["show_slate"].as_str().map(str::to_owned));
+        // An older playout script says nothing of it, and plays the station's slate.
+        if let Some(said) = said
+            && said != slate
+            && run.slate_refused.as_deref() != Some(slate.as_str())
+        {
+            match self.playout.command(&format!("keyed.slate {slate}")).await {
+                Ok(a) if a.starts_with("ok") => {
+                    tracing::info!(slate = %slate, "keyed shows: the show's slate");
+                    run.slate_refused = None;
+                    answer = self.playout.command("keyed.status").await;
+                }
+                Ok(a) => {
+                    // Asked once; the station's slate meanwhile, never the last show's.
+                    tracing::warn!(answer = %a, slate = %slate, "keyed shows: playout refused the show's slate; the station's slate plays");
+                    run.slate_refused = Some(slate.clone());
+                    let _ = self.playout.command("keyed.slate station").await;
+                    answer = self.playout.command("keyed.status").await;
+                }
+                Err(e) => tracing::warn!(error = %e, "keyed shows: keyed.slate not sent"),
+            }
+        }
         let status: Option<serde_json::Value> = answer
             .as_ref()
             .ok()
@@ -950,9 +1051,34 @@ mod tests {
             opens_at_ms,
             slate: "announcement".into(),
             slate_note: String::new(),
+            slate_cart: None,
             updated_ms: 0,
             updated_by: "test".into(),
         }
+    }
+
+    #[test]
+    fn a_shows_slate_is_told_to_playout_in_its_own_words() {
+        assert_eq!(slate_command(None), "station");
+        assert_eq!(slate_command(Some(&db::Slate::Fallback)), "fallback");
+        let cart = db::Slate::Cart {
+            file: "0b0e5a5e-6a8f-4a39-9f37-2f0c1d9b7c11.flac".into(),
+            gain_db: -3.27,
+        };
+        assert_eq!(
+            slate_command(Some(&cart)),
+            "cart 0b0e5a5e-6a8f-4a39-9f37-2f0c1d9b7c11.flac -3.3"
+        );
+        // Playout takes -40 to 20 dB: a gain outside is brought within, not refused.
+        let loud = db::Slate::Cart {
+            file: "x.flac".into(),
+            gain_db: 30.0,
+        };
+        assert_eq!(slate_command(Some(&loud)), "cart x.flac 20.0");
+        assert_eq!(
+            slate_file(Path::new("/run/sock/keyed-window")),
+            Path::new("/run/sock/keyed-slate")
+        );
     }
 
     const M: Margins = Margins {

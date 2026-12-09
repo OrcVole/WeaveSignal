@@ -11,7 +11,8 @@
 #          (ADR-0162): Icecast's relay cannot use TLS, so nginx on loopback fetches from the
 #          station's HTTPS address and Icecast relays from nginx.
 #
-# Neither holds a secret of the station's: both pull what any listener can (see the
+# Neither holds a secret of the station's, but for a relay that carries keyed mounts (1.5),
+# which holds a machine key's stream address: both pull what any listener can (see the
 # entrypoints for their settings). Build, from the repository's root:
 #   just edge-image
 # or

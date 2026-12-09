@@ -220,7 +220,7 @@ export class KeysStation extends Station12 {
   /** A key as staff see it (`ListenerKey`): never its text or its email address. */
   keyView(k) {
     const { text: _t, email, sealed: _s, ...rest } = k;
-    return { ...rest, has_email: !!email };
+    return { ...rest, has_email: !!email, has_address: !!k.address };
   }
 
   link(k) {
@@ -237,7 +237,7 @@ export class KeysStation extends Station12 {
 
   accessView(show) {
     const a = this.access.get(show.id);
-    return a ? { show_id: show.id, ...a } : { show_id: show.id, rule: 'public', opens_at_ms: null, slate: 'announcement', slate_note: '', updated_by: '', updated_ms: 0 };
+    return a ? { show_id: show.id, slate_cart: null, ...a } : { show_id: show.id, rule: 'public', opens_at_ms: null, slate: 'announcement', slate_note: '', slate_cart: null, updated_by: '', updated_ms: 0 };
   }
 
   keyedShows() {
@@ -422,7 +422,7 @@ export class KeysStation extends Station12 {
       if (body.slate !== undefined && !['announcement', 'fallback', 'teaser'].includes(body.slate)) return [422, { error: '`announcement`, `fallback` or `teaser`', field: 'slate' }];
       if ([...(body.slate_note ?? '')].length > 500) return [422, { error: 'a line of at most 500 characters', field: 'slate_note' }];
       if (body.rule === 'key' && !this.playoutKeyed) return [409, { error: "Playout has keyed shows off (its data's `keyed.enabled`), so nothing would keep this show from the public. Turn them on and restart playout first." }];
-      this.access.set(show.id, { rule: body.rule, opens_at_ms: body.opens_at_ms ?? null, slate: body.slate ?? 'announcement', slate_note: body.slate_note ?? '', updated_by: by, updated_ms: this.now * 1000 });
+      this.access.set(show.id, { rule: body.rule, opens_at_ms: body.opens_at_ms ?? null, slate: body.slate ?? 'announcement', slate_note: body.slate_note ?? '', slate_cart: body.slate_cart ?? null, updated_by: by, updated_ms: this.now * 1000 });
       return [200, this.accessView(show)];
     }
 

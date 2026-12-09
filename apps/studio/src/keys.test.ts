@@ -72,6 +72,7 @@ const key = (o: Partial<ListenerKey> = {}): ListenerKey => ({
   label: 'Isla Fraser',
   note: '',
   has_email: true,
+  has_address: false,
   media: 'both',
   all_shows: false,
   shows: ['id-friday-supporters', 'id-the-archive-hour'],
@@ -124,6 +125,8 @@ describe('the station’s own description', () => {
     has(ROUTES.key('{id}').replace('%7Bid%7D', '{id}'), 'get', 'patch', 'delete');
     for (const r of [ROUTES.text, ROUTES.extend, ROUTES.pause, ROUTES.resume, ROUTES.revoke, ROUTES.replace]) has(r('{id}').replace('%7Bid%7D', '{id}'), 'post');
     has(ROUTES.log('{id}').replace('%7Bid%7D', '{id}'), 'get');
+    has(ROUTES.address('{id}').replace('%7Bid%7D', '{id}'), 'post', 'delete');
+    has(ROUTES.addressShow('{id}').replace('%7Bid%7D', '{id}'), 'post');
     has(ROUTES.devices('{id}').replace('%7Bid%7D', '{id}'), 'get');
     has(ROUTES.device('{id}', '{device}').replace('%7Bid%7D', '{id}').replace('%7Bdevice%7D', '{device}'), 'delete');
     has(ROUTES.find, 'post');
@@ -279,6 +282,10 @@ describe('the words for a key', () => {
     expect(logWords(e('text_shown', { export: 'fam-1' }))).toBe('Its text went out in the family’s export');
     expect(logWords(e('lost_key_asked'))).toMatch(/Lost your key/);
     expect(logWords(e('device_ended', { device: 'd1' }))).toBe('A device was signed out');
+    expect(logWords(e('address_made', { replaced: false }))).toBe('Given a stream address');
+    expect(logWords(e('address_made', { replaced: true }))).toBe('Given a new stream address (the old one stopped)');
+    expect(logWords(e('address_shown'))).toBe('Its stream address was shown');
+    expect(logWords(e('address_removed'))).toBe('Its stream address was taken away');
     expect(logWords(e('something_new'))).toBe('something new');
   });
 });
@@ -522,10 +529,12 @@ describe('the keymap', () => {
   const down = (code: string, o: Partial<{ ctrl: boolean; shift: boolean }> = {}, c = ctx('keys')) => new KeyEngine().down({ code, ctrl: false, shift: false, alt: false, meta: false, repeat: false, ...o }, c, 0);
 
   it('gives the Keys tab ⌃6, and keeps every other tab’s number', () => {
-    expect(TABS).toEqual(['desk', 'screener', 'carts', 'chat', 'schedule', 'keys']);
+    expect(TABS).toEqual(['desk', 'screener', 'carts', 'chat', 'schedule', 'keys', 'library']);
     expect(down('Digit6', { ctrl: true }, ctx('desk')).action).toEqual({ type: 'tab', tab: 'keys' });
     expect(down('Digit5', { ctrl: true }, ctx('desk')).action).toEqual({ type: 'tab', tab: 'schedule' });
-    expect(down('Digit7', { ctrl: true }, ctx('desk')).handled).toBe(false);
+    // ⌃7 is the Library tab's (1.5); there is no eighth.
+    expect(down('Digit7', { ctrl: true }, ctx('desk')).action).toEqual({ type: 'tab', tab: 'library' });
+    expect(down('Digit8', { ctrl: true }, ctx('desk')).handled).toBe(false);
   });
 
   it('gives the tab N and /, and nothing that ends a key', () => {

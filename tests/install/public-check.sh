@@ -21,12 +21,15 @@
 # containers and the volume are named after WEAVESIGNAL_TEST_PREFIX. `just public-check`.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
+# shellcheck source=tests/lib/ports.sh
+. "$root/tests/lib/ports.sh"
 # A GPU (17e): never this machine's own CDI spec; weavesignal.sh looks here, where there is none.
 export WEAVESIGNAL_CDI_DIRS="$root/tests/install/run/no-cdi"
 script="$root/deploy/compose/weavesignal.sh"
 run="$root/tests/install/run/public"
 prefix=${WEAVESIGNAL_TEST_PREFIX:-weavesignal-m1}-public
-base=${WEAVESIGNAL_PUBLIC_TEST_PORT:-29940}
+base=${WEAVESIGNAL_PUBLIC_TEST_PORT:-$(wsp 29940)}
+ws_ports_check "$base" "$((base + 19))"
 caddy_image=$(sed -n 's|^    image: \(docker.io/library/caddy:.*\)$|\1|p' "$root/deploy/compose/public.yaml")
 lk_image=$(sed -n 's|^    image: \(docker.io/livekit/livekit-server:.*\)$|\1|p' "$root/deploy/compose/compose.yaml")
 domain=station.test

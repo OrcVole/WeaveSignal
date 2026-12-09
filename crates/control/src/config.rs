@@ -533,10 +533,15 @@ pub struct PlayoutConfig {
     pub library_dir: PathBuf,
     /// The library's loudness target, in LUFS.
     pub library_lufs: f64,
-    /// The longest track, in seconds.
+    /// The longest track, in seconds (3 hours since 1.5: a long track fills the clock hours after
+    /// it, as the planner carries on from where the last item ends).
     pub library_max_seconds: f64,
-    /// The largest track upload, in megabytes.
+    /// The largest track upload, in megabytes (700 since 1.5). Both proxies of the packages take
+    /// the same.
     pub library_max_upload_mb: u64,
+    /// What an upload, and the FLAC it becomes, must leave free on the library's disk, in
+    /// megabytes; one that would leave less is refused (507).
+    pub library_min_free_mb: u64,
 }
 
 impl Default for PlayoutConfig {
@@ -547,8 +552,9 @@ impl Default for PlayoutConfig {
             listeners_socket: None,
             library_dir: PathBuf::from("/var/lib/weavesignal/library"),
             library_lufs: -23.0,
-            library_max_seconds: 1800.0,
-            library_max_upload_mb: 200,
+            library_max_seconds: 10_800.0,
+            library_max_upload_mb: 700,
+            library_min_free_mb: 1024,
         }
     }
 }
@@ -1266,6 +1272,11 @@ pub struct PublishingConfig {
     pub cards_dir: PathBuf,
     /// The published episode files, served at `/media/episodes/`.
     pub episodes_dir: PathBuf,
+    /// The studio's Listen (1.5) reaches the ticket audio routes at `public_url` rather than at
+    /// the station's own address: for an install whose own address is behind a login that an
+    /// audio element cannot pass (Cloudron's), where the public address serves those two routes.
+    /// Off by default; with `public_url` empty it changes nothing.
+    pub listen_public: bool,
 }
 
 impl Default for PublishingConfig {
@@ -1283,11 +1294,24 @@ impl Default for PublishingConfig {
             locked: true,
             cards_dir: PathBuf::from("/var/lib/weavesignal/show-cards"),
             episodes_dir: PathBuf::from("/var/lib/weavesignal/episodes"),
+            listen_public: false,
         }
     }
 }
 
 impl PublishingConfig {
+    /// What the `listen` routes put before a ticket's path: `public_url` (without its last `/`)
+    /// when `listen_public` is on and `public_url` is set, else nothing (the studio adds the
+    /// station's own address, as before).
+    pub fn listen_base(&self) -> String {
+        let url = self.public_url.trim_end_matches('/');
+        if self.listen_public && !url.is_empty() {
+            url.to_owned()
+        } else {
+            String::new()
+        }
+    }
+
     pub fn validate(&self) -> Result<(), ConfigError> {
         let url = self.public_url.trim_end_matches('/');
         if !url.is_empty() && !(url.starts_with("https://") || url.starts_with("http://")) {
@@ -1323,6 +1347,48 @@ const SAMPLE: &str = include_str!("../control.example.toml");
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The packages' proxies take an upload as large as the control plane does (1.5): Caddy on
+    /// Compose and the Quadlets (`public.yaml`), nginx on Cloudron (`start.sh`, the station's
+    /// `/api/` location).
+    #[test]
+    fn both_proxies_take_the_largest_upload_the_control_plane_takes() {
+        let largest = PlayoutConfig::default().library_max_upload_mb;
+        let caddy = include_str!("../../../deploy/compose/public.yaml");
+        let caddy_mb: u64 = caddy
+            .lines()
+            .find_map(|l| {
+                l.trim()
+                    .strip_prefix("max_size ")?
+                    .strip_suffix("MB")?
+                    .parse()
+                    .ok()
+            })
+            .expect("public.yaml sets max_size in MB");
+        assert!(
+            caddy_mb >= largest,
+            "Caddy takes {caddy_mb} MB, the control plane {largest}"
+        );
+        let nginx = include_str!("../../../deploy/cloudron/start.sh");
+        let api = &nginx[nginx
+            .find("location /api/ {")
+            .expect("the station's /api/ location")..];
+        let api = &api[..api.find('}').unwrap()];
+        let nginx_mb: u64 = api
+            .lines()
+            .find_map(|l| {
+                l.trim()
+                    .strip_prefix("client_max_body_size ")?
+                    .strip_suffix("m;")?
+                    .parse()
+                    .ok()
+            })
+            .expect("the /api/ location sets client_max_body_size in m");
+        assert!(
+            nginx_mb >= largest,
+            "nginx takes {nginx_mb} MB, the control plane {largest}"
+        );
+    }
 
     #[test]
     fn the_stations_additions_bring_the_show_and_steering_and_nothing_else() {
@@ -1396,6 +1462,22 @@ name = "Kettle FM"
             crate::steering::SteeringConfig::default(),
             "the sample documents the steering defaults, with steering off"
         );
+    }
+
+    #[test]
+    fn listen_public_is_read_from_the_file_and_off_by_default() {
+        let c = Config::from_toml(
+            &format!(
+                "{MINIMAL}\n[publishing]\npublic_url = \"https://kettle.example/\"\nlisten_public = true\n"
+            ),
+            "t",
+        )
+        .unwrap();
+        assert!(c.publishing.listen_public);
+        assert_eq!(c.publishing.listen_base(), "https://kettle.example");
+        let c = Config::from_toml(MINIMAL, "t").unwrap();
+        assert!(!c.publishing.listen_public);
+        assert_eq!(c.publishing.listen_base(), "");
     }
 
     fn studio_from(extra: &str) -> StudioConfig {

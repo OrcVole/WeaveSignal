@@ -1175,7 +1175,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.9",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -5256,9 +5256,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -7533,7 +7533,7 @@ dependencies = [
 
 [[package]]
 name = "weavesignal-cards"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "jiff",
  "resvg",
@@ -7545,7 +7545,7 @@ dependencies = [
 
 [[package]]
 name = "weavesignal-chat"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -7578,7 +7578,7 @@ dependencies = [
 
 [[package]]
 name = "weavesignal-control"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -7617,7 +7617,7 @@ dependencies = [
 
 [[package]]
 name = "weavesignal-desk"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -7640,7 +7640,7 @@ dependencies = [
 
 [[package]]
 name = "weavesignal-feeds"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "jiff",
  "lofty",
@@ -7656,7 +7656,7 @@ dependencies = [
 
 [[package]]
 name = "weavesignal-ingest"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -7686,7 +7686,7 @@ dependencies = [
 
 [[package]]
 name = "weavesignal-keyed"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "base64 0.23.1",
  "p256",
@@ -7697,7 +7697,7 @@ dependencies = [
 
 [[package]]
 name = "weavesignal-media"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "ebur128",
  "flacenc",
@@ -7718,7 +7718,7 @@ dependencies = [
 
 [[package]]
 name = "weavesignal-mixer"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -7727,7 +7727,7 @@ dependencies = [
 
 [[package]]
 name = "weavesignal-model"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "argon2",
  "hmac 0.13.0",
@@ -7747,7 +7747,7 @@ dependencies = [
 
 [[package]]
 name = "weavesignal-proto"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "base64 0.23.1",
  "hmac 0.13.0",
@@ -7760,12 +7760,14 @@ dependencies = [
 
 [[package]]
 name = "weavesignal-studio"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
  "futures",
  "getrandom 0.3.4",
+ "http-body",
+ "http-body-util",
  "keyring",
  "minisign-verify",
  "reqwest 0.12.28",

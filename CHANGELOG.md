@@ -2,6 +2,184 @@
 <!-- SPDX-FileCopyrightText: 2026 The WeaveSignal contributors -->
 # Changelog
 
+## 1.5.0 (2026-12-07)
+
+**About version numbers.** A new major version means you must change something to upgrade. Any release may change
+the database, so back up first.
+
+- **A Library tab in the studio app (Ctrl+7), and podcast episodes published from the Schedule tab.** The Library
+  tab holds the music the station plays when no show is on air. Admins and producers add tracks, several at once,
+  listen to them on their own computer, change their words, switch them off and delete them; until now the music
+  went in through the API only. Presenters can look and listen; screeners do not see the tab. On the same tab an
+  admin ticks which categories of music the station plays between shows (**Play between shows**); if your clocks
+  were set up through the API, nothing changes unless you choose to replace the default clock.
+  To publish a show as a podcast episode, open its aired episode on the Schedule tab, press **Publish as a podcast
+  episode…**, choose the finished MP3 or M4A and say whether a caller is heard in it. You can listen to it, replace
+  it, add an Opus copy and unpublish it. For the show's own presenter, producers and admins. If a caller is heard,
+  the station takes the episode down by itself when the time callers agreed to ends, and it refuses the episode
+  where callers are told their call is kept only until the show ends. A show kept for people with a key publishes
+  nothing. Stations that play no music between shows and have no podcasts can ignore both. Update the station and
+  the studio app to get them.
+- **A personal stream address for each key, and keyed shows through edges.** A keyed show is one advertised to
+  everyone and heard only with a key. Staff can now give a key an address, such as
+  `https://station.example/members/<address>.opus`, to paste into a radio app, a smart speaker or a car's stream
+  player: it plays the keyed show on now that the key opens, and stops when the key is revoked, paused or ended.
+  Until now radio apps and smart speakers could not take a key. Make one on the key's page (**Stream address**)
+  when a listener asks. And an edge (an optional extra server you run to take listeners' load off the station) can
+  now pass keyed shows' sound on too: make a key of kind Machine, give it a stream address, and set that on the
+  edge's relay as `RELAY_KEYED_ADDRESS` (the Edge images page says how). Stations without keyed shows can ignore
+  this; stations without edges can ignore its second half.
+- **Long files: music tracks of up to 3 hours and 700 MB.** The library took 30 minutes and 200 MB. The station
+  now writes an upload to disk as it arrives and converts it a piece at a time, so a long file no longer fills its
+  memory, and it refuses a file that would leave less than 1 GB free on its disk. A podcast episode can be 3 hours
+  too: up to 700 MB as an MP3, and 200 MB as an M4A, because writing an M4A's tags reads the whole file into the
+  station's memory. Both packages' web servers now pass 700 MB. If you run a proxy of your own in front of the
+  station, raise its upload limit to match.
+- **Security: update.** A JSON library the station and the studio app use (serde_json) is updated to 1.0.157, for
+  RUSTSEC-2026-0649 and RUSTSEC-2026-0650: crafted JSON could crash the process reading it, or change JSON passed on
+  by it. Releases up to 1.4.0 carry the older library. We have found no way for someone who is not signed in to
+  reach either fault, and have not shown that there is none.
+
+### Also new or changed
+
+- **A slate of its own for each keyed show.** The slate is what the public hears while a keyed show is on. In a
+  keyed show's **Who can listen**, choose **Its recording**: one of your carts, played on a loop while the show is
+  on, such as an announcement or a teaser. Until now every keyed show played the station's one slate, whatever was
+  chosen. Record the announcement as a cart, then pick it. Stations without keyed shows can ignore this.
+- **A hold-up of up to 10 seconds no longer takes a live show off the air.** If a busy server holds playout up for
+  up to 10 seconds while someone is live, listeners hear silence for that moment and the desk stays on the air.
+  Before, a hold-up of 5 seconds or more dropped to the fallback files and ended the live show. Every station;
+  nothing to do.
+- **Uploads show their progress and can be stopped.** In the studio app, files go one at a time and carry on while
+  you use other tabs; the tab shows how many are still to go. A dropped connection is tried again by itself. A
+  track whose file names no title or artist waits as **NEEDS DETAILS** until you name it.
+- **The top bar is a little tighter for everyone who has the new tab**, so that it fits: for admins and producers
+  in windows under 1,800 px wide (seven tabs in one row from 1,440 px), for presenters under 1,500 px (one row at
+  1,280 px, as before). At larger text sizes the bar takes two rows, as before. Screeners see no change.
+- **Screeners no longer see the music library's list**, and each track says who added it.
+- **The older way of attaching an episode's files follows the caller rule.** For integrations only:
+  `PUT …/episodes/{e}/files` now counts a caller the station saw on air in the episode (the episode then comes
+  down with the programme-recordings period, and is refused where nothing is kept after the show), and staff need
+  to be the show's presenter, a producer or an admin. Integrations with a `shows:write` token keep working.
+
+### Fixed
+
+- **The Schedule tab's toolbar stays on one line** on a station whose time zone is not yet chosen. In a narrow week
+  the legend shows its symbols only and two buttons shorten (**Time zone…**, and a key for **New keyed show**);
+  their full words are in the tooltip. 1.4.0 listed this as a known limit. Admins of such stations; nothing to do.
+- **An edge garbled keyed shows' sound.** An edge passing a keyed stream from its relay lost the sound within a
+  second. It had been so since 1.3.2, unnoticed because no relay carried keyed sound before this release, so no
+  listener heard it. The 1.5.0 edge image is fixed.
+- **The listener stream's process uses less memory.** It held on to memory it had freed, so it used about 260 MiB
+  after 20 minutes and kept growing for hours (a known limit since 1.3.4); now it uses about 160-175 MiB after 20
+  minutes and grows far less. Every station; nothing to do beyond the update.
+- **A studio app opened while the station was away lost its Keys and Library tabs.** Once it connected, neither tab
+  came back until the app was closed and opened again (1.4.0 did the same with Keys). Now the app asks the station
+  again who is signed in as soon as the station answers. Update the studio app.
+
+### Upgrading from 1.4.0
+
+Back up first, then update as you did for 1.4.0 (pull the new images; generate the Quadlet units again if you use
+them). This release may change the database; once it has, 1.4.0 will not start on it.
+
+- **Back up first: going back needs that backup.** 1.5.0 changes the database in five steps (migrations 0077,
+  0078, 0080, 0083 and 0084: the clock that plays between shows, who added a track, an episode's podcast
+  state and the callers seen on air in it, a key's stream address, and a keyed show's own slate). Once 1.5.0 has
+  started, 1.4.0 will not start on that database. To go back to 1.4.0, restore the backup taken before the update;
+  what changed since is lost.
+- No port changes.
+- **Cloudron:** nothing to set.
+- **Compose, `weavesignal.sh` and Quadlets:** as for 1.4.0, with the 1.5.0 image. The bundle's web server now passes
+  uploads of 700 MB. If a proxy of your own stands in front of the station, raise its upload limit to 700 MB for
+  long tracks; if you set `playout.library_max_upload_mb` above 700, raise every proxy in front to match.
+- **Edges and relays:** update them to the 1.5.0 images (`weavesignal-edge:1.5.0`, `weavesignal-relay:1.5.0`).
+  Without `RELAY_KEYED_ADDRESS` they work as before.
+- **The studio app:** update it (it offers the update itself). Signed in to a station older than 1.5.0, the Library
+  tab and the Podcast panel say that the station is older.
+- **For integrations:** new routes for the library (`/api/v1/library/tracks` with search, filters, sort and pages;
+  `PATCH` and `DELETE` on a track; `…/listen` and `…/audio`; `/api/v1/library/space`;
+  `/api/v1/library/between-shows`), for publishing (`…/episodes/{e}/podcast`, `…/podcast/opus`, `…/podcast/listen`,
+  `…/podcast/audio`: staff only, never an API token), for a key's address (`/api/v1/listener-keys/{id}/address`,
+  `…/address/show`) and the address itself (`/members/<address>.opus`, `.mp3`), and `slate_cart` in a show's access
+  rule. A library upload may leave out `title` and `artist`: the file's tags fill them, and without them the
+  answer is 422 `needs-details`. Every upload refusal carries a `kind`. Screeners are refused the library list.
+
+### Known limits of 1.5.0
+
+- **On Cloudron, files over 99 MB cannot be added, and neither can one the station takes more than about a minute
+  to check.** Cloudron's own web server in front of the station refuses an upload over 100 MiB and gives up on one
+  that has not been answered within about a minute. A one-hour MP3 took our test station more than two minutes to
+  check, so it failed; short MP3 and FLAC files and WAV files under 99 MB work, tracks and carts alike. Opus files
+  are the slowest to check (next point): on our busy Cloudron test station a 27-second Opus file took 37 seconds
+  and a one-minute one failed, so on Cloudron convert Opus files to FLAC or MP3 first. Who is affected: Cloudron
+  stations that want long tracks, long podcast files or Opus files. To do: add those on a Compose or Quadlets
+  install, or keep them short. The studio's space panel shows the 99 MB limit.
+- **Listen (the play button on the Library tab and the Podcast panel):** on Cloudron the station gives the sound
+  to the app's public domain for 15 minutes, because Cloudron's login stands in front of the studio's own address;
+  it was tried on a Cloudron test station with a command-line client, and playing inside the studio app against
+  Cloudron was not tried. Cloudron's own logs may hold that 15-minute address while it lasts. In the app on Linux, a
+  jump ahead past what has downloaded waits for the download; there is no stop control other than pausing; M4A files
+  play only where the computer has the codec (Fedora needs RPM Fusion's). Compose and Quadlets stations are not
+  affected by the first of these.
+- **M4A and Opus podcast files are taken up to 200 MB** (an MP3 up to 700 MB): writing their tags reads the whole file
+  into the station's memory. Three hours of M4A fit at about 148 kbit/s.
+- **Converting a long track keeps one processor core busy** for about half a minute per hour of sound in MP3, FLAC or
+  WAV. On a busy server, add long tracks when no show is live.
+- **Opus files longer than about 45 minutes cannot be added to the library.** Opus is far slower to read: on our
+  test computer a minute of Opus took about 13 seconds, and a file over ten minutes is read twice so that it never
+  fills the station's memory, which the station's limit of 20 minutes of processor time for one file cannot hold
+  beyond about 45 minutes (less on a slower server). Carts are as in 1.4.0: an Opus cart of five minutes takes about
+  a minute to check, and one over about nine minutes is refused. Who is affected: stations with long Opus
+  recordings. To do: convert them to FLAC or MP3 first. To be fixed in 1.6.
+- **In the studio app, files cannot be dropped onto the window:** use **Choose files…**. Closing the window, signing
+  out or switching station while files are still going stops them without asking; send them again.
+- **A track whose file names no title or artist is sent again in full** once you name it: the station keeps nothing
+  of the first try.
+- **A personal stream address has not been tried through the home-network proxy** (`deploy/compose/lan.yaml`); it
+  was tried through the Cloudron package's web server (it plays, in Opus and MP3, and stops within five seconds of
+  a revoke). On the Compose route it is served over HTTPS only, so an app that cannot play HTTPS cannot use it. A key
+  whose text is replaced loses its address: make a new one.
+- **Keyed shows through an edge start later.** Through an edge's relay a keyed show straight after another starts up
+  to about 40 seconds late, and a revoked key's stream there ends within the edge's revoked-list interval (30 seconds
+  by default), not within seconds as at the station. If a keyed show's time changes after a listener's player
+  started, the edge takes the change in at the player's next renewal.
+- **A hold-up of more than 10 seconds still takes a live desk off the air**, and so does a hold-up of the desk's own
+  part of the station alone (playout cannot see it). On a server that stalls every few seconds, a silent desk on
+  air may never count as dead air.
+- **On a busy server, the desk's sound can drop for about a second now and then** (playout logs `desk_buffer: Buffer
+  emptied`; the desk's feed runs dry, a second of silence, then a fade back). 1.4.0 does it as well (about once in 7
+  minutes on our busy test station, once in 3 with 1.5.0 in one short comparison). It matters only while the desk is
+  on the air. A server with spare processor time does it far less.
+- **On stations with keyed shows, a keyed show's end may still stall every stream for up to about half a minute**,
+  as 1.3.3 and 1.3.4 could. We have not counted enough show ends to say it is gone. The watchdog restarts the
+  listener process if a stream stays stuck.
+- **The stream watchdog has met the real fault only once.** After a restart or an update, and from time to time,
+  open each of your stream addresses; if one does not answer and does not come back, restart the station.
+- **A watchdog restart disconnects every listener on every address**, edges' relays included. A radio app or smart
+  speaker may not reconnect by itself (not tried). A stop or an update during such a restart takes longer.
+- **On Compose and Quadlets a restart that hangs is not ended for you:** restart the listener container by hand.
+- **A playlist has a short silence between tracks**, about a quarter of a second at most in 1.4.0's test.
+- **The playlist's keys act on the live desk from every tab except the rehearsal desk.** During a rehearsal, press
+  them on the rehearsal desk.
+- **No warning when a keyed show runs on into another show's slot.**
+- **After the daily certificate renewal restarts the live room (Compose and Quadlets, if you turn it on), we have
+  not tried whether a desk or phone line reconnects by itself.** Look at the studio after the first time.
+- **Old picture files of keyed shows are judged by when they were last written.** If something resets that time,
+  for example copying files by hand into the picture folder while the desk is running, an old file is judged as new.
+  In the usual installs the desk empties that folder each time its video starts.
+- **Several faults together can still leave a keyed show's picture files open:** the database failing to record the
+  show's start, then a restart of the station, then that episode being removed or the show made public, while the
+  picture is no longer being written. The last 12 hours of that show's files could then be fetched without a key.
+  After such a database fault, restart the desk.
+- **A short blocked entry with punctuation matches inside longer words** (such as `'s` or `con.`), so it can fill
+  the moderators' queue. Use longer entries.
+- **A database fault can make a playlist play a track twice.** Check the list after such a fault.
+- **Windows: the uninstaller of 1.3.3 and older still leaves the saved sign-ins**, also when a newer installer runs
+  it. Update the studio app first, or remove them by hand as the install page says.
+- **Key holders hear a keyed show about 13 seconds after playout plays it**, and are dropped about 14 seconds after
+  the slot ends. A keyed show stays keyed until its slot ends: an overrun is public. A key does not stop a
+  determined listener from recording what they hear.
+
 ## 1.4.0 (2026-12-01)
 
 - **Playlists for DJs.** A playlist is a running order of the carts on your wall. Make one with

@@ -2,6 +2,22 @@
 <!-- SPDX-FileCopyrightText: 2026 The WeaveSignal contributors -->
 # Changelog
 
+[1.5.0]
+
+- **A security fix: please update.** A library the station and the studio app use to read data (serde_json) had two faults: specially made data could crash the part reading it, or alter what it passed on (RUSTSEC-2026-0649 and -0650). 1.4.0 and earlier carry them. We found no way for someone who is not signed in to reach either, and have not shown that there is none.
+- **A Library tab in the studio app (Ctrl+7), and podcast episodes published from the Schedule tab.** Admins and producers add the music the station plays when no show is on air, listen to it, rename it, switch it off and delete it; an admin chooses which categories play between shows. An aired episode can be published as a podcast episode from the finished MP3 or M4A; if a caller is heard, the app takes it down by itself when the time callers agreed to ends. Stations that play no music between shows and have no podcasts can ignore both. Update the studio app to get the screens.
+- **A personal stream address for each key.** For keyed shows (shows only key holders can hear or watch): staff can give a key an address to paste into a radio app, a smart speaker or a car, which plays the keyed show on now and stops when the key is revoked, paused or ended. Stations without keyed shows can ignore it.
+- **Music tracks of up to 3 hours and 700 MB** (99 MB on Cloudron, see below) (it was 30 minutes and 200 MB). The app converts a long file a piece at a time and refuses one that would leave less than 1 GB free. Podcast episodes can be 3 hours too: 700 MB as an MP3, 200 MB as an M4A.
+- A keyed show can have a slate of its own: one of your carts, which the public hears on a loop while the show is on.
+- If the server holds playout up for up to 10 seconds while someone is live, listeners hear silence for that moment and the desk stays on the air (before, 5 seconds ended the live show).
+- Keyed shows' sound can also go out through edges (optional extra servers you run to take listeners' load off the app), with the 1.5.0 edge images. If you run no edges, ignore this.
+- Screeners no longer see the music library's list. The Schedule tab's toolbar stays on one line before a time zone is chosen.
+- A studio app opened while the station was away now shows its Keys and Library tabs once it connects (before, only after a restart).
+- The listener stream's process uses about 90 MiB less memory and grows far less over the hours.
+- **On Cloudron, uploads are limited by Cloudron itself:** a file over 99 MB is refused, and one the station takes more than about a minute to check fails (a one-hour MP3 does on a busy server). Opus files are the slowest to check: on our busy test server a 27-second Opus file took 37 seconds and a one-minute one failed, so on Cloudron convert Opus files to FLAC or MP3 before adding them. Short MP3, FLAC and WAV files work. Opus files longer than about 45 minutes cannot be added on any install: convert them to FLAC or MP3 first (to be fixed in 1.6). Listen's sound and a key's stream address were tried on a Cloudron test station and work through the package; playing in the studio app against a Cloudron station was not tried, so please report it if it does not.
+- The database changes: you cannot simply go back to 1.4.0. Cloudron backs the app up before an update; to go back, restore that backup.
+- No port changes, nothing to set. Update the studio app too; it offers the update itself.
+
 [1.4.0]
 
 - **Playlists for DJs.** Put a running order of your carts on the desk and press F8 for each track; it can also play on by itself within your show's time. If you do not play music this way, nothing changes. Update the studio app to get the screens.

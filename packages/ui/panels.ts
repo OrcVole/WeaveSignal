@@ -112,6 +112,9 @@ export const CALENDAR: readonly PanelInfo[] = [
   { name: 'calendar.import', what: 'Import a calendar… in three parts (ADR-0281): choose an .ics file, tick and rename the shows it proposes (each with its sentence, next dates and clashes), done. For an admin or a producer.' },
   { name: 'calendar.unscheduled', what: 'At the foot of the list of shows. Shows with nothing coming up: no dates yet, or finished.' },
   { name: 'calendar.show-presenter', what: "The show's presenter (ADR-0214, ADR-0219): the on-air name and takedown contact the consent words name while it is on air, links to the presenter's channels, and whether it plays commercial music." },
+  { name: 'calendar.episode-publish', what: 'Podcast, in an aired episode’s foot (1.5): whether the episode is published as a podcast episode, the file with its length and size, who published it and when, when it comes down if a caller is heard, and Publish as a podcast episode…, Listen, Replace… and Unpublish…. An upload’s progress is here, with Stop. A show kept for people with a key is held back.' },
+  { name: 'calendar.episode-publish.file', what: 'Publish as a podcast episode, or Replace the published file: choose the finished MP3 or M4A and, if wanted, an Opus copy; say whether a caller is heard; the reminder about music; Upload and publish. The limits are the station’s. The dialog closes when the upload starts.' },
+  { name: 'calendar.episode-publish.unpublish', what: 'Unpublish this episode?: it leaves the feed and the show’s page and the station deletes the file; copies people downloaded cannot be called back. Keep it published is the default.' },
 ];
 
 export const STUDIO: readonly PanelInfo[] = [
@@ -258,7 +261,21 @@ export const KEYS: readonly PanelInfo[] = [
   { name: 'desk.keyed', what: 'In the Playout panel, while the show on air is kept for key holders: what the public hears now by the show’s rule, and that key holders hear the show. Not confirmed, with a dashed chip, while playout does not answer the station.' },
 ];
 
-const BY_NAME = new Map([...KEYS, ...REHEARSAL, ...DESK_B, ...SCREENER, ...CARTS, ...CALENDAR, ...STUDIO, ...SETTINGS, ...ACCOUNT, ...SHOW_SETUP, ...UPDATES, ...SANDBOX, ...RTMP_OUT].map((p) => [p.name, p]));
+/** The Library tab (1.5; 1-5-library-publishing.md): the station's music, which automation plays
+ *  between shows. Not carts (fired by key, the Carts tab) and not a published episode (the
+ *  Schedule tab). Nothing here is a lamp: the library is never the air. */
+export const LIBRARY: readonly PanelInfo[] = [
+  { name: 'library.toolbar', what: 'The Library tab’s toolbar: how many tracks the station has, and Add tracks… (N), which opens the file chooser for several files. A presenter reads one line here instead: they can look and listen. ⌃7; not drawn for a screener.' },
+  { name: 'library.list', what: 'The station’s tracks as a table: listen, title and album, artist, category, length, loudness as it came in and what the station does to meet its level, when and by whom it was added, and whether it plays. Search (/), four filters, a sort on each heading, 200 rows at a time. ↑ ↓ move a row, ⏎ opens its page, Space listens.' },
+  { name: 'library.track', what: 'One track’s page, beside the list: Listen (on this computer only), the facts, the words to change (title, artist, album, label, ISRC, category), On or Off, and Delete track…. A presenter reads it.' },
+  { name: 'library.upload', what: 'The files being added, one row each: waiting, sending with its progress and Stop, the station checking it, added, needs a title or an artist, refused with the reason, stopped, or the link lost. Files go one at a time and go on when the tab is left.' },
+  { name: 'library.play-between', what: 'Play between shows: the categories automation plays when no show is on air, ticked or not, saved with a button. An admin’s to change; everyone else reads it. With no track chosen it is the side column.' },
+  { name: 'library.space', what: 'The foot of the Library tab: the space the library takes and the space free where the station keeps its sound, with SPACE LOW or NO ROOM when the station is near or under its reserve.' },
+  { name: 'library.delete', what: 'Delete a track, asked first: what the station deletes, how often the track is planned in the next 24 hours, and Switch it off instead. Keep it is the default.' },
+  { name: 'library.unready', what: 'In place of the Library tab when it cannot be shown: no sign-in, a station older than 1.5, a library that is not set up, or a station that did not answer, with the station’s own sentence and Try again.' },
+];
+
+const BY_NAME = new Map([...LIBRARY, ...KEYS, ...REHEARSAL, ...DESK_B, ...SCREENER, ...CARTS, ...CALENDAR, ...STUDIO, ...SETTINGS, ...ACCOUNT, ...SHOW_SETUP, ...UPDATES, ...SANDBOX, ...RTMP_OUT].map((p) => [p.name, p]));
 
 /** Every registered name with its line, for the name plates. */
 export const PANELS: Readonly<Record<string, string>> = Object.fromEntries([...BY_NAME].map(([k, v]) => [k, v.what]));

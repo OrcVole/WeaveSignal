@@ -12,14 +12,22 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 # A GPU (17e): never this machine's own CDI spec; weavesignal.sh looks here, where there is none.
 export WEAVESIGNAL_CDI_DIRS="$root/tests/install/run/no-cdi"
+# shellcheck source=tests/lib/ports.sh
+. "$root/tests/lib/ports.sh"
 script="$root/deploy/compose/weavesignal.sh"
 run="$root/tests/install/run"; mkdir -p "$run"
 project=${WEAVESIGNAL_TEST_PREFIX:-weavesignal-m1}-sh
 env="$run/station.env"
 out="$run/out.txt"
 export SERVER_IMAGE=${WEAVESIGNAL_SERVER_IMAGE:-localhost/weavesignal-server:m1}
-export CONTROL_PORT=${CONTROL_PORT:-29310} CHAT_PORT=${CHAT_PORT:-29311} LISTENERS_PORT=${LISTENERS_PORT:-29312}
-export SRT_INGEST_PORT=${SRT_PORT:-29313} PLAYOUT_FEED_PORT=${FEED_PORT:-29315} LIVEKIT_HTTP_PORT=${LK_PORT:-29880} LIVEKIT_MEDIA_PORT=${LK_UDP_PORT:-29882}
+export CONTROL_PORT=${CONTROL_PORT:-$(wsp 29310)} CHAT_PORT=${CHAT_PORT:-$(wsp 29311)} LISTENERS_PORT=${LISTENERS_PORT:-$(wsp 29312)}
+export SRT_INGEST_PORT=${SRT_PORT:-$(wsp 29313)} PLAYOUT_FEED_PORT=${FEED_PORT:-$(wsp 29315)} LIVEKIT_HTTP_PORT=${LK_PORT:-$(wsp 29880)} LIVEKIT_MEDIA_PORT=${LK_UDP_PORT:-$(wsp 29882)}
+# The station's other loopback ports, set too (1.5): left to their defaults (7317 to 7320) they met
+# another worktree's station, or a station of this machine's own.
+export DESK_FEED_PORT=${DESK_FEED_PORT:-$(wsp 29317)} DESK_SOURCES_PORT=${DESK_SOURCES_PORT:-$(wsp 29318)}
+export INGEST_WHIP_PORT=${INGEST_WHIP_PORT:-$(wsp 29319)} SOURCE_BRIDGE_PORT=${SOURCE_BRIDGE_PORT:-$(wsp 29320)}
+ws_ports_check "$CONTROL_PORT" "$CHAT_PORT" "$LISTENERS_PORT" "$SRT_INGEST_PORT" "$PLAYOUT_FEED_PORT" "$DESK_FEED_PORT" \
+  "$DESK_SOURCES_PORT" "$INGEST_WHIP_PORT" "$SOURCE_BRIDGE_PORT" "$LIVEKIT_HTTP_PORT" "$LIVEKIT_MEDIA_PORT"
 holder=''
 cleanup() {
   [ -z "$holder" ] || kill "$holder" 2>/dev/null || true

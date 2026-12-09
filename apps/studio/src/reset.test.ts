@@ -102,9 +102,12 @@ describe('a change of station', () => {
     const { ruleDialog } = await import('./schedule/rule/dialog.svelte.ts');
     const { ks, keyed, keysUi } = await import('./lib/keys.svelte.ts');
     const { words } = await import('./lib/chatWords.svelte.ts');
+    const { ls, libraryUi } = await import('./lib/library.svelte.ts');
+    const { uploads } = await import('./lib/uploads.svelte.ts');
+    const { hear } = await import('./lib/hear.svelte.ts');
     await import('./lib/actions.ts');
     const { resetStores, registered } = await import('./lib/reset.ts');
-    const stores = { studio, account, sched, chat, prepare, setup, ruleDialog, ks, keyed, keysUi, words };
+    const stores = { studio, account, sched, chat, prepare, setup, ruleDialog, ks, keyed, keysUi, words, ls, libraryUi, uploads, hear };
     // `now` is the clock, which a reset reads afresh.
     const snap = () => JSON.parse(JSON.stringify({ ...stores, studio: { ...studio, now: 0 }, sched: { ...sched, anchor: 0 } }));
     const fresh = snap();
@@ -145,6 +148,12 @@ describe('a change of station', () => {
     Object.assign(keysUi, { make: 2, search: 1 });
     // The chat's blocked words (1.4): the list as read and a box half typed are Kettle FM's.
     Object.assign(words, { base: ['numpty', 'scab'], text: 'numpty\nscab\nbampot', limit: 1500, entryChars: 80, missing: true });
+    // The library and the files going to it (1.5): one station's tracks, its space, what it
+    // plays between shows, a file half sent and a sound half heard are never another's.
+    Object.assign(ls, { ready: 'ok', tracks: [{ id: 't1', title: 'Harbour Road', artist: 'Firth Lights' }], matching: 1, all: 1204, allMs: 265_200_000, switchedOff: 6, lufs: -16, selected: 't1', one: { id: 't1' }, dirty: true, blocked: true, space: { free_bytes: 5 }, between: { categories: [{ name: 'music' }] }, note: { text: '12 tracks added to music.', unplayed: null }, speaks: true, readAt: 9, sort: 'added', filter: { q: 'harbour', category: 'music', length: 'mid', loudness: 'near', playing: 'on' } });
+    Object.assign(libraryUi, { add: 1, search: 2, up: 3, down: 4, open: 5, listen: 6, close: 7 });
+    Object.assign(uploads, { jobs: [{ id: 1, kind: 'track', file: { name: 'haul-away.flac', size: 38 }, name: 'haul-away.flac', size: 38, state: 'stopped' }], waitingForLink: true, folded: true, open: 'choose', category: 'ceilidh', addedTick: 3, episodeTick: 2 });
+    Object.assign(hear, { key: 'track:t1', sounding: true, atMs: 72_000, ofMs: 252_000, problem: 'x', problemKey: 'track:t1' });
     expect(snap()).not.toEqual(fresh);
 
     resetStores();
@@ -177,7 +186,13 @@ describe('a change of station', () => {
     expect(keyed.list).toBeNull();
     expect(words.base).toBeNull();
     expect(words.text).toBe('');
-    expect(registered().resets.sort()).toEqual(['account', 'actions', 'api', 'chat', 'chat words', 'keys', 'prepare', 'rule dialog', 'rule notice', 'schedule', 'studio', 'wizard']);
+    expect(ls.tracks).toEqual([]);
+    expect(ls.selected).toBeNull();
+    expect(ls.space).toBeNull();
+    expect(ls.ready).toBe('loading');
+    expect(uploads.jobs).toEqual([]);
+    expect(hear.key).toBeNull();
+    expect(registered().resets.sort()).toEqual(['account', 'actions', 'api', 'chat', 'chat words', 'hear', 'keys', 'library', 'prepare', 'rule dialog', 'rule notice', 'schedule', 'studio', 'uploads', 'wizard']);
   });
 
   it('forgets what is kept beside the stores: held talk keys, the station’s version, saves this window marked, fetched pictures', async () => {

@@ -651,6 +651,8 @@ fn with_onair_at(p: &Plane, playout_socket: Option<&std::path::Path>) {
             listener_delay: Duration::ZERO,
             library_lufs: -16.0,
             library_max_seconds: 600.0,
+            library_min_free_mb: 0,
+            listen_base: String::new(),
         },
         &p.hub,
     );

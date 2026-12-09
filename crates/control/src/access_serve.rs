@@ -301,7 +301,7 @@ async fn keyed_stream(
 
 /// Open a mount on the listener process (loopback, HTTP/1.0): the connection, its content type
 /// and what came after the headers.
-async fn open_mount(
+pub(crate) async fn open_mount(
     addr: SocketAddr,
     mount: &str,
 ) -> std::io::Result<(tokio::net::TcpStream, String, Vec<u8>)> {

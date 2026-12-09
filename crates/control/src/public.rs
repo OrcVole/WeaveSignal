@@ -1914,6 +1914,7 @@ mod tests {
             opens_at_ms: opens,
             slate: "announcement".into(),
             slate_note: String::new(),
+            slate_cart: None,
             updated_ms: 0,
             updated_by: "test".into(),
         };

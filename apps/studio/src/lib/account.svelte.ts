@@ -15,6 +15,8 @@ const fresh = () => ({
   me: null as Me | null,
   /** The station has answered (or refused) `/sessions/me` once. */
   loaded: false,
+  /** The last ask got no answer (the station away, or a 5xx): ask again when the link is back. */
+  unanswered: false,
   /** The sign-in has ended: the station's sentence. */
   ended: null as string | null,
 });
@@ -28,8 +30,13 @@ export async function loadMe(): Promise<void> {
     const me = await whoAmI();
     // A station too old for staff sign-in, or anything that is not this answer, is as the key was.
     account.me = me && typeof me.role === 'string' && typeof me.kind === 'string' ? me : null;
+    account.unanswered = false;
   } catch (e) {
     account.me = null;
+    // A station that was away when the window opened has not said who this is: without this the
+    // window stayed without its Keys and Library tabs until it was restarted (VM dry run,
+    // 2026-12-08; 1.4.0 the same). A 4xx is an answer and is kept.
+    account.unanswered = !(e instanceof FieldError) || e.status >= 500;
     if (e instanceof FieldError && e.status === 401) endSession(e.message);
   } finally {
     account.loaded = true;

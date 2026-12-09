@@ -159,6 +159,8 @@ pub fn router(state: Arc<ShowsState>) -> Router {
         .route("/api/v1/people/{id}/erase", post(erase_person))
         .route("/feeds/{file}", get(feed))
         .route("/media/episodes/{file}", get(episode_file))
+        // Publishing an aired episode as a podcast (1.5).
+        .merge(crate::podcast::routes())
         // The open read-only routes for station websites (ADR-0195).
         .merge(crate::open::show_routes())
         // A show's rule: changing it, previewing it (release 1.0.4).
@@ -166,7 +168,8 @@ pub fn router(state: Arc<ShowsState>) -> Router {
         // Calendar files: the schedule as .ics, and a file read into new shows (release 1.0.5).
         .merge(crate::calendar::routes())
         .nest_service("/cards", cards)
-        .layer(TraceLayer::new_for_http())
+        // The path only, never the query: a listening ticket is in it (1.5).
+        .layer(TraceLayer::new_for_http().make_span_with(crate::app::request_span))
         .with_state(state)
 }
 
@@ -2217,7 +2220,7 @@ struct FilesInput {
 }
 
 /// A published file's name: a plain name in the episodes directory, nothing else.
-fn file_name(name: &str) -> bool {
+pub(crate) fn file_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 200
         && !name.starts_with('.')
@@ -2244,7 +2247,7 @@ fn mime(path: &Path) -> Option<&'static str> {
     operation_id = "shows_put_files",
     tag = "shows",
     summary = "Name the episode's published files",
-    description = "The files are in `publishing.episodes_dir`: their tags and the card are written into them, last.",
+    description = "The files are in `publishing.episodes_dir`: their tags and the card are written into them, last. Since 1.5 held to publishing's roles and caller rule: the show's presenter, a producer, an admin or a token with `shows:write` (403 otherwise), and refused when the station saw callers and keeps nothing after the show (409 `callers-not-kept`); a file published this way has a caller when the station saw one, and comes down with the programme-recordings period. Uploading the file is `PUT …/podcast`.",
     params(("show" = String, Path, description = "The show's slug"), ("series" = u32, Path, description = "The series' number in the show"), ("episode" = u32, Path, description = "The episode's number in the series")),
     request_body = FilesInput,
     responses(
@@ -2270,21 +2273,25 @@ async fn put_files(
     let show = find_show(&state, &slug).await?;
     let series = find_series(&state, &show, n).await?;
     let ep = find_episode(&state, &series, e).await?;
+    // Held to publishing's roles and caller rule since 1.5.
+    let (by, caller) = match crate::podcast::files_route_check(&state, &headers, &show, &ep).await {
+        Ok(x) => x,
+        Err(r) => return Ok(r),
+    };
     let files = write_files(&state, &slug, n, e, &ep, &input).await?;
-    shows::set_files(db(&state)?, ep.id, &files).await?;
+    weavesignal_model::podcast::set_published(db(&state)?, ep.id, &files, &by, caller).await?;
     episode_answer(&state, &show, &series, e).await
 }
 
-/// Write the episode's tags and its current square into the named files; the files record
-/// for the feed (`put_files` and a correction both keep it).
-async fn write_files(
+/// The tags a published file carries for an episode, and its card square as the art
+/// (ADR-0019); 409 while the cards are not drawn, 503 without a public address.
+pub(crate) async fn tags_and_art(
     state: &ShowsState,
     slug: &str,
     n: u32,
     e: u32,
     ep: &Episode,
-    input: &FilesInput,
-) -> Result<Value, Fail> {
+) -> Result<(EpisodeTags, Vec<u8>), Fail> {
     let public = public(state)?.to_owned();
     let show = find_show(state, slug).await?;
     let series = find_series(state, &show, n).await?;
@@ -2308,11 +2315,6 @@ async fn write_files(
                 format!("the card square is missing: {e}"),
             )
         })?;
-    let unprocessable = |m: String| Fail::Status(StatusCode::UNPROCESSABLE_ENTITY, m);
-    let mut wanted: Vec<(&str, String)> = vec![("enclosure", input.enclosure.clone())];
-    if let Some(o) = &input.opus {
-        wanted.push(("opus", o.clone()));
-    }
     let air = r
         .episode
         .as_ref()
@@ -2340,6 +2342,25 @@ async fn write_files(
         copyright: Some(state.publishing.copyright.clone()).filter(|c| !c.is_empty()),
         url: Some(format!("{public}/{slug}/s{n}/e{e}")),
     };
+    Ok((tags, art))
+}
+
+/// Write the episode's tags and its current square into the named files; the files record
+/// for the feed (`put_files` and a correction both keep it).
+async fn write_files(
+    state: &ShowsState,
+    slug: &str,
+    n: u32,
+    e: u32,
+    ep: &Episode,
+    input: &FilesInput,
+) -> Result<Value, Fail> {
+    let (tags, art) = tags_and_art(state, slug, n, e, ep).await?;
+    let unprocessable = |m: String| Fail::Status(StatusCode::UNPROCESSABLE_ENTITY, m);
+    let mut wanted: Vec<(&str, String)> = vec![("enclosure", input.enclosure.clone())];
+    if let Some(o) = &input.opus {
+        wanted.push(("opus", o.clone()));
+    }
     let mut files = serde_json::Map::new();
     for (role, name) in wanted {
         if !file_name(&name) {

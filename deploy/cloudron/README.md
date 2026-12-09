@@ -340,7 +340,7 @@ the gate on a Cloudron itself, over hours.
 - The real relay's authentication: Cloudron's mail server with msmtp's `auth plain` and
   `tls off`, and that `CLOUDRON_MAIL_FROM` is accepted as the sender.
 - That Cloudron's proxy appends to `X-Forwarded-For` from a private address, as nginx's
-  real-address rule here assumes; and its upload size limit for library tracks (200 MB).
+  real-address rule here assumes; and its upload size limit for library tracks and episode files (700 MB since 1.5), and its read timeout while the station converts a long file (minutes).
 - The player page's stream in a browser. With `LISTENERS_AUTH=on` (off by default since 1.0.0) the page's
   stream address is on the password-protected listener domain, and a browser does not ask
   for a password for audio another domain serves, so the page will not play it; players and

@@ -55,7 +55,7 @@ The common ones:
 |---|---|
 | *“…” is 65.0 MB. This station takes sounds up to 64 MB.* | export a shorter or smaller file; nothing was sent |
 | *the file was refused: not an audio file this worker reads…* | the file is not one of the formats above, whatever its name ends in |
-| *the file was refused: the file is longer than 600 s* | a cart is a short sound. For longer audio see [Put a file in the schedule](/docs/how-to/put-a-file-in-the-schedule/): the music library has no screen yet, and takes tracks of up to 30 minutes unless your station is set otherwise |
+| *the file was refused: the file is longer than 600 s* | a cart is a short sound. For longer audio see [Add music to the library](/docs/how-to/add-music-to-the-library/) (the Library tab, from 1.5; before that, [Put a file in the schedule](/docs/how-to/put-a-file-in-the-schedule/)): the library takes tracks of up to 3 hours unless your station is set otherwise |
 | *the file was refused: the file is silent* | check the export |
 | *the ramp is … ms and the cart … ms long…* | a ramp ends before its cart does |
 

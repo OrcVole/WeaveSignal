@@ -78,8 +78,8 @@ To build the image yourself, from the repository's root:
 
 ```sh
 podman build -t localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3 deploy/images/liquidsoap
-podman build -t registry.station.example/weavesignal-cloudron:1.4.0 -f deploy/cloudron/Dockerfile .
-podman push registry.station.example/weavesignal-cloudron:1.4.0
+podman build -t registry.station.example/weavesignal-cloudron:1.5.0 -f deploy/cloudron/Dockerfile .
+podman push registry.station.example/weavesignal-cloudron:1.5.0
 ```
 
 The first command builds Liquidsoap from its source, without fdk-aac or any other part that is not free software (about 30 to 40 minutes the first time); the Cloudron image copies it from that tag.
@@ -176,6 +176,7 @@ Until the station should be found:
 - **The stream's password.** With `LISTENERS_AUTH=on` (off unless you set it) the stream asks for the user `listener` and `LISTENERS_PASSWORD` from `secrets.env`. `off` leaves it open but unlisted.
 - The listener domain serves only the mount: it refuses uploads, `icecast.server`'s admin pages and `/status.json`, and drops ICY metadata requests. Its bare address sends a visitor to the player on the public domain (from 1.0.1; 404 when no public domain is set).
 - The room is guarded by short-lived room tokens (ADR-0085), and the public pages' domain serves only the public routes. Cloudron's login covers the app's own domain only.
+- **Listen in the studio (from 1.5).** The Library tab's and the Podcast panel's Listen play a file through an audio element, which cannot pass Cloudron's login. So the station hands the studio a short-lived address for that one file on the public domain: the public domain passes a library track's audio and a published episode's audio only with a ticket from the studio, good for that one file for 15 minutes, GET only. Nothing else of the library or the podcasts is public. With no public domain, or with `PUBLISHING_URL` pointing elsewhere, Listen asks the app's own domain and Cloudron's login stops it (the log says so at start).
 
 **The player page cannot play a password-protected stream.**
 With `LISTENERS_AUTH=on`, the player's stream is on the listener domain, and a browser does not ask for a password for audio from another domain, so the page stays silent; players and `curl` can still play it.
@@ -214,6 +215,8 @@ On an app installed with Cloudron's user management, a request to the app's own 
 Open `https://station.example/` for the player, then issue a room token ([Give someone a room token](/docs/how-to/issue-room-tokens/)) and join.
 
 ## Update
+
+A new major version means you must change something to upgrade. Any release may change the database, so back up first.
 
 Install a newer image over the app:
 

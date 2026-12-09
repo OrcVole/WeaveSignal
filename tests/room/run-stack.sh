@@ -45,18 +45,20 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 run="$root/tests/room/run"
-LK_PORT=${LK_PORT:-17880}
-LK_UDP_PORT=${LK_UDP_PORT:-17882}
-SRT_PORT=${SRT_PORT:-19000}
-LISTENERS_PORT=${LISTENERS_PORT:-18010}
+# shellcheck source=tests/lib/ports.sh
+. "$root/tests/lib/ports.sh"
+LK_PORT=${LK_PORT:-$(wsp 17880)}
+LK_UDP_PORT=${LK_UDP_PORT:-$(wsp 17882)}
+SRT_PORT=${SRT_PORT:-$(wsp 19000)}
+LISTENERS_PORT=${LISTENERS_PORT:-$(wsp 18010)}
 # Playout's programme to the listener process, which holds the mount (listeners.liq).
-FEED_PORT=${FEED_PORT:-18015}
-DESK_FEED_PORT=${DESK_FEED_PORT:-18017}
+FEED_PORT=${FEED_PORT:-$(wsp 18015)}
+DESK_FEED_PORT=${DESK_FEED_PORT:-$(wsp 18017)}
 # The live desk's hosts' sources listener in TEST=rehearsal (the rehearsal desk must hold none).
-SOURCES_PORT=${SOURCES_PORT:-18018}
+SOURCES_PORT=${SOURCES_PORT:-$(wsp 18018)}
 # TEST=rehearsal's control plane and its database (the move, R9).
-CONTROL_PORT=${CONTROL_PORT:-18310}
-PG_PORT=${PG_PORT:-18433}
+CONTROL_PORT=${CONTROL_PORT:-$(wsp 18310)}
+PG_PORT=${PG_PORT:-$(wsp 18433)}
 PG_IMAGE=${PG_IMAGE:-docker.io/library/postgres:18}
 ROOM_SECONDS=${ROOM_SECONDS:-80}
 TEST=${TEST:-room}
@@ -75,6 +77,8 @@ API_SECRET=m1-room-test-only-secret-not-for-use-0
 SOURCE_PASSWORD=room-test-only
 prefix=${PREFIX:-${WEAVESIGNAL_TEST_PREFIX:-weavesignal-m1}-room}
 
+ws_ports_check "$LK_PORT" "$LK_UDP_PORT" "$SRT_PORT" "$LISTENERS_PORT" "$((LISTENERS_PORT + 1))" "$FEED_PORT" \
+  "$DESK_FEED_PORT" "$SOURCES_PORT" "$CONTROL_PORT" "$PG_PORT"
 taken() { ss -H -ln "$1" "sport = :$2" | grep -q .; }
 for p in "$LK_PORT" "$LISTENERS_PORT" "$FEED_PORT" "$SOURCES_PORT"; do taken -t "$p" && { echo "port $p/tcp is in use; set another" >&2; exit 1; }; done
 if [ "$TEST" = rehearsal ]; then
@@ -185,13 +189,19 @@ fi
 
 gpu=()
 [ "${WEAVESIGNAL_DESK_GPU:-}" = 1 ] && gpu=(--device nvidia.com/gpu=all)
+# WEAVESIGNAL_ROOM_RESOLV=<file>: the test container's resolv.conf. One naming a server that never
+# answers (nameserver 192.0.2.1) shows that nothing in the test looks a name up: GStreamer's
+# WebRTC elements default to Google's STUN server, and a publisher whose lookup timed out once
+# never stopped (2026-12-06). Build first without it: cargo may need the network.
+dns=()
+[ -n "${WEAVESIGNAL_ROOM_RESOLV:-}" ] && dns=(-v "$WEAVESIGNAL_ROOM_RESOLV:/etc/resolv.conf:ro")
 # TEST=rehearsal's control plane, built in the desk image into the same target directory.
 if [ "$TEST" = rehearsal ]; then
   podman run --rm "${common[@]}" -v "$root:/work" -v "$HOME/.cargo/registry:/root/.cargo/registry" -w /work \
     -e CARGO_TARGET_DIR=/work/target/container -e "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}" \
     "$DESK_IMAGE" cargo build --release -q -p weavesignal-control
 fi
-podman run --rm "${common[@]}" "${gpu[@]}" -v "$root:/work" -v "$HOME/.cargo/registry:/root/.cargo/registry" -w /work \
+podman run --rm "${common[@]}" "${gpu[@]}" "${dns[@]}" -v "$root:/work" -v "$HOME/.cargo/registry:/root/.cargo/registry" -w /work \
   -e CARGO_TARGET_DIR=/work/target/container -e "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}" \
   -e "WEAVESIGNAL_ROOM_LIVEKIT_URL=ws://127.0.0.1:$LK_PORT" \
   -e "WEAVESIGNAL_ROOM_API_KEY=$API_KEY" -e "WEAVESIGNAL_ROOM_API_SECRET=$API_SECRET" \

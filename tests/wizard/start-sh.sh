@@ -108,7 +108,7 @@ rm -f "$work/setup.env"
 conf=$( set -euo pipefail
   run=/run/weavesignal CONTROL_PORT=7310 CHAT_PORT=7311 LISTENERS_PORT=7312 LIVEKIT_HTTP_PORT=7880 SOURCE_BRIDGE_PORT=7320
   stream_locations='' listener_root='' pub_noindex='' pub_never='' pub_robots='x'
-  eval "$(sed -n "/^chat_public=/p;/^control_public=/p;/^branding_public=/p;/^monitor_public=/p;/^calendar_public=/p;/^whip_public=/p" "$start")"
+  eval "$(sed -n "/^chat_public=/p;/^control_public=/p;/^branding_public=/p;/^monitor_public=/p;/^calendar_public=/p;/^whip_public=/p;/^library_listen_public=/p" "$start")"
   eval "$(sed -n '/^cat > "\$run\/nginx.conf" <<NGINX$/,/^NGINX$/p' "$start" | sed '1s/.*/cat <<NGINX/')" )
 public=$(sed -n '/listen 8003;/,$p' <<<"$conf")
 studio=$(sed -n '/listen 8000 default_server;/,/listen 8001;/p' <<<"$conf")
@@ -123,6 +123,36 @@ re='^/api/v1/public/(station|schedule|episodes|keyed-shows|schedule\.ics|shows/[
 for p in /api/v1/public/station /api/v1/public/schedule /api/v1/public/episodes /api/v1/public/keyed-shows /api/v1/public/schedule.ics /api/v1/public/shows/the-late-kettle.ics; do [[ $p =~ $re ]] || fail "$p is not passed"; done
 for p in /api/v1/public/shows/x /api/v1/public/shows/a/b.ics /api/v1/public/scheduleXics /api/v1/public/stations /api/v1/schedule/import; do [[ $p =~ $re ]] && fail "$p is passed on the public domain"; done
 pass "the public domain passes the calendar files and the three public JSON routes, for reading only, and nothing else of /api/v1/public/"
+# Listen in the studio (1.5): a track's and a published episode's audio pass on the public domain
+# with a ticket only (the studio's own domain is behind Cloudron's login, which an audio element
+# cannot pass); GET only, no bearer passed on, the client's address and the host restated.
+re='^/api/v1/(library/tracks/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/audio|shows/[a-z0-9]+(-[a-z0-9]+)*/series/[0-9]+/episodes/[0-9]+/podcast/audio)$'
+grep -qF "location ~ \"$re\" {" <<<"$public" || fail "the public domain does not pass Listen's two ticket routes (quoted: the regex has braces)"
+blk=$(sed -n '/location ~ "\^\/api\/v1\/(library\/tracks/,/^        }/p' <<<"$public")
+grep -q 'limit_except GET { deny all; }' <<<"$blk" || fail "Listen's routes take more than GET"
+grep -qF 'if ($arg_ticket = "") { return 404; }' <<<"$blk" || fail "Listen's routes pass without a ticket"
+grep -qF 'proxy_set_header Authorization "";' <<<"$blk" || fail "Listen's routes pass a bearer on"
+grep -q 'proxy_set_header X-Forwarded-For \$remote_addr;' <<<"$blk" && grep -q 'proxy_set_header Host \$host;' <<<"$blk" || fail "Listen's location does not restate the client's address and the host"
+grep -q 'proxy_buffering off;' <<<"$blk" && grep -q 'proxy_pass http://127.0.0.1:7310;' <<<"$blk" || fail "Listen's location does not stream from the control plane"
+for p in /api/v1/library/tracks/0b7e1c9a-4f43-4c1e-9d55-6a3c2f1e8b10/audio /api/v1/shows/saturday-night/series/3/episodes/14/podcast/audio /api/v1/shows/kettle2/series/1/episodes/1/podcast/audio; do [[ $p =~ $re ]] || fail "$p is not passed"; done
+for p in /api/v1/library/tracks /api/v1/library/tracks/0b7e1c9a-4f43-4c1e-9d55-6a3c2f1e8b10 \
+  /api/v1/library/tracks/0b7e1c9a-4f43-4c1e-9d55-6a3c2f1e8b10/listen /api/v1/library/tracks/0b7e1c9a-4f43-4c1e-9d55-6a3c2f1e8b10/audio/x \
+  /api/v1/library/tracks/0B7E1C9A-4F43-4C1E-9D55-6A3C2F1E8B10/audio /api/v1/library/tracks/0b7e1c9a4f434c1e9d556a3c2f1e8b10/audio \
+  /api/v1/library/tracks/0b7e1c9a-4f43-4c1e-9d55-6a3c2f1e8b10/audiox /api/v1/library/space /api/v1/library/between-shows \
+  /api/v1/shows/saturday-night/series/3/episodes/14/podcast /api/v1/shows/saturday-night/series/3/episodes/14/podcast/listen \
+  /api/v1/shows/saturday-night/series/3/episodes/14/podcast/opus /api/v1/shows/saturday-night/series/3/episodes/14/podcast/audio/x \
+  /api/v1/shows/Saturday/series/3/episodes/14/podcast/audio /api/v1/shows/a--b/series/3/episodes/14/podcast/audio \
+  /api/v1/shows/saturday-night/series/x/episodes/14/podcast/audio /api/v1/shows/a/b/series/3/episodes/14/podcast/audio \
+  /api/v1/shows/saturday-night/series/3/episodes/14/files /api/v1/libraryx/tracks/0b7e1c9a-4f43-4c1e-9d55-6a3c2f1e8b10/audio; do
+  [[ $p =~ $re ]] && fail "$p is passed on the public domain"
+done
+grep -q '^listen_public = \$listen_public$' "$start" || fail "control.toml's [publishing] is not given listen_public"
+guard=$(sed -n '/^listen_public=false$/,/^fi$/p' "$start")
+[ -n "$guard" ] || fail "start.sh's listen_public guard was not found"
+listen_on() { ( log() { :; }; PUBLIC_DOMAIN=$1 public_url=$2; eval "$guard"; echo "$listen_public" ); }
+[ "$(listen_on radio.example https://radio.example)" = true ] && [ "$(listen_on radio.example https://radio.example/)" = true ] || fail "listen_public is off with the public domain as the public address"
+[ "$(listen_on '' https://studio.radio.example)" = false ] && [ "$(listen_on radio.example https://podcasts.elsewhere.example)" = false ] || fail "listen_public is on without the public domain as the public address"
+pass "the public domain passes Listen's two ticket routes (a track's audio, an episode's) with a ticket only, GET only, no bearer; nothing else of the library or an episode; listen_public is on only where the public address is the public domain"
 grep -q 'location ~ \^/setup(/|\$) { return 404; }' <<<"$public" || fail "the public domain serves the setup page"
 grep -q 'location /api/ {  return 404; }' <<<"$public" || fail "the public domain's API fallback is gone"
 pass "the public domain answers 404 for /setup/ (and, as for every other route, for /api/v1/setup)"

@@ -57,6 +57,8 @@ fn viewer(room: &Room) -> (gst::Pipeline, Arc<Mutex<Option<Frame>>>) {
     let src = gst::ElementFactory::make("livekitwebrtcsrc")
         .build()
         .unwrap();
+    // No STUN server, as the desk has none (ADR-0290); GStreamer's default is Google's.
+    src.set_property_from_value("stun-server", &None::<String>.to_value());
     let sig = src.property::<glib::Object>("signaller");
     sig.set_property("ws-url", &room.url);
     sig.set_property("api-key", &room.keys.api_key);

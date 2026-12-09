@@ -158,7 +158,8 @@ async fn set_still_at(
     )
     .await
     .map_err(|e| match e {
-        WorkerError::Refused(m) => (StatusCode::UNPROCESSABLE_ENTITY, m),
+        WorkerError::Refused(m) | WorkerError::TooLong(m) => (StatusCode::UNPROCESSABLE_ENTITY, m),
+        WorkerError::NoRoom => (StatusCode::INSUFFICIENT_STORAGE, e.to_string()),
         WorkerError::Failed(m) => {
             tracing::warn!(error = %m, "the media worker failed on a still");
             (StatusCode::INTERNAL_SERVER_ERROR, e_text(&m))

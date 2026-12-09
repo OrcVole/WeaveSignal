@@ -170,7 +170,7 @@ tok() { node "$here/token.mjs" "$API_KEY" "$API_SECRET" "$ROOM" "$@"; }
 # The presenter, and GUESTS tone guests, each a process of their own in one container.
 launch=""
 add() { # identity role volume
-  launch+="gst-launch-1.0 -q audiotestsrc is-live=true wave=pink-noise volume=$3 ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! queue ! livekitwebrtcsink name=pub-$1 signaller::ws-url=ws://$LK_IP:7880 signaller::auth-token=$(tok "$1" "$2") signaller::room-name=$ROOM & "
+  launch+="gst-launch-1.0 -q audiotestsrc is-live=true wave=pink-noise volume=$3 ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! queue ! livekitwebrtcsink name=pub-$1 stun-server=NULL signaller::ws-url=ws://$LK_IP:7880 signaller::auth-token=$(tok "$1" "$2") signaller::room-name=$ROOM & "
 }
 add rory presenter 0.10
 for n in $(seq 1 "$GUESTS"); do add "guest$n" guest 0.05; done

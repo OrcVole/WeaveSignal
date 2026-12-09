@@ -22,11 +22,14 @@
 # container is named after WEAVESIGNAL_TEST_PREFIX. `just turn-renew-check`.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
+# shellcheck source=tests/lib/ports.sh
+. "$root/tests/lib/ports.sh"
 script=${WEAVESIGNAL_SCRIPT:-$root/deploy/compose/weavesignal.sh}
 run="$root/tests/install/run/turn-renew"
 project=${WEAVESIGNAL_TEST_PREFIX:-weavesignal-m1}-turnrenew
 lk=$project-livekit
-base=${WEAVESIGNAL_TURN_TEST_PORT:-28880}
+base=${WEAVESIGNAL_TURN_TEST_PORT:-$(wsp 28880)}
+ws_ports_check "$base" "$((base + 7))"
 http=$base tls=$((base + 1)) control=$((base + 2))
 image=$(sed -n 's|^    image: \(docker.io/livekit/livekit-server:.*\)$|\1|p' "$root/deploy/compose/compose.yaml")
 domain=station.test

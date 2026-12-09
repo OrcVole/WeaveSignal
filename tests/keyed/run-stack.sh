@@ -33,6 +33,21 @@
 # keyed shows one after another, each with its own tone and key; no holder may hear another
 # show. ONLY=change runs only that.
 #
+# Then (1.5) crates/control/tests/keyed_address_stack.rs, with a control plane of its own: keys'
+# personal stream addresses (`/members/<address>.opus`, for radio apps) through one keyed show of a
+# minute: refused outside it and counting nothing, the same app one device, another refused at the
+# key's device limit, a revoked, a paused and an ended key's streams ended within 5 s, a replaced
+# address within 18 s, the MP3 address, the public clean. About three minutes. ONLY=address runs
+# only that.
+#
+# Then (1.5), with EDGE_IMAGE and RELAY_IMAGE set (`just edge-image` builds both),
+# crates/control/tests/keyed_relay_stack.rs, with a control plane of its own: a relay carrying the
+# keyed mount with a machine key's stream address and the edge in front of it, two keyed shows back
+# to back: each holder hears only their own show through the edge (A's token, good for longer,
+# never opens B's sound), a revoked key's stream through the edge ends within 6 s, wrong tokens are
+# refused, and a relay with keyed mounts on any address but loopback refuses to start. About three
+# minutes. ONLY=relay runs only that; 26492 the relay.
+#
 # Ports below 32768: 26410 control, 26412 listeners (and 26413), 26415 feed, 26414/udp desk,
 # 26433 PostgreSQL, 26490 the edge. Run it inside the stack lock:
 #   flock ~/Code/WeaveSignal/tools/1.1.1/stack.lock tests/keyed/run-stack.sh
@@ -41,21 +56,26 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 run="$here/run-stack"
-CONTROL_PORT=${CONTROL_PORT:-26410}
-LISTENERS_PORT=${LISTENERS_PORT:-26412}
-FEED_PORT=${FEED_PORT:-26415}
-SRT_PORT=${SRT_PORT:-26414}
-PG_PORT=${PG_PORT:-26433}
-EDGE_PORT=${EDGE_PORT:-26490}
+# shellcheck source=tests/lib/ports.sh
+. "$root/tests/lib/ports.sh"
+CONTROL_PORT=${CONTROL_PORT:-$(wsp 26410)}
+LISTENERS_PORT=${LISTENERS_PORT:-$(wsp 26412)}
+FEED_PORT=${FEED_PORT:-$(wsp 26415)}
+SRT_PORT=${SRT_PORT:-$(wsp 26414)}
+PG_PORT=${PG_PORT:-$(wsp 26433)}
+EDGE_PORT=${EDGE_PORT:-$(wsp 26490)}
 LIQ_IMAGE=${LIQ_IMAGE:-localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3}
 PG_IMAGE=${PG_IMAGE:-docker.io/library/postgres:18}
 EDGE_IMAGE=${EDGE_IMAGE:-}
+RELAY_IMAGE=${RELAY_IMAGE:-}
+RELAY_PORT=${RELAY_PORT:-26492}
 NEGATIVE=${NEGATIVE:-0}
 SOURCE_PASSWORD=keyed-stack-test-only
 prefix=${WEAVESIGNAL_TEST_PREFIX:-weavesignal-m1}-keyedstack
 
+ws_ports_check "$CONTROL_PORT" "$LISTENERS_PORT" "$((LISTENERS_PORT + 1))" "$FEED_PORT" "$SRT_PORT" "$PG_PORT" "$EDGE_PORT"
 taken() { ss -H -ln "$1" "sport = :$2" | grep -q .; }
-for p in "$CONTROL_PORT" "$LISTENERS_PORT" "$((LISTENERS_PORT + 1))" "$FEED_PORT" "$PG_PORT" "$EDGE_PORT"; do
+for p in "$CONTROL_PORT" "$LISTENERS_PORT" "$((LISTENERS_PORT + 1))" "$FEED_PORT" "$PG_PORT" "$EDGE_PORT" "$RELAY_PORT" "$((RELAY_PORT + 1))"; do
   taken -t "$p" && { echo "port $p/tcp is in use; set another" >&2; exit 1; }
 done
 taken -u "$SRT_PORT" && { echo "port $SRT_PORT/udp is in use; set another" >&2; exit 1; }
@@ -68,6 +88,7 @@ cat > "$run/playout.json" <<JSON
   "station_id": "5b1e7c2a-3d4f-4a6b-8c9d-0e1f2a3b4c5d",
   "srt": { "host": "127.0.0.1", "port": $SRT_PORT, "format": "mpegts" },
   "listeners": { "bind": "127.0.0.1", "host": "127.0.0.1", "port": $LISTENERS_PORT, "mount": "programme.opus", "feed_port": $FEED_PORT, "feed_buffer_s": 0.5,
+                 "compat": { "enabled": true, "mount": "programme.mp3", "bitrate": 128 },
                  "keyed": { "enabled": true, "mount": "programme-keyed.opus", "compat_mount": "programme-keyed.mp3" },
                  "control_socket": "/sock/listeners.sock" },
   "control_socket": "/sock/playout.sock",
@@ -97,7 +118,10 @@ output.srt(mode="listener", bind_address="127.0.0.1", port=$SRT_PORT,
 LIQ
 
 cleanup() {
-  for c in playout listeners desk pg edge; do
+  for c in playout listeners desk pg edge relay; do
+    # Only a container still here: the relay test keeps its own containers' logs, and this must
+    # not write over them with "no such container".
+    podman container exists "$prefix-$c" 2>/dev/null || continue
     podman logs "$prefix-$c" > "$run/$c.log" 2>&1 || true
     podman rm -f "$prefix-$c" >/dev/null 2>&1 || true
   done
@@ -133,7 +157,7 @@ done
 echo "stack up: listener process :$LISTENERS_PORT (feed :$FEED_PORT), PostgreSQL :$PG_PORT, desk SRT :$SRT_PORT"
 
 status=0
-[ "${ONLY:-}" = hls ] || [ "${ONLY:-}" = change ] || env "${browser_env[@]}" \
+[ -n "${ONLY:-}" ] || env "${browser_env[@]}" \
 WEAVESIGNAL_KEYED_STACK=1 \
 WEAVESIGNAL_KEYED_NEGATIVE="$NEGATIVE" \
 WEAVESIGNAL_CONTROL_BIN="$root/target/release/weavesignal-control" \
@@ -180,7 +204,7 @@ last=${token: -1}; at=${b64%%"$last"*}; at=${#at}
 respelt="${token:0:${#token}-1}${b64:$(( (at & ~15) | ((at & 15) ^ 1) )):1}"
 check "the signature's last character respelt in its unused bits passes the edge" "$(code "/hls/k/$show/$respelt/audio.m3u8")" 502
 }
-if [ "${ONLY:-}" = hls ] || [ "${ONLY:-}" = change ]; then
+if [ -n "${ONLY:-}" ]; then
   :
 elif [ -z "$EDGE_IMAGE" ]; then
   echo "EDGE_IMAGE not set: the edge's check of the real token was not tried"
@@ -190,13 +214,15 @@ fi
 
 # ---- The public picture after a desk that started inside a keyed window (1.3.4) ----
 # After the edge's check, which needs the main test's token still within its time.
-[ "${ONLY:-}" = change ] || env WEAVESIGNAL_KEYED_STACK=1 \
-WEAVESIGNAL_CONTROL_BIN="$root/target/release/weavesignal-control" \
-WEAVESIGNAL_TEST_DATABASE_URL="postgres://postgres:test-only@127.0.0.1:$PG_PORT/weavesignal" \
-WEAVESIGNAL_KEYED_RUN="$run" \
-WEAVESIGNAL_KEYED_CONTROL_PORT="$CONTROL_PORT" \
-WEAVESIGNAL_KEYED_LISTENERS_PORT="$LISTENERS_PORT" \
-  nice -n 19 cargo test -p weavesignal-control --test keyed_hls_stack -- --ignored --nocapture --test-threads=1 || fail=1
+if [ -z "${ONLY:-}" ] || [ "${ONLY:-}" = hls ]; then
+  env WEAVESIGNAL_KEYED_STACK=1 \
+  WEAVESIGNAL_CONTROL_BIN="$root/target/release/weavesignal-control" \
+  WEAVESIGNAL_TEST_DATABASE_URL="postgres://postgres:test-only@127.0.0.1:$PG_PORT/weavesignal" \
+  WEAVESIGNAL_KEYED_RUN="$run" \
+  WEAVESIGNAL_KEYED_CONTROL_PORT="$CONTROL_PORT" \
+  WEAVESIGNAL_KEYED_LISTENERS_PORT="$LISTENERS_PORT" \
+    nice -n 19 cargo test -p weavesignal-control --test keyed_hls_stack -- --ignored --nocapture --test-threads=1 || fail=1
+fi
 
 # ---- Keyed shows one after another (1.4): no holder hears another show ----
 # A, then B six seconds after A ends (windows apart: until 1.4 the keyed feed was not silenced
@@ -211,6 +237,38 @@ if [ -z "${ONLY:-}" ] || [ "${ONLY:-}" = change ]; then
   WEAVESIGNAL_KEYED_CONTROL_PORT="$CONTROL_PORT" \
   WEAVESIGNAL_KEYED_LISTENERS_PORT="$LISTENERS_PORT" \
     nice -n 19 cargo test -p weavesignal-control --test keyed_change_stack -- --ignored --nocapture --test-threads=1 || fail=1
+fi
+
+# ---- A key's personal stream address (1.5) ----
+if [ -z "${ONLY:-}" ] || [ "${ONLY:-}" = address ]; then
+  env WEAVESIGNAL_KEYED_STACK=1 \
+  WEAVESIGNAL_CONTROL_BIN="$root/target/release/weavesignal-control" \
+  WEAVESIGNAL_TEST_DATABASE_URL="postgres://postgres:test-only@127.0.0.1:$PG_PORT/weavesignal" \
+  WEAVESIGNAL_KEYED_RUN="$run" \
+  WEAVESIGNAL_KEYED_CONTROL_PORT="$CONTROL_PORT" \
+  WEAVESIGNAL_KEYED_LISTENERS_PORT="$LISTENERS_PORT" \
+    nice -n 19 cargo test -p weavesignal-control --test keyed_address_stack -- --ignored --nocapture --test-threads=1 || fail=1
+fi
+
+# ---- Keyed sound through an edge's relay (1.5) ----
+if [ -z "${ONLY:-}" ] || [ "${ONLY:-}" = relay ]; then
+  if [ -z "$EDGE_IMAGE" ] || [ -z "$RELAY_IMAGE" ]; then
+    echo "EDGE_IMAGE or RELAY_IMAGE not set: keyed sound through a relay was not tried"
+    [ "${ONLY:-}" != relay ] || fail=1
+  else
+    env WEAVESIGNAL_KEYED_STACK=1 \
+    WEAVESIGNAL_CONTROL_BIN="$root/target/release/weavesignal-control" \
+    WEAVESIGNAL_TEST_DATABASE_URL="postgres://postgres:test-only@127.0.0.1:$PG_PORT/weavesignal" \
+    WEAVESIGNAL_KEYED_RUN="$run" \
+    WEAVESIGNAL_KEYED_CONTROL_PORT="$CONTROL_PORT" \
+    WEAVESIGNAL_KEYED_LISTENERS_PORT="$LISTENERS_PORT" \
+    WEAVESIGNAL_KEYED_EDGE_IMAGE="$EDGE_IMAGE" \
+    WEAVESIGNAL_KEYED_RELAY_IMAGE="$RELAY_IMAGE" \
+    WEAVESIGNAL_KEYED_PREFIX="$prefix" \
+    WEAVESIGNAL_KEYED_EDGE_PORT="$EDGE_PORT" \
+    WEAVESIGNAL_KEYED_RELAY_PORT="$RELAY_PORT" \
+      nice -n 19 cargo test -p weavesignal-control --test keyed_relay_stack -- --ignored --nocapture --test-threads=1 || fail=1
+  fi
 fi
 
 exit "$fail"

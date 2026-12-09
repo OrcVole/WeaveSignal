@@ -32,15 +32,17 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 here="$root/tests/edges"
 run="$here/run"
-ORIGIN_PORT=${ORIGIN_PORT:-23410}
+# shellcheck source=tests/lib/ports.sh
+. "$root/tests/lib/ports.sh"
+ORIGIN_PORT=${ORIGIN_PORT:-$(wsp 23410)}
 EDGE1_ADDR=${EDGE1_ADDR:-127.0.0.2}
 EDGE2_ADDR=${EDGE2_ADDR:-127.0.0.3}
-CONTROL_PORT=${CONTROL_PORT:-23413}
-LISTENERS_PORT=${LISTENERS_PORT:-23414}
-FEED_PORT=${FEED_PORT:-23419}
-RELAY_PORT=${RELAY_PORT:-23416}
-ICE_PORT=${ICE_PORT:-23417}
-RELAY2_PORT=${RELAY2_PORT:-23418}
+CONTROL_PORT=${CONTROL_PORT:-$(wsp 23413)}
+LISTENERS_PORT=${LISTENERS_PORT:-$(wsp 23414)}
+FEED_PORT=${FEED_PORT:-$(wsp 23419)}
+RELAY_PORT=${RELAY_PORT:-$(wsp 23416)}
+ICE_PORT=${ICE_PORT:-$(wsp 23417)}
+RELAY2_PORT=${RELAY2_PORT:-$(wsp 23418)}
 VIEWERS=${VIEWERS:-400}
 PROCS=${PROCS:-4}
 RAMP=${RAMP:-50}
@@ -55,6 +57,7 @@ SOURCE_PASSWORD=edges-test-only
 ADMIN=edges-test-admin
 prefix=${WEAVESIGNAL_TEST_PREFIX:-weavesignal-m1}-edges
 
+ws_ports_check "$ORIGIN_PORT" "$CONTROL_PORT" "$LISTENERS_PORT" "$((LISTENERS_PORT + 1))" "$FEED_PORT" "$RELAY_PORT" "$ICE_PORT" "$RELAY2_PORT"
 taken() { ss -H -ln "$1" "sport = :$2" | grep -q .; }
 for p in "$ORIGIN_PORT" "$CONTROL_PORT" "$LISTENERS_PORT" "$FEED_PORT" "$RELAY_PORT" "$ICE_PORT" "$RELAY2_PORT"; do
   taken -t "$p" && { echo "port $p/tcp is in use; set another" >&2; exit 1; }

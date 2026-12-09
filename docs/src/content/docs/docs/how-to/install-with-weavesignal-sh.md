@@ -34,7 +34,7 @@ Running it again changes nothing that is already set.
 
 ### The server image
 
-The bundle runs the published server image, `forgejo.weavesignal.top/weavesignal/weavesignal-server:1.4.0`.
+The bundle runs the published server image, `forgejo.weavesignal.top/weavesignal/weavesignal-server:1.5.0`.
 The script pulls it when it is not on the machine.
 
 To run an image built from the repository instead, build it, then give its tag with `--image`:
@@ -160,6 +160,8 @@ It opens no port, so the script has nothing to check for it ([The rehearsal stud
 `--public station.example` is the public route, in [its own page](/docs/how-to/publish-with-compose/); `--public off` takes it away, and `--renew-turn` restarts LiveKit after the proxy has renewed the certificate.
 
 ## Update
+
+A new major version means you must change something to upgrade. Any release may change the database, so back up first.
 
 1. Give the new image: `--image` with its name, or `SERVER_IMAGE` in the settings file (for an image you build, rebuild it under the same tag).
 2. Run the script again.

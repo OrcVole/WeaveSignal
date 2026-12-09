@@ -178,6 +178,11 @@ subcategory = ""
 locked = true                    # podcast:locked: other platforms may not import the feeds
 cards_dir = "/var/lib/weavesignal/show-cards"   # not the cart wall's `carts.media_dir`
 episodes_dir = "/var/lib/weavesignal/episodes"
+# Listen in the studio (1.5): give a ticket as a whole address on public_url rather than a path on
+# the station's own address, for an install whose own address is behind a login an audio element
+# cannot pass (the Cloudron package turns it on). The public address must pass the two ticket
+# audio routes.
+listen_public = false
 
 [log]
 # "json" (one object per line) or "pretty". RUST_LOG overrides the filter.

@@ -708,6 +708,7 @@ fn refused(field: &str, detail: impl Into<String>) -> Response {
         Json(crate::openapi::Problem {
             error: detail.into(),
             field: Some(field.to_owned()),
+            kind: None,
         }),
     )
         .into_response()
@@ -1216,7 +1217,12 @@ async fn put_picture(state: &SetupState, headers: &HeaderMap, kind: Kind, body: 
     }
     let (png, report) = match crate::media::brand(&state.carts, body.to_vec(), kind).await {
         Ok(done) => done,
-        Err(WorkerError::Refused(m)) => return problem(StatusCode::UNPROCESSABLE_ENTITY, m),
+        Err(WorkerError::Refused(m) | WorkerError::TooLong(m)) => {
+            return problem(StatusCode::UNPROCESSABLE_ENTITY, m);
+        }
+        Err(e @ WorkerError::NoRoom) => {
+            return problem(StatusCode::INSUFFICIENT_STORAGE, e.to_string());
+        }
         Err(WorkerError::Failed(m)) => {
             tracing::warn!(error = %m, "the media worker failed on a brand picture");
             return problem(

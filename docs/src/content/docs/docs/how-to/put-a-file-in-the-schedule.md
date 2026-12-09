@@ -1,6 +1,6 @@
 ---
 title: "Put a sound file in the schedule (MP3 uploads)"
-description: "Get an MP3 or other sound file to play by itself between shows: what the studio app cannot do yet (no upload into the schedule, no file on an episode), the station's fallback folder, and the music library with an hour clock through the station's API."
+description: "Get an MP3 or other sound file to play by itself between shows: what the studio app does not do (no upload into the schedule, no file on an episode), the station's fallback folder, the Library tab from 1.5, and the music library with an hour clock through the station's API."
 type: howto
 status: draft
 last_verified: 2026-11-22
@@ -14,15 +14,15 @@ Read the first section before you look for a button: some of what you may expect
 ## What the studio app does not do yet
 
 - **There is no upload into the schedule.** The Schedule tab plans shows and episodes and shows the hours automation fills, but it does not take a sound file.
-- **An episode holds no file.** An episode's **Kind** can say **Pre-recorded**, but that is only a label (the studio's schedule shows it, and the API gives it): playout does not play a recording for it, and **Open the recording** in the episode editor is not built.
-- **The music library has no screen.** Automation's library and its hour clocks are reached through the station's API only. The Schedule tab shows their result: select an automation block to see the tracks planned for those hours, and **Another track…** swaps one for another track already in the library.
+- **An episode holds no file.** An episode's **Kind** can say **Pre-recorded**, but that is only a label (the studio's schedule shows it, and the API gives it): playout does not play a recording for it. From 1.5 an episode that has aired can be published as a podcast episode from a file ([how](/docs/how-to/publish-a-podcast-episode/)); that file is for the podcast feed, not for the air.
+- **Before 1.5 the music library has no screen.** From 1.5 the studio app's **Library** tab adds tracks and chooses what plays between shows ([Add music to the library](/docs/how-to/add-music-to-the-library/)). A clock of your own, and which clock runs in which hour, are still reached through the station's API only. The Schedule tab shows the result: select an automation block to see the tracks planned for those hours, and **Another track…** swaps one for another track already in the library.
 
 What does exist:
 
 | Way | Plays | You need |
 |---|---|---|
 | [The fallback folder](#the-fallback-folder) | whenever nothing else is on: no show, and no automation; the files shuffled | the station's files (Cloudron's File Manager, or the server) |
-| [The library and an hour clock](#the-library-and-an-hour-clock) | in the hours you give the clock, while nobody is live at the desk | the station key or an admin, and a command line |
+| [The library and an hour clock](#the-library-and-an-hour-clock) | in the hours you give the clock, while nobody is live at the desk | from 1.5 the studio app's Library tab for the common case; for a clock of your own, the station key or an admin, and a command line |
 | [A cart](/docs/how-to/play-a-sound-file/) | when you press its key | the studio app |
 
 ## The fallback folder
@@ -60,7 +60,8 @@ Automation plays tracks from the station's **library** in the hours its **clocks
 A clock is an hour's pattern (a category of tracks, a cart), repeated until the hour is full; the week says which clock runs in each hour, and every hour the week leaves empty runs the **default clock**.
 Automation is on the air in those hours whenever nobody is live at the desk: the desk is silent for 10 seconds, or the station is in auto mode.
 
-There is no screen for this yet, so you use the station's API from a command line: four requests with `curl`.
+From 1.5 the studio app's **Library** tab does the common case without a command line: add tracks, and tick the categories that play between shows ([Add music to the library](/docs/how-to/add-music-to-the-library/)).
+The rest of this section is for a station before 1.5, for a clock of your own or for a script: the station's API from a command line, four requests with `curl`.
 `curl` is in Windows 10 and 11: in PowerShell, type `curl.exe` where the commands below say `curl`.
 
 ### Before you start
@@ -87,7 +88,12 @@ curl -X PUT -H "Authorization: Bearer $KEY" -H "Content-Type: application/octet-
 
 The station measures the file and keeps it at one loudness; the answer is the track.
 A track needs a title and an artist; the category is 1 to 32 of `a`–`z`, `0`–`9`, `_` and `-`, and groups tracks for a clock.
-The library takes WAV, FLAC, MP3, Ogg and M4A, up to 200 MB and 30 minutes unless your station is set otherwise.
+The library takes WAV, FLAC, MP3, Ogg and M4A, up to 700 MB and 3 hours unless your station is set otherwise (before 1.5: 200 MB and 30 minutes).
+From 1.5, `title` and `artist` may be left out when the file's own tags give them; when they do not, the station keeps nothing and answers 422 with `"kind": "needs-details"` and the tags it found: send it again with the words. Every refusal names its `kind` ([the list](/docs/reference/library-and-publishing/#refusals)).
+A long file is fine: the station receives it straight to disk and converts it a piece at a time, so an hour-long mix needs no more memory than a song. Converting takes a while; on our test machine about 9 seconds per hour of MP3 (measured in 1.5; slower on a busy server), and `curl` waits for the answer.
+The station refuses a file (507, *There is not enough free disk space on the station for this file*) when it, or the FLAC it becomes, would leave less than 1 GB free (`playout.library_min_free_mb`). A FLAC of an MP3 is several times larger than the MP3: about 0.6 GB per hour.
+A track longer than its clock hour fills the hours after it: the plan carries on from where the track ends.
+If the upload is cut off, nothing is kept.
 Repeat it for each file.
 
 ### 2. Make a clock that plays the category
@@ -140,5 +146,6 @@ The station spaces an artist, an album and a title apart (60, 60 and 180 minutes
 ## See also
 
 - [Playout](/docs/reference/playout/): what plays when, the fallback order, the library and clocks.
+- [The library and publishing](/docs/reference/library-and-publishing/): limits, who may do what, Play between shows.
 - [The API](/docs/reference/api/#routes-library): every library, clock and schedule route.
 - [Connect an integration](/docs/how-to/connect-an-integration/): an API token with `library:write` and `schedule:write` uploads tracks, makes clocks, sets the week and plans the hours, for a program that does this instead of the station key; the default clock stays an admin's.

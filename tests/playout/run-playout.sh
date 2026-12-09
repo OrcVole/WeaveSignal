@@ -17,16 +17,19 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 run="$root/tests/playout/run"
-CONTROL_PORT=${CONTROL_PORT:-33310}
-LISTENERS_PORT=${LISTENERS_PORT:-33812}
-FEED_PORT=${FEED_PORT:-33815}
-SRT_PORT=${SRT_PORT:-33913}
-PG_PORT=${PG_PORT:-33433}
+# shellcheck source=tests/lib/ports.sh
+. "$root/tests/lib/ports.sh"
+CONTROL_PORT=${CONTROL_PORT:-$(wsp 33310)}
+LISTENERS_PORT=${LISTENERS_PORT:-$(wsp 33812)}
+FEED_PORT=${FEED_PORT:-$(wsp 33815)}
+SRT_PORT=${SRT_PORT:-$(wsp 33913)}
+PG_PORT=${PG_PORT:-$(wsp 33433)}
 LIQ_IMAGE=${LIQ_IMAGE:-localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3}
 PG_IMAGE=${PG_IMAGE:-docker.io/library/postgres:18}
 SOURCE_PASSWORD=playout-test-only
 prefix=${WEAVESIGNAL_TEST_PREFIX:-weavesignal-m1}-playout
 
+ws_ports_check "$CONTROL_PORT" "$LISTENERS_PORT" "$((LISTENERS_PORT + 1))" "$FEED_PORT" "$SRT_PORT" "$PG_PORT"
 taken() { ss -H -ln "$1" "sport = :$2" | grep -q .; }
 for p in "$CONTROL_PORT" "$LISTENERS_PORT" "$FEED_PORT" "$PG_PORT"; do taken -t "$p" && { echo "port $p/tcp is in use; set another" >&2; exit 1; }; done
 taken -u "$SRT_PORT" && { echo "port $SRT_PORT/udp is in use; set another" >&2; exit 1; }

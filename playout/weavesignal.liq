@@ -166,8 +166,56 @@ desk =
 desk_buffer_s = data.srt.buffer_s ?? 0.5
 # Whether the desk's SRT connection is up (1.4, below).
 desk_linked = ref(false)
+# Playout's own stalls (1.5, ADR-0310 point 10): a busy host can hold playout up for longer than
+# SRT's 5 s without word from the far end, and then the link breaks on its own (the desk's side
+# says "Invalid socket ID" or "Connection was broken") and playout calls again at once. A stall
+# shows as a gap in wall time between two of the programme's frames (`desk_stall_tick`, on every
+# frame below) or, if the link's own thread hears of the break first, since the last frame. From a
+# stall of 1 to `desk_stall_max_s` seconds, for `desk_stall_hold_s` after it, the desk counts as
+# linked (its gap is silence) and its silence is not dead air: the clock catching up plays the
+# whole stall at once, all of it silence from the gap, and over `dead_air_s` that took the desk off
+# the air too. Only a desk that was linked and on the air is held: a stall never puts one on.
+# A desk that drops with no stall is left at once, as before; a longer stall is left.
+desk_stall_max_s = 12.
+desk_stall_hold_s = 5.
+desk_frame_at = ref(0.)
+desk_stall_until = ref(0.)
+def desk_stall_seen() =
+  t = time()
+  gap = t - desk_frame_at()
+  if
+    desk_frame_at() > 0.
+  and
+    gap > 1.
+  and
+    gap <= desk_stall_max_s
+  and
+    desk_linked()
+  and
+    on_air() == "desk"
+  then
+    desk_stall_until := t + desk_stall_hold_s
+    log.important(label="desk_stall", "playout stalled #{gap} s; the desk is held for #{desk_stall_hold_s} s")
+  end
+end
+def desk_stall_tick() =
+  desk_stall_seen()
+  desk_frame_at := time()
+end
+def desk_in_stall() =
+  time() < desk_stall_until()
+end
 ignore(desk.on_connect(synchronous=true, fun () -> desk_linked := true))
-ignore(desk.on_disconnect(synchronous=true, fun () -> desk_linked := false))
+ignore(
+  desk.on_disconnect(
+    synchronous=true,
+    fun () ->
+      begin
+        desk_stall_seen()
+        desk_linked := false
+      end
+  )
+)
 # While the desk is connected, a cushion that ran dry is a moment of silence, never a switch to the
 # fallback: on a busy host playout can stall for a second or two, then catch up faster than the desk
 # arrives, and the cushion empties. Until 2026-12-01 that took the desk off the air four times in an
@@ -182,7 +230,9 @@ desk =
         buffer(
           id="desk_buffer", buffer=desk_buffer_s, max=desk_buffer_s + 1., fallible=true, desk
         ).{track_sensitive = {false}},
-        source.available(id="desk_gap", blank(), {desk_linked()}).{track_sensitive = {false}}
+        source.available(id="desk_gap", blank(), {desk_linked() or desk_in_stall()}).{
+          track_sensitive = {false}
+        }
       ]
     )
   )
@@ -205,7 +255,7 @@ desk_live =
     id="desk_live",
     [
       (
-        {mode() == "live" and not desk_sounding.is_blank()},
+        {mode() == "live" and (not desk_sounding.is_blank() or desk_in_stall())},
         desk_sounding.{track_sensitive = {false}}
       )
     ]
@@ -396,6 +446,8 @@ programme =
       ]
     )
   )
+# Every frame of the programme marks the time, so a stall of playout is seen (desk_stall_tick).
+ignore(programme.on_frame(before=true, synchronous=true, desk_stall_tick))
 
 # `programme.mode <live|auto>` and `programme.status`.
 def programme_mode(arg) =
@@ -589,6 +641,71 @@ end
 # What the public hears while the gate is shut, for `keyed.status` (the desk's Playout panel):
 # the slate's child on air now, set as each is selected.
 keyed_slate_kind = ref("silence")
+# A keyed show's own slate (1.5): the control plane names it with `keyed.slate` before it shuts
+# the gate for the show, and again whenever it differs from what playout says it holds (every two
+# seconds while a window is open). `cart <file> <gain dB>`: a cart's file, from the cart
+# directory, on a loop (the show's announcement or teaser); `fallback`: the fallback files first,
+# not the station's slate file; `station`: the station's own slate, as before 1.5. It is also
+# written beside the socket (`keyed-slate`, next to `keyed.window_file`), so a playout that
+# restarts mid-show starts with it.
+keyed_show_slate_file = ref("")
+keyed_show_slate_gain = ref(1.)
+keyed_slate_choice = ref("station")
+keyed_slate_said = ref("station")
+keyed_slate_state_file =
+  if
+    keyed_window_file != ""
+  then
+    path.concat(path.dirname(keyed_window_file), "keyed-slate")
+  else
+    ""
+  end
+def keyed_slate_set(arg) =
+  words = string.split(separator=" ", string.trim(arg))
+  n = list.length(words)
+  kind = if n > 0 then list.nth(words, 0) else "" end
+  # Parenthesised: Liquidsoap's `and` and `or` do not group as in most languages.
+  if
+    (kind == "station" or kind == "fallback") and n == 1
+  then
+    keyed_show_slate_file := ""
+    keyed_slate_choice := kind
+    keyed_slate_said := kind
+    "ok #{kind}"
+  elsif
+    kind == "cart" and n == 3
+  then
+    name = list.nth(words, 1)
+    gain = float_of_string(default=999., list.nth(words, 2))
+    if
+      not string.match(pattern=media_file_pattern, name)
+    then
+      "error not a media file name"
+    elsif
+      gain < -40. or gain > 20.
+    then
+      "error gain must be -40 to 20 dB"
+    elsif
+      not file.exists("#{carts_dir}/#{name}")
+    then
+      "error missing #{name}"
+    else
+      keyed_show_slate_file := "#{carts_dir}/#{name}"
+      keyed_show_slate_gain := lin_of_dB(gain)
+      keyed_slate_choice := "cart"
+      keyed_slate_said := "cart #{name} #{list.nth(words, 2)}"
+      "ok cart"
+    end
+  else
+    "error slate takes station, fallback, or cart <file> <gain dB>"
+  end
+end
+# At start: the control plane's record of the show's slate, if it left one.
+if
+  keyed_slate_state_file != "" and file.exists(keyed_slate_state_file)
+then
+  ignore(keyed_slate_set(file.contents(keyed_slate_state_file)))
+end
 def keyed_gate(programme) =
   slate_file = keyed_cfg.slate ?? ""
   # The station's slate file (`keyed.slate`); else its fallback files (a playlist of its own, so
@@ -609,16 +726,71 @@ def keyed_gate(programme) =
           end
     }
   end
+  # The show's own slate, while one is named: its file on a loop (each time it ends, it is asked
+  # for again), at the cart's gain. A new one replaces what plays at once.
+  show_slate =
+    request.dynamic(
+      id="keyed_slate_show",
+      available={keyed_show_slate_file() != ""},
+      retry_delay={1.},
+      prefetch=1,
+      fun () ->
+        if
+          keyed_show_slate_file() != ""
+        then
+          request.create(keyed_show_slate_file())
+        else
+          null
+        end
+    )
+  show_slate_now = ref("")
+  ignore(
+    programme.on_frame(
+      before=true,
+      synchronous=true,
+      fun () ->
+        if
+          keyed_show_slate_file() != show_slate_now()
+        then
+          show_slate_now := keyed_show_slate_file()
+          show_slate.set_queue([])
+          show_slate.skip()
+        end
+    )
+  )
   slate_children =
     list.flatten(
       [
+        [
+          slate_child(
+            "show",
+            (
+              amplify(id="keyed_slate_show_gain", {keyed_show_slate_gain()}, show_slate) : source
+            )
+          )
+        ],
         if
           slate_file != "" and file.exists(slate_file)
         then
           [
             slate_child(
               "slate_file",
-              (single(id="keyed_slate_file", fallible=true, slate_file) : source)
+              # Not for a show that chose the fallback music.
+              (
+                switch(
+                  id="keyed_slate_file_unless_fallback",
+                  [
+                    (
+                      {keyed_slate_choice() != "fallback"},
+                      single(id="keyed_slate_file", fallible=true, slate_file).{
+                        track_sensitive = {false}
+                      }
+                    )
+                  ]
+                )
+              :
+                source
+              )
             )
           ]
         else
@@ -719,12 +891,14 @@ def keyed_status(_) =
       item=keyed_item(),
       shut=keyed_shut(),
       muted=keyed_mute_frames() > 0,
-      slate=keyed_slate_kind()
+      slate=keyed_slate_kind(),
+      show_slate=keyed_slate_said()
     }
   )
 end
 server.register(namespace="keyed", usage="mute <seconds>", description="Silence the keyed feed for a while (a change of keyed show).", "mute", keyed_mute_command)
 server.register(namespace="keyed", usage="window <on|off>", description="Hold the public gate shut (a keyed show's window).", "window", keyed_window_command)
+server.register(namespace="keyed", usage="slate <station|fallback|cart <file> <gain dB>>", description="What the public hears during this keyed show (1.5).", "slate", keyed_slate_set)
 server.register(namespace="keyed", usage="status", description="The keyed gate, as JSON.", "status", keyed_status)
 
 # To the listener process: PCM in WAV over loopback (1.5 Mbit/s), so the listener stream is

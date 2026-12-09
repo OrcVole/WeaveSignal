@@ -178,6 +178,12 @@ RUN echo "Ubuntu packages of ${PACKAGES_DATE}" && apt-get update \
     && { apt-get install -y --no-install-recommends libllvm21 \
          || echo "WARNING: libllvm21 is not in Ubuntu now: GStreamer's step installs its LLVM instead" >&2; } \
     && rm -rf /var/lib/apt/lists/*
+# Mesa 26.2 pulls libllvm22 (146 MB) beside libllvm21: that made the next step's layer 104.7 MB compressed,
+# 158 KB under the registry's hard 100 MiB (1.5 candidate c150t, 2026-12-06). A layer of its own keeps each under 95 MiB.
+RUN echo "Ubuntu packages of ${PACKAGES_DATE}" && apt-get update \
+    && { apt-get install -y --no-install-recommends libllvm22 libz3-4 \
+         || echo "WARNING: an anchor of this step is not in Ubuntu now: the next step installs it instead" >&2; } \
+    && rm -rf /var/lib/apt/lists/*
 RUN echo "Ubuntu packages of ${PACKAGES_DATE}" && apt-get update \
     && { apt-get install -y --no-install-recommends mesa-libgallium libicu78 libdnnl3.6 \
          || echo "WARNING: an anchor of this step is not in Ubuntu now: GStreamer's step installs it instead" >&2; } \

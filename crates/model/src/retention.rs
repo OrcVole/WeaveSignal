@@ -1332,6 +1332,8 @@ pub async fn sync_on_air(
     .bind(on_air)
     .fetch_all(&mut *tx)
     .await?;
+    // Every episode on air keeps the callers it had (1.5): its consent may go with the call.
+    crate::podcast::record_callers_now(&mut tx, station).await?;
     tx.commit().await?;
     Ok(OnAirSync {
         opened,

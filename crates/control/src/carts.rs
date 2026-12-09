@@ -288,7 +288,8 @@ pub enum CartProblem {
 impl From<WorkerError> for CartProblem {
     fn from(e: WorkerError) -> Self {
         match e {
-            WorkerError::Refused(m) => CartProblem::Refused(m),
+            WorkerError::Refused(m) | WorkerError::TooLong(m) => CartProblem::Refused(m),
+            e @ WorkerError::NoRoom => CartProblem::Failed(e.to_string()),
             WorkerError::Failed(m) => CartProblem::Failed(m),
         }
     }

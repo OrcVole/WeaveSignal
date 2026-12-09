@@ -11,6 +11,9 @@
 //! | `GET /api/v1/library/tracks` | the music library |
 //! | `PUT /api/v1/library/tracks?title=&artist=&category=&album=&label=&isrc=` | an audio file as the body: the media worker normalises it into the library |
 //! | `DELETE /api/v1/library/tracks/{id}` | remove a track |
+//!
+//! The library's other routes (change a track, listen, space, Play between shows) and who may
+//! use each are in `library.rs` (1.5).
 //! | `GET /api/v1/schedule/clocks`, `PUT`, `DELETE /api/v1/schedule/clocks/{id}` | clocks: `name`, `slots` |
 //! | `GET`, `PUT /api/v1/schedule/week` | which clock runs each local hour |
 //! | `POST /api/v1/schedule/generate` | (re)generate the log for `from_ms`..`to_ms` (default: a week from now) |
@@ -30,8 +33,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -51,12 +53,10 @@ use crate::schedule::{HOUR_MS, Played, SEPARATION_MAX_MIN, Slot};
 type S = State<Arc<AppState>>;
 
 /// The largest track upload, in megabytes (`playout.library_max_upload_mb`, set at start).
-pub static LIBRARY_UPLOAD_MB: AtomicU64 = AtomicU64::new(200);
+pub static LIBRARY_UPLOAD_MB: AtomicU64 = AtomicU64::new(700);
 
 /// The routes, merged into the app's router.
 pub fn routes(state: &Arc<AppState>) -> Router<Arc<AppState>> {
-    let upload_mb = LIBRARY_UPLOAD_MB.load(Ordering::Relaxed);
-    let upload = usize::try_from(upload_mb * 1024 * 1024).unwrap_or(usize::MAX);
     Router::new()
         .route("/api/v1/playout", get(status))
         .route(
@@ -66,17 +66,12 @@ pub fn routes(state: &Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/v1/playout/zone", get(get_zone))
         .route(
             "/api/v1/library/tracks",
-            get(list_tracks)
+            get(crate::library::list_tracks)
                 .put(import_track)
-                .layer(DefaultBodyLimit::max(upload))
                 .route_layer(axum::middleware::from_fn_with_state(
                     state.clone(),
                     crate::app::staff_first,
                 )),
-        )
-        .route(
-            "/api/v1/library/tracks/{id}",
-            axum::routing::delete(delete_track),
         )
         .route("/api/v1/schedule/clocks", get(list_clocks))
         .route(
@@ -294,36 +289,15 @@ async fn put_settings(
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/api/v1/library/tracks",
-    operation_id = "list_tracks",
-    tag = "library",
-    summary = "The music library",
-    responses(
-        (status = 200, description = "The tracks.", body = TracksBody),
-        (status = 401, response = crate::openapi::Unauthorized),
-        (status = 503, response = crate::openapi::Unavailable),
-        (status = 500, description = "The database refused.", body = crate::openapi::Problem),
-    ),
-    security(("staff_session" = []), ("station_key" = [])),
-)]
-async fn list_tracks(State(state): S, headers: HeaderMap) -> Response {
-    let o = match admin(&state, &headers) {
-        Ok(o) => o,
-        Err(r) => return r,
-    };
-    match rows::tracks(&o.db, o.station).await {
-        Ok(t) => Json(serde_json::json!({ "tracks": t })).into_response(),
-        Err(e) => db_error(e),
-    }
-}
-
 #[derive(Deserialize, utoipa::ToSchema, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 struct TrackMeta {
+    /// Left out or empty: the file's own tags give it (1.5); with neither, 422 `needs-details`.
+    #[serde(default)]
     title: String,
+    /// As `title`.
+    #[serde(default)]
     artist: String,
     category: String,
     #[serde(default)]
@@ -334,7 +308,7 @@ struct TrackMeta {
     isrc: Option<String>,
 }
 
-fn valid_isrc(s: &str) -> bool {
+pub(crate) fn valid_isrc(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 12
         && b[..2].iter().all(u8::is_ascii_uppercase)
@@ -344,7 +318,7 @@ fn valid_isrc(s: &str) -> bool {
         && b[5..].iter().all(u8::is_ascii_digit)
 }
 
-fn valid_category(s: &str) -> bool {
+pub(crate) fn valid_category(s: &str) -> bool {
     (1..=32).contains(&s.len())
         && s.bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
@@ -358,13 +332,15 @@ fn valid_category(s: &str) -> bool {
     summary = "Add a track to the library",
     description = "An audio file as the body, the track's words in the query: the media worker normalises it into the library.",
     params(TrackMeta),
-    request_body(content = crate::openapi::File, content_type = "application/octet-stream", description = "The audio file, at most `playout.library_max_upload_mb`."),
+    request_body(content = crate::openapi::File, content_type = "application/octet-stream", description = "The audio file, at most `playout.library_max_upload_mb` (700 MB by default) and `playout.library_max_seconds` long (3 hours by default). It is received into a temporary file and never held whole in memory."),
     responses(
         (status = 201, description = "The track.", body = weavesignal_model::playout::Track),
         (status = 401, response = crate::openapi::Unauthorized),
         (status = 422, response = crate::openapi::Unprocessable),
         (status = 503, response = crate::openapi::Unavailable),
         (status = 413, description = "The file is larger than `playout.library_max_upload_mb`.", body = crate::openapi::Problem),
+        (status = 507, description = "The file, or the FLAC it becomes, would leave less than `playout.library_min_free_mb` free on the station's disk.", body = crate::openapi::Problem),
+        (status = 400, description = "The upload did not arrive whole.", body = crate::openapi::Problem),
         (status = 500, description = "The media worker or the library failed.", body = crate::openapi::Problem),
     ),
     security(("staff_session" = []), ("station_key" = [])),
@@ -373,22 +349,19 @@ async fn import_track(
     State(state): S,
     headers: HeaderMap,
     Query(m): Query<TrackMeta>,
-    body: Bytes,
+    body: axum::body::Body,
 ) -> Response {
-    let o = match admin(&state, &headers) {
-        Ok(o) => o,
+    let (actor, o) = match crate::library::may(&state, &headers, crate::library::Act::Change) {
+        Ok(x) => x,
         Err(r) => return r,
     };
+    // Title and artist may be left out (1.5): the file's own tags fill them, read by the worker.
     let title = m.title.trim().to_owned();
     let artist = m.artist.trim().to_owned();
-    if title.is_empty()
-        || title.chars().count() > 300
-        || artist.is_empty()
-        || artist.chars().count() > 300
-    {
+    if title.chars().count() > 300 || artist.chars().count() > 300 {
         return problem(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "a track needs a title and an artist (at most 300 characters each)",
+            "a title or an artist is at most 300 characters",
         );
     }
     if !valid_category(&m.category) {
@@ -413,30 +386,62 @@ async fn import_track(
             "the album or label is too long",
         );
     }
+    // The upload goes to a temporary file beside the library as it arrives (1.5), and the
+    // worker reads it from there: neither holds the sound in memory.
+    let dir = &o.links.library_dir;
+    let max = LIBRARY_UPLOAD_MB.load(Ordering::Relaxed) * 1024 * 1024;
+    let min_free = o.links.library_min_free_mb * 1024 * 1024;
+    let (upload, _) = match crate::upload::receive(&headers, body, dir, max, min_free).await {
+        Ok(u) => u,
+        Err(r) => return r.response(),
+    };
+    // The FLAC may take what is free now, less the reserve; the upload goes when this ends.
+    let spare = match crate::upload::free_bytes(dir) {
+        Ok(f) => f.saturating_sub(min_free),
+        Err(r) => return r.response(),
+    };
+    if spare < 1024 * 1024 {
+        return crate::upload::Refused::NoRoom.response();
+    }
     let mut cfg = state.hub.carts.config.clone();
     cfg.loudness_lufs = Some(o.links.library_lufs);
-    cfg.max_seconds = o.links.library_max_seconds;
-    let (flac, report) = match crate::media::normalise(&cfg, body.to_vec()).await {
+    let limits = crate::media::FileLimits::for_seconds(o.links.library_max_seconds, spare);
+    let (file, report) = match crate::media::normalise_file(&cfg, upload.path(), dir, limits).await
+    {
         Ok(r) => r,
-        Err(crate::media::WorkerError::Refused(e)) => {
-            return problem(StatusCode::UNPROCESSABLE_ENTITY, e);
-        }
-        Err(e) => return problem(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => return e.response(),
     };
-    let file = match crate::media::store(&o.links.library_dir, &flac).await {
-        Ok(f) => f,
-        Err(e) => {
-            return problem(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("cannot write the library: {e}"),
-            );
+    drop(upload);
+    let typed_or_tag = |typed: String, tag: &Option<String>| {
+        if typed.is_empty() {
+            tag.clone().unwrap_or_default()
+        } else {
+            typed
         }
     };
+    let title = typed_or_tag(title, &report.tags.title);
+    let artist = typed_or_tag(artist, &report.tags.artist);
+    if title.is_empty() || artist.is_empty() {
+        // Nothing is kept: the studio sends the file again with the words (1.5).
+        let _ = tokio::fs::remove_file(dir.join(&file)).await;
+        let missing = match (title.is_empty(), artist.is_empty()) {
+            (true, true) => "No title or artist in the file's tags.",
+            (true, false) => "No title in the file's tags.",
+            _ => "No artist in the file's tags.",
+        };
+        return crate::app::problem_with(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "needs-details",
+            format!("{missing} Send it again with a title and an artist."),
+            serde_json::json!({ "tags": report.tags }),
+        );
+    }
+    let album = typed_or_tag(m.album.trim().to_owned(), &report.tags.album);
     let t = Track {
         id: Uuid::new_v4(),
         title,
         artist,
-        album: m.album.trim().to_owned(),
+        album,
         label: m.label.trim().to_owned(),
         isrc,
         category: m.category,
@@ -446,9 +451,14 @@ async fn import_track(
         loudness_lufs: Some(report.integrated_lufs as f32),
         true_peak_dbtp: Some(report.true_peak_dbtp as f32),
         enabled: true,
+        added_ms: None,
+        added_by: Some(crate::library::who(&actor)),
     };
     match rows::put_track(&o.db, o.station, &t).await {
-        Ok(()) => (StatusCode::CREATED, Json(t)).into_response(),
+        Ok(()) => match rows::track(&o.db, o.station, t.id).await {
+            Ok(Some(saved)) => (StatusCode::CREATED, Json(saved)).into_response(),
+            _ => (StatusCode::CREATED, Json(t)).into_response(),
+        },
         Err(e) => {
             let _ = tokio::fs::remove_file(o.links.library_dir.join(&t.file)).await;
             db_error(e)
@@ -472,9 +482,13 @@ async fn import_track(
     ),
     security(("staff_session" = []), ("station_key" = [])),
 )]
-async fn delete_track(State(state): S, headers: HeaderMap, Path(id): Path<Uuid>) -> Response {
-    let o = match admin(&state, &headers) {
-        Ok(o) => o,
+pub(crate) async fn delete_track(
+    State(state): S,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Response {
+    let o = match crate::library::may(&state, &headers, crate::library::Act::Change) {
+        Ok((_, o)) => o,
         Err(r) => return r,
     };
     match rows::delete_track(&o.db, o.station, id).await {
@@ -1385,11 +1399,6 @@ struct ZoneBody {
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
-struct TracksBody {
-    tracks: Vec<Track>,
-}
-
-#[derive(Serialize, utoipa::ToSchema)]
 struct ClocksBody {
     clocks: Vec<ClockView>,
 }
@@ -1451,7 +1460,6 @@ struct LoggerBody {
     get_settings,
     get_zone,
     put_settings,
-    list_tracks,
     import_track,
     delete_track,
     list_clocks,

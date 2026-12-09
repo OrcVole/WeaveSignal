@@ -4,6 +4,7 @@
 //! WeaveSignal's control plane.
 
 pub mod access;
+pub mod access_address;
 pub mod access_keys;
 pub mod access_listen;
 pub mod access_serve;
@@ -22,6 +23,7 @@ pub mod hub;
 pub mod join;
 pub mod keyed;
 pub mod kit;
+pub mod library;
 pub mod mail;
 pub mod mailkey;
 pub mod media;
@@ -35,6 +37,7 @@ mod openapi_page;
 pub mod phone;
 pub mod playlists;
 pub mod playout;
+pub mod podcast;
 pub mod ports;
 pub mod post;
 pub mod public;
@@ -54,6 +57,7 @@ pub mod steps;
 pub mod studio;
 pub mod telemetry;
 pub mod tokens;
+pub(crate) mod upload;
 pub mod video;
 pub mod web;
 pub mod webhooks;
@@ -316,8 +320,21 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         None => rehearsal::Store::None,
     };
     rehearsal::start(&hub, &config, store).await;
+    if config.publishing.listen_public && config.publishing.public_url.trim().is_empty() {
+        tracing::warn!(
+            "publishing.listen_public is on but publishing.public_url is empty: Listen uses the station's own address"
+        );
+    }
     onair_api::LIBRARY_UPLOAD_MB.store(
         config.playout.library_max_upload_mb,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    // What an upload interrupted by a crash or a restart left behind (1.5), in the library and
+    // among the published episodes.
+    upload::sweep(&config.playout.library_dir);
+    upload::sweep(&config.publishing.episodes_dir);
+    upload::MIN_FREE_MB.store(
+        config.playout.library_min_free_mb,
         std::sync::atomic::Ordering::Relaxed,
     );
     // The station's one time zone (review 0025, S1): the one set in the studio's settings, or
@@ -368,6 +385,8 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
                 ),
                 library_lufs: config.playout.library_lufs,
                 library_max_seconds: config.playout.library_max_seconds,
+                library_min_free_mb: config.playout.library_min_free_mb,
+                listen_base: config.publishing.listen_base(),
             };
             onair::OnAir::new(station.id, pool.clone(), links, &hub).spawn(&hub);
         }
@@ -476,6 +495,14 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         hub: Some(hub.clone()),
         video: Some(config.video.clone()),
     });
+    // Published episodes with a caller come down when the time callers agreed to ends (1.5).
+    if let Some(pool) = &db {
+        podcast::spawn_take_down(
+            pool.clone(),
+            station.id,
+            config.publishing.episodes_dir.clone(),
+        );
+    }
     // The setup page and the station's look (ADR-0237): what an admin set on the running
     // station is read back now, so the name and the contact in force are right from the first
     // request. The settings file's name is `config.station.name`; the database's `station.name`

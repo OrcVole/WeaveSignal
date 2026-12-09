@@ -22,8 +22,8 @@ sidebar:
 
 ## The images
 
-The bundle runs the published server image, `forgejo.weavesignal.top/weavesignal/weavesignal-server:1.4.0`, which holds the desk, the control plane, the chat and the public pages.
-Playout and the listener process run `forgejo.weavesignal.top/weavesignal/weavesignal-liquidsoap:1.4.0`: Liquidsoap 2.5.0-rc2 built by the project from its source, without fdk-aac or any other part that is not free software (see `NOTICES.md`, "Liquidsoap and FFmpeg"; until 1.3.4 the bundle ran upstream's `savonet/liquidsoap`, which carries them). That image is amd64 only.
+The bundle runs the published server image, `forgejo.weavesignal.top/weavesignal/weavesignal-server:1.5.0`, which holds the desk, the control plane, the chat and the public pages.
+Playout and the listener process run `forgejo.weavesignal.top/weavesignal/weavesignal-liquidsoap:1.5.0`: Liquidsoap 2.5.0-rc2 built by the project from its source, without fdk-aac or any other part that is not free software (see `NOTICES.md`, "Liquidsoap and FFmpeg"; until 1.3.4 the bundle ran upstream's `savonet/liquidsoap`, which carries them). That image is amd64 only.
 LiveKit 1.13.10 and PostgreSQL 18 come from their upstream images.
 Compose pulls them all on the first `up`.
 

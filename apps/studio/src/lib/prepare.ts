@@ -177,6 +177,7 @@ const AIR: Record<Action['type'], 'air' | 'free' | ((a: never) => boolean)> = {
   stations: 'free',
   // The Keys tab's own keys (1.3.2): a listener key is not the air.
   keys: 'free',
+  library: 'free',
 };
 
 /** Whether an action changes what is on air, so a preparing window must not run it. */

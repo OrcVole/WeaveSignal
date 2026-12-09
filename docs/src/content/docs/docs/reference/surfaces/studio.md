@@ -17,7 +17,7 @@ The station's name, the show's step, the tabs with their keys, Settings, the app
 
 ![The studio app’s top bar: the station's name, the tabs with their keys, Settings, who is signed in, the control plane link, text size and the theme.](../../../../../assets/screens/reference-studio-frame.png)
 
-- **The tabs**: Desk `⌃1`, Screener `⌃2`, Carts `⌃3`, Schedule `⌃5` and, from 1.3.2, in a producer's or an admin's window, Keys `⌃6`.
+- **The tabs**: Desk `⌃1`, Screener `⌃2`, Carts `⌃3`, Schedule `⌃5` and, from 1.3.2, in a producer's or an admin's window, Keys `⌃6`; from 1.5, Library `⌃7`, in every window but a screener's. A tab carries a small number while files it started are still going to the station.
   `⌃4` has no tab: it opens the Screener tab with the focus in its Room lane, where the chat is moderated (from 1.1; before, the strip drew a greyed Chat tab).
   Below the Full step the Screener tab is not drawn, `⌃4` with it, and each tab keeps its number ([`studio.step`](#studiostep)).
   There is no Chat tab: the chat is on the Screener tab.

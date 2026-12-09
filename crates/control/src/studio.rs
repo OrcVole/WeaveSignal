@@ -430,7 +430,8 @@ pub struct KeyedOnAir {
     /// something playout said, and the studio words them as "not confirmed". True whenever
     /// playout answered, whatever it said.
     pub confirmed: bool,
-    /// What the public stream plays meanwhile, as playout says: `slate_file` (the station's
+    /// What the public stream plays meanwhile, as playout says: `show` (the show's own slate, a
+    /// cart's recording; 1.5), `slate_file` (the station's
     /// `keyed.slate`), `fallback` (its fallback files), `default_loop` (the loop WeaveSignal
     /// ships) or `silence`; `listener_fallback` while playout is away; `null` when it does not
     /// say (an older playout script) or the gate is not shut.

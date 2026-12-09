@@ -9,7 +9,7 @@ sidebar:
 ---
 
 > **From 1.3.2.** This page describes the station's own player.
-> A radio app or a smart speaker cannot take a key yet: it has no address of its own for a keyed show ([Keyed shows](/docs/reference/keyed-shows/#how-a-keyed-show-is-kept-from-the-public)).
+> From 1.5 a radio app or a smart speaker can play a keyed show too, from a stream address the station gives you for it ([In a radio app or a smart speaker](#in-a-radio-app-or-a-smart-speaker)).
 
 You will have a key's show playing on your phone or your computer.
 You need no account and no password: the key is all there is.
@@ -57,6 +57,19 @@ If the key is already in use on as many devices as it allows, the player lists t
 ![The player when a key is in use on too many devices: how many, each device by name with when it last listened, and Sign out beside each.](../../../../assets/screens/how-to-listen-devices.png)
 
 **Remove the key from this device** forgets it in this browser; the key itself still works elsewhere.
+
+## In a radio app or a smart speaker
+
+> **From 1.5.**
+
+A radio app, a smart speaker or a car's stream player cannot type a key.
+Ask the station for your key's **stream address**: it looks like `https://station.example/members/3f9c…e1.opus` (or ends in `.mp3`).
+Add it to the app as a station or a custom stream, as you would any stream address.
+
+- It plays while one of your key's shows is on, and refuses the rest of the time: the app says it cannot play, or tries again by itself. Between shows, play the station's ordinary address.
+- It is your key's: it stops when your key ends or is switched off, and it counts as one of your key's devices (the same app on the same network is one device). The station sees it as *VLC (stream address)* or the like.
+- Keep it to yourself, as you would the key. If it gets out, ask the station for a new one: the old one stops at once, and your key goes on working.
+- It works over HTTPS only. An old app that cannot play HTTPS cannot use it.
 
 ## Lost your key?
 

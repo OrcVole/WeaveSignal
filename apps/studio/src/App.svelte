@@ -44,6 +44,9 @@
   import ShowWizard from './settings/ShowWizard.svelte';
   import Schedule from './schedule/Schedule.svelte';
   import Keys from './keys/Keys.svelte';
+  import Library from './library/Library.svelte';
+  import { NO_TAB, goingWords, hasLibraryTab, libraryKeyHere } from './lib/library.ts';
+  import { goingEpisodes, goingTracks } from './lib/uploads.svelte.ts';
   import { mayManageKeys } from './lib/keys.ts';
   import Tip from '../../../packages/ui/Tip.svelte';
   import { APP_VERSION } from './appVersion.ts';
@@ -80,13 +83,19 @@
     { tab: 'carts', n: 3, label: 'Carts', built: true },
     { tab: 'schedule', n: 5, label: 'Schedule', built: true },
     { tab: 'keys', n: 6, label: 'Keys', built: true },
+    { tab: 'library', n: 7, label: 'Library', built: true },
   ];
   /** Whether this window has the Keys tab: a producer's and an admin's, on a real station. */
   const keysTab = $derived(!sandboxed() && mayManageKeys(account.me));
+  /** Whether this window has the Library tab (1.5): everyone's but a screener's, on a real
+   *  station, at every step (the library is not the air). */
+  const libraryTab = $derived(hasLibraryTab(account.me, sandboxed()));
+  /** Files still going to the station, by the tab that sent them: the count on that tab. */
+  const goingOn = $derived<Partial<Record<Tab, number>>>({ library: goingTracks(), schedule: goingEpisodes() });
   /** The station's step: what is switched on. */
   const step = $derived(stationStep(studio.view));
   /** The tabs this window draws: the step's, or all of them while everything is shown. */
-  const tabs = $derived(TABS.filter((t) => tabShown(t.tab, look()) && (t.tab !== 'keys' || keysTab)));
+  const tabs = $derived(TABS.filter((t) => tabShown(t.tab, look()) && (t.tab !== 'keys' || keysTab) && (t.tab !== 'library' || libraryTab)));
 
   /** No view has come from the station yet, and the tab shown is drawn from one: the Connecting
    *  panel stands in its place (lib/firstView.ts), so nothing of the station is drawn from
@@ -220,6 +229,15 @@
         if (!sandboxed()) say('warning', 'Keys are a producer’s or an admin’s', 'Listener keys hold names and the means to listen, so this account has no Keys tab.', 6000);
         return;
       }
+      // ⌃7 where the Library tab is not drawn (a screener's window, the sandbox): the same.
+      if (out.action.type === 'tab' && out.action.tab === 'library' && !libraryTab) {
+        e.preventDefault();
+        if (!sandboxed()) say('warning', NO_TAB.title, NO_TAB.message, 6000);
+        return;
+      }
+      // The Library tab's ↑ ↓ ⏎ are the list's, and Space the list's and the track page's: a
+      // focused button, field or slider keeps its own, and elsewhere the keys do nothing.
+      if (out.action.type === 'library' && !libraryKeyHere(out.action.what, document.activeElement)) return;
       const g = gate(out.action, step, look(), studio.view);
       if (!g.allow) {
         e.preventDefault();
@@ -302,7 +320,7 @@
   // a rehearsal as a live one does.
   const atRehearsal = $derived(studio.tab === 'desk' && studio.deskStudio === 'rehearsal' && !studio.settings);
   // Nor over the Schedule and the Keys tabs, which change nothing on air.
-  const prepBand = $derived(preparing() && !studio.settings && studio.tab !== 'schedule' && studio.tab !== 'keys' && !atRehearsal ? prepareBand(onAir()) : null);
+  const prepBand = $derived(preparing() && !studio.settings && studio.tab !== 'schedule' && studio.tab !== 'keys' && studio.tab !== 'library' && !atRehearsal ? prepareBand(onAir()) : null);
 
   /** New sounds are available (1.3.1): asked once after sign-in, for an admin or a producer, and
    *  drawn on the Carts tab, and on the Desk only while nobody is on air (the band costs the desk
@@ -382,12 +400,14 @@
     // Who this window runs as, and the 401 watch, before the first request goes out.
     installSessionWatch();
     // Then, for a presenter signed in as themselves with no show of their own, the setup wizard (ADR-0218).
-    void loadMe()
-      .then(decideSetup)
-      // The station's setup page not yet finished: say so to an admin (ADR-0267).
-      .then(() => (isAdmin(account.me) ? setupState() : null))
-      .then((s) => (studio.setupPending = s && s.status === 'pending' ? s.missing : null))
-      .catch(() => {});
+    const whoIsThis = () =>
+      loadMe()
+        .then(decideSetup)
+        // The station's setup page not yet finished: say so to an admin (ADR-0267).
+        .then(() => (isAdmin(account.me) ? setupState() : null))
+        .then((s) => (studio.setupPending = s && s.status === 'pending' ? s.missing : null))
+        .catch(() => {});
+    void whoIsThis();
     // The station's version for the frame; the packaged app reads it with its arrival, and the
     // sandbox has no station to ask.
     if (!packaged() && !sandboxed()) void readVersion();
@@ -397,7 +417,19 @@
       .catch(() => {});
     // The link's comings and goings are kept by the store, with what the place of the desk
     // reads before the station's first view (lib/firstView.ts).
-    const stop = follow(takeView, (s, why) => takeLink(s, why));
+    // A view means the station answers: if it had not said who this window is, ask again, once per view
+    // at most and only while unanswered (its tabs and setup depend on it).
+    let asking = false;
+    const stop = follow(
+      (v) => {
+        takeView(v);
+        if (account.unanswered && !asking) {
+          asking = true;
+          void whoIsThis().finally(() => (asking = false));
+        }
+      },
+      (s, why) => takeLink(s, why),
+    );
     // The rehearsal studio (1.3): read once, then followed. A station older than 1.3.0 has
     // none, and the Desk tab then offers no choice of studio. The sandbox has no station.
     const stopRehearsal = sandboxed() ? () => {} : startRehearsal();
@@ -443,7 +475,7 @@
   /** The notice, on a surface that draws none of its own: the Schedule, the Keys, Settings and
    *  the place of the desk before the first view. */
   const frameNote = $derived(
-    studio.note && studio.note.until > studio.now && (studio.settings || awaitingView || studio.tab === 'schedule' || studio.tab === 'keys') ? studio.note : null,
+    studio.note && studio.note.until > studio.now && (studio.settings || awaitingView || studio.tab === 'schedule' || studio.tab === 'keys' || studio.tab === 'library') ? studio.note : null,
   );
 
   /** The link as the frame says it: by the rule the place of the desk reads (lib/firstView.ts),
@@ -468,7 +500,10 @@
 {/if}
 <div class="shell" class:with-guide={sandboxed()} class:with-all={studio.showAll} class:with-prepare={!!prepBand} style:grid-template-rows={rows} inert={stations.adding}>
   {#if import.meta.env.MODE === 'sandbox'}{#await import('./sandbox/Guide.svelte') then guide}<guide.default />{/await}{/if}
-  <header class="frame" data-panel="studio.frame">
+  <!-- The Library tab is a tab more: `seven` is the frame with Keys and Library (an admin's, a
+       producer's), `lean` the one with Library and without Keys (a presenter's). Each stands
+       closer in a narrow window, from the widths the styles below give. -->
+  <header class="frame" class:seven={libraryTab && keysTab} class:lean={libraryTab && !keysTab} data-panel="studio.frame">
     {#if packaged()}
       <!-- The station's name is the button that lists the stations (ADR-0285). -->
       <Stations />
@@ -487,7 +522,7 @@
             if (t.built) studio.settings = false;
             void run({ type: 'tab', tab: t.tab });
           }}
-          >{t.label}{#if !t.built}<span class="sr-only">{' '}(not in this build)</span>{/if} <kbd>⌃{t.n}</kbd></button
+          >{t.label}{#if !t.built}<span class="sr-only">{' '}(not in this build)</span>{/if}{#if goingOn[t.tab]}<span class="count" aria-hidden="true">{goingOn[t.tab]}</span><span class="sr-only">, {goingWords(goingOn[t.tab] ?? 0)}</span>{/if} <kbd>⌃{t.n}</kbd></button
         >
       {/each}
       <button
@@ -607,6 +642,8 @@
     <Schedule />
   {:else if studio.tab === 'keys'}
     <Keys />
+  {:else if studio.tab === 'library'}
+    <Library />
   {:else}
     <Screener />
   {/if}
@@ -707,6 +744,21 @@
     .tab {
       padding: 0 var(--s-2);
     }
+  }
+  /* Files still going to the station from this tab (1.5): a figure in a ring, not a lamp. */
+  .tab .count {
+    display: inline-grid;
+    place-items: center;
+    min-width: 1.125rem;
+    height: 1.125rem;
+    padding: 0 0.25rem;
+    border: 1px solid var(--accent);
+    border-radius: var(--r-pill);
+    color: var(--ink);
+    font-size: var(--fs-12);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
   }
   .settings-tab {
     margin-left: var(--s-2);
@@ -1032,6 +1084,65 @@
     }
     .spacer.long {
       min-width: 4rem;
+    }
+  }
+  /* The Library tab (1.5) is about 100 px more in the frame of everyone who has it. Each such
+     frame is closer from a wider window down than the rule above; a frame without the tab (a
+     screener's, the sandbox's) is as it was. Measured in Chromium, a station named Kettle FM.
+
+     `seven`, an admin's and a producer's (Keys and Library): with the spacing of 1.4 seven tabs
+     took two rows (73 px tall) in two bands of width: up to about 1,480 px (1,440 px among
+     them), and again from 1,601 px, where 1.4's tabs widen, to about 1,690 px, or to about
+     1,730 px in a window that is preparing. Such a frame has the three economies above, and its tabs 8 px a
+     side, from 1,800 px down: one row from 1,440 px up, the version drawn (67 px of spare room
+     at 1,440 px for an admin, 72 for a producer). At 1,440 px a preparing window (31 and 35 px)
+     or files on their way counted on a tab (46 and 50) leave the version no room, and it is
+     not drawn; from about 1,470 px it is. At 1,280 px these frames take two rows, as before.
+
+     `lean`, a presenter's (Library, no Keys): the three economies from 1,500 px down, and from
+     1,400 px its tabs closer still (4 px a side, 2 px apart, Settings 4 px from the last), the
+     frame's own edge 8 px and its controls 6 px apart. At 1,280 px, where it took two rows with
+     the tab (73 px), it is one row again: 114 px of spare room at Full set and 70 at Solo for a
+     presenter named Finlay Grant, against the 56 the version asks. On an admin's frame the
+     closer tabs bought no row and cost 2 px of height, so they are a presenter's only. */
+  @container (max-width: 1800px) {
+    .frame.seven {
+      column-gap: var(--s-2);
+    }
+    .frame.seven .tab {
+      gap: var(--s-1);
+      padding: 0 var(--s-2);
+    }
+    .frame.seven .seg button {
+      padding: 0 var(--s-2);
+    }
+  }
+  @container (max-width: 1500px) {
+    .frame.lean {
+      column-gap: var(--s-2);
+    }
+    .frame.lean .tab {
+      gap: var(--s-1);
+    }
+    .frame.lean .seg button {
+      padding: 0 var(--s-2);
+    }
+  }
+  @container (max-width: 1400px) {
+    .frame.lean {
+      column-gap: 0.375rem;
+      padding-left: var(--s-2);
+      padding-right: var(--s-2);
+    }
+    .frame.lean .tabs {
+      gap: 0.125rem;
+    }
+    .frame.lean .tab {
+      padding: 0 var(--s-1);
+    }
+    .frame.lean .settings-tab {
+      margin-left: var(--s-1);
+      padding-left: var(--s-2);
     }
   }
 </style>

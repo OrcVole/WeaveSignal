@@ -15,6 +15,8 @@
 //! | `POST /api/v1/listener-keys/{id}/pause`, `resume`, `revoke` | key manager | switch off for now, back on, or end for good |
 //! | `POST /api/v1/listener-keys/{id}/replace` | key manager | revoke it and issue a new key to the same recipient, in one call |
 //! | `POST /api/v1/listener-keys/{id}/text` | key manager | the key's text and link again (logged) |
+//! | `POST`, `DELETE /api/v1/listener-keys/{id}/address` | key manager | give the key a personal stream address (a new one in place of the old), or take it away (1.5) |
+//! | `POST /api/v1/listener-keys/{id}/address/show` | key manager | the personal stream address again (logged) |
 //! | `GET /api/v1/listener-keys/{id}/log`, `devices` | key manager | what changed; who holds it |
 //! | `DELETE /api/v1/listener-keys/{id}/devices/{device}` | key manager | sign a device out |
 //! | `GET`, `POST /api/v1/listener-keys/families` | key manager | families; issue one key per recipient |
@@ -88,6 +90,14 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/v1/listener-keys/{id}/revoke", post(revoke))
         .route("/api/v1/listener-keys/{id}/replace", post(replace))
         .route("/api/v1/listener-keys/{id}/text", post(reveal))
+        .route(
+            "/api/v1/listener-keys/{id}/address",
+            post(make_address).delete(remove_address),
+        )
+        .route(
+            "/api/v1/listener-keys/{id}/address/show",
+            post(show_address),
+        )
         .route("/api/v1/listener-keys/{id}/log", get(read_log))
         .route("/api/v1/listener-keys/{id}/devices", get(devices))
         .route(
@@ -1134,6 +1144,196 @@ async fn reveal(
     .into_response()
 }
 
+// ---- a personal stream address (1.5) ----
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = ListenerKeyStreamAddress)]
+struct StreamAddress {
+    /// The Opus stream at the key's personal address, `…/members/<address>.opus`: paste it into
+    /// a radio app, a smart speaker's stream player or a relay. It plays the keyed show on now
+    /// that the key opens, while the key works; at other times it is refused (403).
+    opus: String,
+    /// The same as MP3, when the station has its MP3 stream on.
+    mp3: Option<String>,
+}
+
+fn stream_address(state: &AppState, address: &str) -> StreamAddress {
+    let (opus, mp3) = access::stream_urls(
+        &state.join.public_url,
+        address,
+        state.join.mp3.iter().any(|m| m.enabled),
+    );
+    StreamAddress { opus, mp3 }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/listener-keys/{id}/address",
+    operation_id = "listener_keys_address_make",
+    tag = "keys",
+    summary = "Give a listener key a personal stream address",
+    description = "A producer, an admin, or an API token with `keys:manage`. Makes the key's personal stream address (`/members/<address>.opus`, and `.mp3` when the station has its MP3 stream on), for a radio app, a smart speaker or a relay that cannot enter a key. A key that had one gets a new one: the old address stops at once, and a stream open on it ends within seconds. The address plays only the keyed show on now that the key opens, and only while the key works: revoking, pausing or ending the key stops it, its devices count against the key's device limit, and its listens against its listens. Logged (`address_made`). 409 for a key that was revoked.",
+    params(("id" = Uuid, Path, description = "The key's id.")),
+    responses(
+        (status = 200, description = "The addresses.", body = StreamAddress),
+        (status = 401, response = crate::openapi::Unauthorized),
+        (status = 403, response = crate::openapi::Forbidden),
+        (status = 404, response = crate::openapi::NotFound),
+        (status = 409, response = crate::openapi::Conflict),
+        (status = 503, response = crate::openapi::Unavailable),
+    ),
+    security(("staff_session" = []), ("station_key" = [])),
+)]
+async fn make_address(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Response {
+    let c = match ready(&state, &headers, Need::Staff) {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    let station = state.station.id;
+    let had = match db::get_key(c.pool, station, id).await {
+        Ok(Some(k)) if k.state == KeyState::Revoked => {
+            return problem(
+                StatusCode::CONFLICT,
+                "That key was ended for good, so it cannot have a stream address; make a new key.",
+            );
+        }
+        Ok(Some(k)) => k.has_address,
+        Ok(None) => return not_found(),
+        Err(e) => return db_problem(e),
+    };
+    let address = access::generate_stream_address();
+    let (nonce, sealed) = access::seal_stream_address(c.key, id, &address);
+    let hash = c.key.listener_stream_hash(&address);
+    let result = async {
+        let mut tx = c.pool.begin().await?;
+        let ok = db::set_address(&mut tx, station, id, &hash, &nonce, &sealed).await?;
+        if ok {
+            db::log(
+                &mut tx,
+                station,
+                id,
+                &c.by,
+                "address_made",
+                json!({ "replaced": had }),
+            )
+            .await?;
+        }
+        tx.commit().await?;
+        Ok::<_, sqlx::Error>(ok)
+    }
+    .await;
+    match result {
+        Ok(true) => {
+            tracing::info!(key = %id, by = c.by, replaced = had, "listener key: stream address made");
+            Json(stream_address(&state, &address)).into_response()
+        }
+        Ok(false) => not_found(),
+        Err(e) => db_problem(e),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/listener-keys/{id}/address/show",
+    operation_id = "listener_keys_address_show",
+    tag = "keys",
+    summary = "Show a listener key's personal stream address again",
+    description = "A producer, an admin, or an API token with `keys:manage`. The key's personal stream address, to copy it again. A POST, logged (`address_shown`, by whom). 404 when the key has none; 409 when the station's token key changed since it was made (make a new one).",
+    params(("id" = Uuid, Path, description = "The key's id.")),
+    responses(
+        (status = 200, description = "The addresses.", body = StreamAddress),
+        (status = 401, response = crate::openapi::Unauthorized),
+        (status = 403, response = crate::openapi::Forbidden),
+        (status = 404, response = crate::openapi::NotFound),
+        (status = 409, response = crate::openapi::Conflict),
+        (status = 503, response = crate::openapi::Unavailable),
+    ),
+    security(("staff_session" = []), ("station_key" = [])),
+)]
+async fn show_address(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Response {
+    let c = match ready(&state, &headers, Need::Staff) {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    let station = state.station.id;
+    let address = match db::sealed_address(c.pool, station, id).await {
+        Ok(Some((n, s))) => access::open_stream_address(c.key, id, &n, &s),
+        Ok(None) => {
+            return problem(StatusCode::NOT_FOUND, "That key has no stream address.");
+        }
+        Err(e) => return db_problem(e),
+    };
+    let Some(address) = address else {
+        return problem(
+            StatusCode::CONFLICT,
+            "That key's stream address can no longer be read: the station's token key changed after it was made. Make a new one.",
+        );
+    };
+    let mut conn = match c.pool.acquire().await {
+        Ok(c) => c,
+        Err(e) => return db_problem(e),
+    };
+    if let Err(e) = db::log(&mut conn, station, id, &c.by, "address_shown", json!({})).await {
+        return db_problem(e);
+    }
+    Json(stream_address(&state, &address)).into_response()
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/listener-keys/{id}/address",
+    operation_id = "listener_keys_address_remove",
+    tag = "keys",
+    summary = "Take a listener key's personal stream address away",
+    description = "A producer, an admin, or an API token with `keys:manage`. The address stops at once (a stream open on it ends within seconds); the key itself goes on working. Logged (`address_removed`). 404 when the key has none.",
+    params(("id" = Uuid, Path, description = "The key's id.")),
+    responses(
+        (status = 204, description = "Taken away."),
+        (status = 401, response = crate::openapi::Unauthorized),
+        (status = 403, response = crate::openapi::Forbidden),
+        (status = 404, response = crate::openapi::NotFound),
+        (status = 503, response = crate::openapi::Unavailable),
+    ),
+    security(("staff_session" = []), ("station_key" = [])),
+)]
+async fn remove_address(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Response {
+    let c = match ready(&state, &headers, Need::Staff) {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    let station = state.station.id;
+    let result = async {
+        let mut tx = c.pool.begin().await?;
+        let had = db::clear_address(&mut tx, station, id).await?;
+        if had {
+            db::log(&mut tx, station, id, &c.by, "address_removed", json!({})).await?;
+        }
+        tx.commit().await?;
+        Ok::<_, sqlx::Error>(had)
+    }
+    .await;
+    match result {
+        Ok(true) => {
+            tracing::info!(key = %id, by = c.by, "listener key: stream address removed");
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Ok(false) => problem(StatusCode::NOT_FOUND, "That key has no stream address."),
+        Err(e) => db_problem(e),
+    }
+}
+
 #[utoipa::path(
     delete,
     path = "/api/v1/listener-keys/{id}",
@@ -1830,6 +2030,11 @@ struct AccessBody {
     /// returns (at most 500 characters).
     #[serde(default)]
     slate_note: String,
+    /// The show's own slate (1.5): one of the station's carts (the show's own bank's or the
+    /// station's) whose recording the public hears on a loop while the show is on, for an
+    /// `announcement` or a `teaser`; `null` or left out: the station's own slate.
+    #[serde(default)]
+    slate_cart: Option<Uuid>,
 }
 
 fn announcement() -> String {
@@ -1876,6 +2081,7 @@ async fn get_access(
             opens_at_ms: None,
             slate: "announcement".into(),
             slate_note: String::new(),
+            slate_cart: None,
             updated_ms: 0,
             updated_by: String::new(),
         })
@@ -1890,7 +2096,7 @@ async fn get_access(
     operation_id = "show_access_put",
     tag = "keys",
     summary = "Set a show's access rule",
-    description = "A producer or an admin (a staff session; never an API token: which shows are keyed is a person's decision). `rule` is `public` or `key`; `opens_at_ms` makes the show public from then on; `slate` is what the public hears meanwhile. Changing the rule changes who may hear the show at once for new listeners.",
+    description = "A producer or an admin (a staff session; never an API token: which shows are keyed is a person's decision). `rule` is `public` or `key`; `opens_at_ms` makes the show public from then on; `slate` is what the public hears meanwhile, and `slate_cart` (1.5) the cart whose recording it hears for an `announcement` or a `teaser` (a cart of this station with a recording, else 422; `null`: the station's own slate). Changing the rule changes who may hear the show at once for new listeners.",
     params(("show" = String, Path, description = "The show's slug.")),
     request_body = AccessBody,
     responses(
@@ -1930,6 +2136,19 @@ async fn put_access(
         );
     };
     let station = state.station.id;
+    if let Some(cart) = body.slate_cart {
+        match db::cart_has_file(c.pool, station, cart).await {
+            Ok(Some(true)) => {}
+            Ok(Some(false)) => {
+                return field(
+                    "slate_cart",
+                    "That cart has no recording yet: load one into it first, or choose another.",
+                );
+            }
+            Ok(None) => return field("slate_cart", "No such cart at this station."),
+            Err(e) => return db_problem(e),
+        }
+    }
     let show = match weavesignal_model::shows::get_show(c.pool, station, &slug).await {
         Ok(Some(s)) => s,
         Ok(None) => return problem(StatusCode::NOT_FOUND, "no such show"),
@@ -1970,6 +2189,7 @@ async fn put_access(
         opens_at_ms: body.opens_at_ms,
         slate: body.slate,
         slate_note: note,
+        slate_cart: body.slate_cart,
         updated_ms: 0,
         updated_by: String::new(),
     };
@@ -2003,6 +2223,9 @@ pub(crate) fn first_used_data(k: &Key) -> serde_json::Value {
     revoke,
     replace,
     reveal,
+    make_address,
+    show_address,
+    remove_address,
     read_log,
     devices,
     end_device,

@@ -54,11 +54,11 @@ pub const SCOPES: &[(&str, &str)] = &[
     ),
     (
         "playout:read",
-        "Read playout's status and zone, the logger, and the track library.",
+        "Read playout's status and zone, the logger, the track library, its space and Play between shows.",
     ),
     (
         "library:write",
-        "Add tracks to the library and delete them.",
+        "Add tracks to the library, change their words, category and switch, and delete them.",
     ),
     ("reports:read", "Read the play and audience reports."),
     (
@@ -139,6 +139,11 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("GET", "/api/v1/library/tracks", "playout:read"),
     ("PUT", "/api/v1/library/tracks", "library:write"),
     ("DELETE", "/api/v1/library/tracks/{id}", "library:write"),
+    // The Library tab (1.5): changing a track is the library's; listening is a person's
+    // (`NEVER`); Play between shows is read with the library and changed by an admin only.
+    ("PATCH", "/api/v1/library/tracks/{id}", "library:write"),
+    ("GET", "/api/v1/library/space", "playout:read"),
+    ("GET", "/api/v1/library/between-shows", "playout:read"),
     // The rehearsal studio's bookings (1.3.0): reading them is the schedule's; booking is a
     // person's (`NEVER` and `NEVER_METHOD`).
     ("GET", "/api/v1/rehearsal/bookings", "schedule:read"),
@@ -236,6 +241,17 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/listener-keys/{id}/revoke", "keys:manage"),
     ("POST", "/api/v1/listener-keys/{id}/replace", "keys:manage"),
     ("POST", "/api/v1/listener-keys/{id}/text", "keys:manage"),
+    ("POST", "/api/v1/listener-keys/{id}/address", "keys:manage"),
+    (
+        "DELETE",
+        "/api/v1/listener-keys/{id}/address",
+        "keys:manage",
+    ),
+    (
+        "POST",
+        "/api/v1/listener-keys/{id}/address/show",
+        "keys:manage",
+    ),
     ("GET", "/api/v1/listener-keys/{id}/log", "keys:manage"),
     ("GET", "/api/v1/listener-keys/{id}/devices", "keys:manage"),
     (
@@ -275,6 +291,14 @@ pub const NEVER: &[&str] = &[
     "/api/v1/pass/events",
     "/api/v1/pass/leave",
     "/api/v1/playout/settings",
+    // Listening to a library track (1.5) is staff's, at the studio.
+    "/api/v1/library/tracks/{id}/audio",
+    "/api/v1/library/tracks/{id}/listen",
+    // Publishing an episode (1.5) is a person's: the show's presenter, a producer or an admin.
+    "/api/v1/shows/{show}/series/{series}/episodes/{episode}/podcast",
+    "/api/v1/shows/{show}/series/{series}/episodes/{episode}/podcast/opus",
+    "/api/v1/shows/{show}/series/{series}/episodes/{episode}/podcast/listen",
+    "/api/v1/shows/{show}/series/{series}/episodes/{episode}/podcast/audio",
     // Ending a show and handing the air to automation are a person's at the studio (ADR-0272),
     // not an integration's: a token can take people off air one at a time (`desk:control`).
     "/api/v1/show/end",
@@ -402,6 +426,8 @@ pub const NEVER: &[&str] = &[
     "/hls/k/{show}/{token}/{*path}",
     "/hls/k/{show}/{token}/{path}",
     "/listen/k/{show}/{token}/{mount}",
+    // A key's personal stream address (1.5): the address is the credential.
+    "/members/{file}",
     // WHIP from a host's OBS (17d): the show key's secret is the bearer, and a token never holds
     // it.
     "/whip/{key}",
@@ -420,6 +446,8 @@ pub const NEVER_METHOD: &[(&str, &str)] = &[
     // shows are keyed is a person's decision; a shop's token makes keys, it does not decide that.
     ("DELETE", "/api/v1/listener-keys/{id}"),
     ("PUT", "/api/v1/shows/{show}/access"),
+    // Play between shows (1.5) changes the default clock and the plan: an admin's.
+    ("PUT", "/api/v1/library/between-shows"),
 ];
 
 /// The scope a route needs, for a method and the route as registered (`MatchedPath`).
@@ -463,6 +491,8 @@ mod tests {
             ("app.rs", include_str!("app.rs")),
             ("playlists.rs", include_str!("playlists.rs")),
             ("onair_api.rs", include_str!("onair_api.rs")),
+            ("library.rs", include_str!("library.rs")),
+            ("podcast.rs", include_str!("podcast.rs")),
             ("shows.rs", include_str!("shows.rs")),
             ("rules.rs", include_str!("rules.rs")),
             ("calendar.rs", include_str!("calendar.rs")),

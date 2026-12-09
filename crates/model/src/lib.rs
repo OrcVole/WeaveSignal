@@ -18,6 +18,7 @@ pub mod phone;
 pub mod planner;
 pub mod playlists;
 pub mod playout;
+pub mod podcast;
 pub mod post;
 pub mod pull;
 pub mod rehearsal;

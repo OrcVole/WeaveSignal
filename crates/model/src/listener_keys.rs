@@ -194,6 +194,9 @@ pub struct Key {
     pub created_ms: i64,
     pub created_by: String,
     pub updated_ms: i64,
+    /// Whether it has a personal stream address (1.5); the address itself is shown only by a
+    /// deliberate call.
+    pub has_address: bool,
 }
 
 /// Why a key does not open a show now. Each has a code, for the player's words, and a sentence

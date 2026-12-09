@@ -4,14 +4,20 @@
 #
 # A busy host stalls playout for a moment (1.4): the desk must stay on the air. A stand-in desk (Matroska
 # Opus over SRT, as the real one sends) is on air through the real playout and listener process, on
-# loopback; playout, then everything, is frozen for 1.5 and 3 s, several times. Fails if playout leaves
-# the desk at any of them. Then the desk is stopped (playout must leave it) and started (it must come back).
+# loopback; playout, then everything, is frozen for 1.5 and 3 s, several times, then for 5 and 10 s
+# (1.5, ADR-0310 point 10: while the desk's link is up, a stall of up to 10 s is silence, not the
+# fallback). Fails if playout leaves the desk at any of them. Then the desk is stopped (playout must
+# leave it) and started (it must come back).
 #   LIQ_IMAGE=... tests/playout/run-stall.sh
+#   STALLS="playout:5 all:10" tests/playout/run-stall.sh     # only these freezes
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
+# shellcheck source=tests/lib/ports.sh
+. "$root/tests/lib/ports.sh"
 LIQ_IMAGE=${LIQ_IMAGE:-localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3}
 PD=${PLAYOUT_DIR:-$root/playout}
-LP=${LISTENERS_PORT:-27612}; FP=$((LP+3)); SP=$((LP+101))
+LP=${LISTENERS_PORT:-$(wsp 27612)}; FP=$((LP+3)); SP=$((LP+101))
+ws_ports_check "$LP" "$((LP+1))" "$FP" "$SP"
 c=${WEAVESIGNAL_TEST_PREFIX:-weavesignal-m1}-stall
 d=$root/tests/playout/stall-run; rm -rf "$d"; mkdir -p "$d/sock" "$d/fallback" "$d/library" "$d/carts"
 ffmpeg -v error -f lavfi -i "sine=frequency=440:duration=60:sample_rate=48000" -ac 2 "$d/fallback/f.flac"
@@ -39,7 +45,7 @@ to_desk='\[programme:3\] Switch to desk_live'
 away='\[programme:3\] Switch to (default_loop|fallback_files|blank|station_silence|autodj)'
 [ "$(count "$to_desk")" -ge 1 ] || { echo "FAIL  the desk never aired"; exit 1; }
 fail=0
-for k in playout:1.5 playout:3 all:1.5 all:3 playout:1.5 all:3 playout:3 all:1.5 playout:1.5 all:3; do
+for k in ${STALLS:-playout:1.5 playout:3 all:1.5 all:3 playout:1.5 all:3 playout:3 all:1.5 playout:1.5 all:3 playout:5 all:5 playout:10 all:10}; do
   who=${k%:*}; s=${k#*:}; set=("$c-playout"); [ "$who" = all ] && set=("$c-desk" "$c-playout" "$c-listeners")
   before=$(count "$away")
   podman pause "${set[@]}" >/dev/null; sleep "$s"; podman unpause "${set[@]}" >/dev/null; sleep 15

@@ -34,6 +34,8 @@ fn main() {
                 nbf: a[5].parse().expect("nbf"),
                 exp: a[6].parse().expect("exp"),
                 device: None,
+                listen_until: None,
+                listen_from: None,
             };
             println!("{}", signer(&a[1]).mint(&c));
         }

@@ -24,6 +24,8 @@ fn track(n: u8, artist: &str) -> Track {
         loudness_lufs: Some(-20.0),
         true_peak_dbtp: Some(-1.5),
         enabled: true,
+        added_ms: None,
+        added_by: None,
     }
 }
 

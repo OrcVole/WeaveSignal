@@ -14,9 +14,13 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 run="$here/run-tls"
+root=$(cd "$here/../.." && pwd)
+# shellcheck source=tests/lib/ports.sh
+. "$root/tests/lib/ports.sh"
 prefix=${WEAVESIGNAL_TEST_PREFIX:-weavesignal-m1}-relaytls
 image=${RELAY_IMAGE:-localhost/weavesignal-relay:m1}
-origin=${TLS_ORIGIN_PORT:-22501} relay=${TLS_RELAY_PORT:-22502} hop=$((relay + 1))
+origin=${TLS_ORIGIN_PORT:-$(wsp 22501)} relay=${TLS_RELAY_PORT:-$(wsp 22502)} hop=$((relay + 1))
+ws_ports_check "$origin" "$relay" "$hop"
 login=listener:s3cret-listener-pw
 rm -rf -- "$run"; mkdir -p "$run"
 srv=''

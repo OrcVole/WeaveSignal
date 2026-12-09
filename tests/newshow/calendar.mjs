@@ -193,7 +193,7 @@ if (run('subscribe')) {
     const SHORT = 'Live | Automation | From the rule | Conflict | Aired';
     const fitNow = () => legend.getAttribute('data-fit');
     /** The legend has the widest form the line has room for: its words, or the form before the one it has would wrap. */
-    const widest = async (form) => (form === 'words' ? (await seen()) === FULL : await legend.evaluate((el) => { const was = el.dataset.fit; const order = ['words', 'short', 'glyphs']; el.dataset.fit = order[order.indexOf(was) - 1]; const p = el.previousElementSibling; let q = p; while (q && !q.offsetWidth) q = q.previousElementSibling; const wraps = el.offsetTop >= q.offsetTop + q.offsetHeight; el.dataset.fit = was; return wraps; }));
+    const widest = async (form) => (form === 'words' ? (await seen()) === FULL : await legend.evaluate((el) => { const was = el.dataset.fit; const order = ['words', 'short', 'glyphs', 'tight']; const tight = el.parentElement.hasAttribute('data-tight'); el.dataset.fit = order[order.indexOf(was) - 1]; el.parentElement.removeAttribute('data-tight'); const p = el.previousElementSibling; let q = p; while (q && !q.offsetWidth) q = q.previousElementSibling; const wraps = el.offsetTop >= q.offsetTop + q.offsetHeight; el.dataset.fit = was; el.parentElement.toggleAttribute('data-tight', tight); return wraps; }));
     const pinned = SIZE.width === 1440 && SIZE.text === 1;
     const form0 = await fitNow();
     check('in this week the legend has the widest form the line has room for', await widest(form0), form0);
@@ -243,6 +243,36 @@ if (run('subscribe')) {
       await page.setViewportSize({ width: SIZE.width, height: SIZE.height });
       await sleep(600);
       check('given the room back, the legend has its shorter words again', (await fitNow()) === 'short', await fitNow());
+    }
+    if (SIZE.width === 1440 && SIZE.text === 1) {
+      // A station whose time zone nobody has chosen (1.5): Choose the time zone… stands in the toolbar too, and in the
+      // week across two months even the glyphs had no room (the studio screens' run, 30 November – 6 December: the
+      // legend on a line of its own). The toolbar's two longest buttons give way last, and the line holds.
+      const st2 = kettle({ role: 'admin', zoneSet: false, keyed: true });
+      const { ctx: c2, page: p2 } = await open(st2);
+      for (let i = 0; i < 6; i++) await p2.keyboard.press('ArrowLeft');
+      await sleep(900);
+      const bar2 = toolbar(p2);
+      const zoneBtn = bar2.getByRole('button', { name: 'Choose the time zone…' });
+      const keyBtn = bar2.getByRole('button', { name: 'New keyed show' });
+      const lines2 = await bar2.locator(':scope > *').evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().width > 0).map((e) => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2)));
+      const form2 = await bar2.locator('.legend').getAttribute('data-fit');
+      check('with the time zone not chosen, the week across two months keeps the toolbar on one line', (await rangeText(p2)) === '28 September – 4 October 2026' && (await zoneBtn.isVisible()) && (await keyBtn.isVisible()) && Math.max(...lines2) - Math.min(...lines2) < 12, `${await rangeText(p2)}, the legend as ${form2}: ${lines2.join(' ')}`);
+      check('and the zone button keeps its words for a screen reader and its tooltip', (await zoneBtn.getAttribute('title')) === "Nobody has chosen the station's time zone yet" && (await zoneBtn.evaluate((b) => b.querySelector('.tl-full')?.textContent ?? null)) === 'Choose the time zone…', form2);
+      await shot(p2, '01d-toolbar-zone-not-chosen');
+      // There the two buttons give way: Time zone…, and the key alone for New keyed show; each keeps its words as its name.
+      const lines1 = async () => { const l = await bar2.locator(':scope > *').evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().width > 0).map((e) => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2))); return Math.max(...l) - Math.min(...l) < 12; };
+      /** Only the tight form fits: the glyphs with the buttons' full words would take the legend off the line. */
+      const glyphsWrap = () => bar2.locator('.legend').evaluate((el) => { const bar = el.parentElement; el.dataset.fit = 'glyphs'; bar.removeAttribute('data-tight'); let q = el.previousElementSibling; while (q && !q.offsetWidth) q = q.previousElementSibling; const wraps = el.offsetTop >= q.offsetTop + q.offsetHeight; el.dataset.fit = 'tight'; bar.setAttribute('data-tight', ''); return wraps; });
+      const seen = (btn) => btn.evaluate((b) => [...b.childNodes].filter((x) => x.nodeType === 3 || (x.nodeName === 'SPAN' && getComputedStyle(x).display !== 'none' && x.getBoundingClientRect().width > 2)).map((x) => x.textContent).join('').trim());
+      check('there the legend is its glyphs and the two buttons are short: Time zone…, and the key alone', form2 === 'tight' && (await seen(zoneBtn)) === 'Time zone…' && (await seen(keyBtn)) === '' && (await glyphsWrap()), `${form2}, "${await seen(zoneBtn)}", "${await seen(keyBtn)}"`);
+      await shot(p2, '01e-toolbar-tight');
+      // Given the room, the buttons have their words again.
+      await p2.setViewportSize({ width: 1760, height: SIZE.height });
+      await sleep(600);
+      const form3 = await bar2.locator('.legend').getAttribute('data-fit');
+      check('given the room, the buttons have their words again, on the one line', form3 !== 'tight' && (await seen(zoneBtn)) === 'Choose the time zone…' && (await seen(keyBtn)) === 'New keyed show' && (await lines1()), `${form3}, "${await seen(zoneBtn)}", "${await seen(keyBtn)}"`);
+      await c2.close();
     }
     await page.keyboard.press('t');
     await sleep(900);

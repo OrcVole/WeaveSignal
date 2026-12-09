@@ -276,6 +276,8 @@ fn monitor(room: &Room, in_room: &str, producer: &str) -> (gst::Pipeline, Arc<Mu
         .build()
         .unwrap();
     let token = room.keys.monitor(in_room, "ear-canary", "", 600).unwrap();
+    // No STUN server, as the desk has none (ADR-0290); GStreamer's default is Google's.
+    src.set_property_from_value("stun-server", &None::<String>.to_value());
     let sig = src.property::<glib::Object>("signaller");
     sig.set_property("ws-url", &room.url);
     sig.set_property("auth-token", &token);

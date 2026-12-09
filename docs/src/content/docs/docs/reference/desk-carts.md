@@ -100,7 +100,7 @@ The station's route takes what its `PUT` and `DELETE` take (any staff session, t
 `GET /api/v1/carts` carries the limits beside `loudness_lufs` (from 1.2.1): `max_upload_mb`, the largest file a slot takes (`carts.max_upload_mb`, 64), and `max_seconds`, the longest cart (`carts.max_seconds`, 600).
 The studio app prints them in its cart dialog and refuses a larger file before sending it.
 A body over the limit is 413 without a sentence; a sound too long, silent or not a sound is 422 with the media worker's sentence, *the file was refused: …*; a ramp (`ramp_ms` in the query) longer than the sound is 422, and nothing is written.
-On Cloudron the proxy in front of the control plane passes bodies up to 200 MB, above the default 64.
+The proxies in front of the control plane (Caddy on Compose and the Quadlets, nginx on Cloudron) pass bodies up to 700 MB (200 MB before 1.5), for library tracks and episode files; a cart is still held to its own 64.
 
 ### Loading the default pack again
 

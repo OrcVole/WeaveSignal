@@ -84,7 +84,7 @@ for spec in "eilidh:presenter:440" "morag:guest:1000" "fraser:guest:2500"; do
   t=$(tok "$id" "$role")
   if [[ $CAMERAS == 1 ]]; then
     podman run -d --rm --name "$L-$id" --network container:$P "$DESK_IMAGE" \
-      gst-launch-1.0 -q livekitwebrtcsink name=s video-caps=video/x-vp8 signaller::ws-url=ws://127.0.0.1:8002 \
+      gst-launch-1.0 -q livekitwebrtcsink name=s stun-server=NULL video-caps=video/x-vp8 signaller::ws-url=ws://127.0.0.1:8002 \
         signaller::auth-token="$t" signaller::room-name=studio \
         audiotestsrc is-live=true wave=sine freq="$f" volume=0.3 samplesperbuffer=480 \
         ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! queue ! s. \
@@ -92,7 +92,7 @@ for spec in "eilidh:presenter:440" "morag:guest:1000" "fraser:guest:2500"; do
   else
     podman run -d --rm --name "$L-$id" --network container:$P "$DESK_IMAGE" \
       gst-launch-1.0 -q audiotestsrc is-live=true wave=sine freq="$f" volume=0.3 ! audioconvert ! audioresample \
-      ! livekitwebrtcsink signaller::ws-url=ws://127.0.0.1:8002 signaller::auth-token="$t" \
+      ! livekitwebrtcsink stun-server=NULL signaller::ws-url=ws://127.0.0.1:8002 signaller::auth-token="$t" \
         signaller::room-name=studio >/dev/null
   fi
 done
@@ -125,7 +125,7 @@ sig = b64(hmac.new(secret.encode(), head + b"." + body, hashlib.sha256).digest()
 print((head + b"." + body + b"." + sig).decode())' "$lk" "$ls_")
       podman run -d --rm --name "$L-rehearse-$n" --network container:$P "$DESK_IMAGE" \
         gst-launch-1.0 -q audiotestsrc is-live=true wave=sine freq=$((1700 + 33 * n)) volume=0.3 ! audioconvert ! audioresample \
-        ! livekitwebrtcsink signaller::ws-url=ws://127.0.0.1:8002 signaller::auth-token="$t" \
+        ! livekitwebrtcsink stun-server=NULL signaller::ws-url=ws://127.0.0.1:8002 signaller::auth-token="$t" \
           signaller::room-name=studio-rehearsal >/dev/null
     done
     rehearsing=$REHEARSAL_LOAD

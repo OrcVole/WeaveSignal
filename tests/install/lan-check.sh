@@ -22,11 +22,14 @@
 # WEAVESIGNAL_TEST_PREFIX. `just lan-check`.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
+# shellcheck source=tests/lib/ports.sh
+. "$root/tests/lib/ports.sh"
 export WEAVESIGNAL_CDI_DIRS="$root/tests/install/run/no-cdi"
 script="$root/deploy/compose/weavesignal.sh"
 run="$root/tests/install/run/lan"
 prefix=${WEAVESIGNAL_TEST_PREFIX:-weavesignal-m1}-lan
-base=${WEAVESIGNAL_LAN_TEST_PORT:-29960}
+base=${WEAVESIGNAL_LAN_TEST_PORT:-$(wsp 29960)}
+ws_ports_check "$base" "$((base + 19))"
 caddy_image=$(sed -n 's|^    image: \(docker.io/library/caddy:.*\)$|\1|p' "$root/deploy/compose/lan.yaml")
 rm -rf -- "$run"; mkdir -p "$run/bin" "$run/net"
 

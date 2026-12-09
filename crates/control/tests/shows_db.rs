@@ -3107,6 +3107,7 @@ async fn a_keyed_shows_episode_files_are_held_back_while_it_is_keyed() {
                 opens_at_ms,
                 slate: "fallback".into(),
                 slate_note: String::new(),
+                slate_cart: None,
                 updated_ms: 0,
                 updated_by: "shows-db-test".into(),
             },

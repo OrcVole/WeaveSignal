@@ -132,8 +132,9 @@ const tipBox = (page, id) => page.locator(`#${id} > span`).boundingBox();
 const inside = (b, vp) => !!b && b.x >= 0 && b.y >= 0 && b.x + b.width <= vp.width + 0.5 && b.y + b.height <= vp.height + 0.5;
 
 /** The frame as 1.3.2 drew it at this size: a narrow frame's own spacing (1.3.3: closer controls,
- *  and a place kept for the version) undone, measured, and put back. */
-const NARROW_UNDONE = '.frame { column-gap: var(--s-3) !important; } .frame .tab { gap: var(--s-2) !important; } .frame .seg button { padding: 0 var(--s-3) !important; } .frame .spacer { min-width: 0 !important; }';
+ *  and a place kept for the version; 1.5: a presenter's closer tabs and narrower edge at 1,400 px and
+ *  under, for the Library tab) undone, measured, and put back. */
+const NARROW_UNDONE = '.frame { column-gap: var(--s-3) !important; } .frame .tab { gap: var(--s-2) !important; } .frame .seg button { padding: 0 var(--s-3) !important; } .frame .spacer { min-width: 0 !important; } @container (max-width: 1400px) { .frame { padding-left: var(--s-3) !important; padding-right: var(--s-3) !important; } .frame .tabs { gap: var(--s-1) !important; } .frame .tab { padding: 0 var(--s-2) !important; } .frame .settings-tab { margin-left: var(--s-2) !important; } }';
 async function asBefore(page) {
   await page.addStyleTag({ content: NARROW_UNDONE }).then((h) => h.evaluate((el) => el.setAttribute('data-before', '1')));
   const was = { boxes: await frameBoxes(page), height: await frameHeight(page), shown: await page.locator('[data-testid="app-version"]').isVisible() };
@@ -334,9 +335,14 @@ for (const size of SIZES) {
         check(`${who} draws the version: the tick, the v and the number, whole (${Math.round(room)} px of spare room)`, (said === `v${APP}` || said === `WeaveSignal v${APP}`) && drawn.tick && drawn.v && drawn.order && drawn.whole, `${said} ${JSON.stringify(drawn)}`);
         check(`${who} takes no more rows than it did, and no control has moved to a later row`, now.height <= was.height && rowsOf(now.boxes).every((r, i) => r <= rowsOf(was.boxes)[i]), `${now.height} px against ${was.height} px; ${JSON.stringify(rowsOf(now.boxes))} against ${JSON.stringify(rowsOf(was.boxes))}`);
         check(`${who} keeps every control inside the window, none over another`, now.boxes.every((b) => b[1] >= 0 && b[1] + b[3] <= W + 0.5) && now.boxes.every((b, i) => now.boxes.every((c, j) => i === j || Math.round(b[2] / 20) !== Math.round(c[2] / 20) || b[1] + b[3] <= c[1] + 0.5 || c[1] + c[3] <= b[1] + 0.5)), JSON.stringify(now.boxes));
-        if (role === 'presenter' || (role === 'screener' && step === 'full')) {
-          // These are the frames that had one row and no version.
+        if (role === 'screener' && step === 'full') {
+          // The frame that had one row and no version, and has the tabs it had then.
           check(`${who} is one row, as it was, and 1.3.2 drew no version there`, now.height <= 44 * Z && was.height <= 44 * Z && !was.shown, `${now.height} px, ${was.height} px before, version ${was.shown ? 'drawn' : 'not drawn'} before`);
+        }
+        if (role === 'presenter') {
+          // A presenter's frame has a tab more since 1.5 (Library), so the frame as 1.3.2 drew
+          // it cannot be drawn again here: it is held to the one row it had, with that tab in it.
+          check(`${who} is one row, as it was before the Library tab, with that tab in it`, now.height <= 44 * Z && (await page.locator('.frame nav.tabs .tab', { hasText: 'Library' }).count()) === 1, `${now.height} px`);
         }
         const [vb, nav, acc] = [await ver.boundingBox(), await page.locator('.frame nav.tabs').boundingBox(), await page.locator('[data-panel="studio.account"]').first().boundingBox()];
         check(`${who}: it sits between the tabs and who is signed in, touching neither`, !!vb && !!nav && !!acc && vb.x >= nav.x + nav.width + 8 && vb.x + vb.width <= acc.x - 8, JSON.stringify({ vb, nav, acc }));

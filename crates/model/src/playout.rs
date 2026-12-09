@@ -239,10 +239,18 @@ pub struct Track {
     pub loudness_lufs: Option<f32>,
     pub true_peak_dbtp: Option<f32>,
     pub enabled: bool,
+    /// When it was added, in Unix milliseconds (1.5; read from the library, ignored on a write).
+    #[serde(default)]
+    pub added_ms: Option<i64>,
+    /// Who added it: a member of staff's name, `station key`, or an API token's name (1.5;
+    /// tracks added before 1.5 have none).
+    #[serde(default)]
+    pub added_by: Option<String>,
 }
 
 const TRACK_COLUMNS: &str = "id, title, artist, album, label, isrc, category, file, duration_ms, \
-     gain_db, loudness_lufs, true_peak_dbtp, enabled";
+     gain_db, loudness_lufs, true_peak_dbtp, enabled, \
+     (extract(epoch FROM created_at) * 1000)::bigint, added_by";
 
 fn track_of(r: &sqlx::postgres::PgRow) -> Track {
     Track {
@@ -259,14 +267,16 @@ fn track_of(r: &sqlx::postgres::PgRow) -> Track {
         loudness_lufs: r.get(10),
         true_peak_dbtp: r.get(11),
         enabled: r.get(12),
+        added_ms: r.get(13),
+        added_by: r.get(14),
     }
 }
 
 pub async fn put_track(pool: &PgPool, station: StationId, t: &Track) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO track (id, station_id, title, artist, album, label, isrc, category, file,
-            duration_ms, gain_db, loudness_lufs, true_peak_dbtp, enabled)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+            duration_ms, gain_db, loudness_lufs, true_peak_dbtp, enabled, added_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
          ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, artist = EXCLUDED.artist,
             album = EXCLUDED.album, label = EXCLUDED.label, isrc = EXCLUDED.isrc,
             category = EXCLUDED.category, enabled = EXCLUDED.enabled
@@ -286,6 +296,7 @@ pub async fn put_track(pool: &PgPool, station: StationId, t: &Track) -> Result<(
     .bind(t.loudness_lufs)
     .bind(t.true_peak_dbtp)
     .bind(t.enabled)
+    .bind(&t.added_by)
     .execute(pool)
     .await?;
     Ok(())
@@ -328,6 +339,105 @@ pub async fn delete_track(
         .fetch_optional(pool)
         .await?;
     Ok(row.map(|r| r.get(0)))
+}
+
+/// A track's words and whether automation may play it, as a person changes them (1.5).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackWords {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub label: String,
+    pub isrc: Option<String>,
+    pub category: String,
+    pub enabled: bool,
+}
+
+/// Change a track's words and its switch; the file, length and loudness stay. `None` when the
+/// station has no such track.
+pub async fn set_track_words(
+    pool: &PgPool,
+    station: StationId,
+    id: Uuid,
+    w: &TrackWords,
+) -> Result<Option<Track>, sqlx::Error> {
+    let row = sqlx::query(AssertSqlSafe(format!(
+        "UPDATE track SET title = $3, artist = $4, album = $5, label = $6, isrc = $7,
+            category = $8, enabled = $9
+         WHERE station_id = $1 AND id = $2 RETURNING {TRACK_COLUMNS}"
+    )))
+    .bind(station.as_uuid())
+    .bind(id)
+    .bind(&w.title)
+    .bind(&w.artist)
+    .bind(&w.album)
+    .bind(&w.label)
+    .bind(&w.isrc)
+    .bind(&w.category)
+    .bind(w.enabled)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.as_ref().map(track_of))
+}
+
+/// How many items still to play in the planned log in the next 24 hours name each track (1.5:
+/// the Library says it before a delete).
+pub async fn planned_uses(
+    pool: &PgPool,
+    station: StationId,
+) -> Result<std::collections::HashMap<Uuid, u32>, sqlx::Error> {
+    let rows: Vec<(Uuid, i64)> = sqlx::query_as(
+        "SELECT track_id, count(*) FROM schedule_item
+         WHERE station_id = $1 AND track_id IS NOT NULL AND status IN ('planned', 'queued')
+           AND planned_at + make_interval(secs => duration_ms / 1000.0) >= now()
+           AND planned_at < now() + interval '24 hours'
+         GROUP BY track_id",
+    )
+    .bind(station.as_uuid())
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, n)| (id, u32::try_from(n).unwrap_or(u32::MAX)))
+        .collect())
+}
+
+/// The clock Play between shows wrote (1.5), if it still exists.
+pub async fn between_shows_clock(
+    pool: &PgPool,
+    station: StationId,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    let row: Option<(Option<Uuid>,)> =
+        sqlx::query_as("SELECT between_shows_clock FROM playout_settings WHERE station_id = $1")
+            .bind(station.as_uuid())
+            .fetch_optional(pool)
+            .await?;
+    Ok(row.and_then(|r| r.0))
+}
+
+/// Record Play between shows' clock and make it the default clock, or (`None`) forget it and
+/// clear the default when it was that clock. One statement, so the two never disagree.
+pub async fn set_between_shows(
+    pool: &PgPool,
+    station: StationId,
+    clock: Option<Uuid>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO playout_settings (station_id, between_shows_clock, default_clock)
+         VALUES ($1, $2, $2)
+         ON CONFLICT (station_id) DO UPDATE SET
+            default_clock = CASE
+                WHEN $2::uuid IS NOT NULL THEN $2
+                WHEN playout_settings.default_clock = playout_settings.between_shows_clock THEN NULL
+                ELSE playout_settings.default_clock END,
+            between_shows_clock = $2,
+            updated_at = now()",
+    )
+    .bind(station.as_uuid())
+    .bind(clock)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// A clock, its slots as the JSON the scheduler reads.

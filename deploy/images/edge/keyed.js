@@ -13,6 +13,14 @@
 // `cut` is the body filter of keyed listener streams: a stream outlives the token it began with,
 // so it is ended when the token expires or its key is revoked (the player renews and reconnects).
 //
+// A stream (/listen/k/) is also refused, and ended, at the token's `l` when it has one (1.5): the
+// moment the station stops serving that show's keyed listeners. A relay beside the edge carries
+// whatever keyed show is on now under one mount, and the station lets the next show reach the
+// relay only some seconds after that moment (twice the skew), so a token for one show, which
+// lasts longer for the show's HLS, never opens the next show's sound here. And it is refused before
+// the token's `f` when it has one: the moment the show before it has left the relay, so a holder
+// of the next show never hears the end of the one before.
+//
 // `refresh` (js_periodic) keeps the revoked keys' list ($keyed_revoked_url, JSON
 // {"revoked": ["<key id>", ...]}) in a shared dictionary, so a revoke reaches the edge within one
 // interval whatever the tokens' lives.
@@ -68,6 +76,8 @@ async function verify(r, p) {
   var skew = Number(r.variables.keyed_skew || 5);
   if (now + skew < c.nbf) return 'not-yet';
   if (now - skew >= c.exp) return 'expired';
+  if (p.kind === 'listen' && typeof c.l === 'number' && now - skew >= c.l) return 'listen-ended';
+  if (p.kind === 'listen' && typeof c.f === 'number' && now + skew < c.f) return 'listen-not-yet';
   if (c.s !== p.show) return 'wrong-show';
   if (!(c.m === 'av' || c.m === p.media)) return 'wrong-media';
   if (revoked(c.k)) return 'revoked';
@@ -101,7 +111,8 @@ function cut(r, data, flags) {
     // The request line, not r.uri: the location rewrites the path to the mount's before this.
     var p = parse((r.variables.request_uri || '').split('?')[0]);
     var c = p && claimsOf(p.token);
-    r.keyedEnd = c ? c.exp + Number(r.variables.keyed_skew || 5) : 0;
+    var end = c ? (typeof c.l === 'number' && c.l < c.exp ? c.l : c.exp) : 0;
+    r.keyedEnd = c ? end + Number(r.variables.keyed_skew || 5) : 0;
     r.keyedKey = c ? c.k : '';
     r.keyedDone = false;
   }

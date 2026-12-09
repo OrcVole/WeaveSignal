@@ -327,6 +327,18 @@ async fn grant(
         return Err(refusal_response(Refusal::NotScheduled, json!({})));
     }
     let (nbf, exp) = (nbf_ms.div_euclid(1000), exp_ms.div_euclid(1000));
+    // The window's keyed stream ends when the station stops serving its listeners: the window's
+    // own end (`exp` before the HLS lag) and the time they take to hear it to its end (1.5; an
+    // edge passes the token to a relay's keyed mount only until then).
+    let window_end_ms = window.map_or(exp_ms, |(_, (_, e))| e) - rt.live.margins().hls_lag_ms;
+    let listen_until = (window_end_ms + crate::keyed::DROP_AFTER_MS + crate::keyed::DOWN_MS)
+        .min(exp_ms)
+        .div_euclid(1000);
+    // And it begins once the keyed show before it has left a relay's keyed mount (1.5): an
+    // edge passes the token to the relay only from then, rounded up to the second.
+    let guard_ms = (2 * rt.config.clock_skew_s as i64 + 1) * 1000;
+    let from_ms = window.map_or(nbf_ms, |(s, (n, _))| rt.live.listen_from(s, n, guard_ms));
+    let listen_from = (from_ms > nbf_ms).then(|| (from_ms + 999).div_euclid(1000));
     let claims = Claims {
         key: g.key.id.to_string(),
         show: show.to_string(),
@@ -334,6 +346,8 @@ async fn grant(
         nbf,
         exp,
         device: Some(g.device.to_string()),
+        listen_until: Some(listen_until),
+        listen_from,
     };
     let token = rt.signer(api_key).mint(&claims);
     let mut ids = g.key.shows.clone();
@@ -413,7 +427,7 @@ fn keyed_hls_url(hls_base: &str, show: Uuid, token: &str, media: Media) -> Strin
     format!("{hls_base}/k/{show}/{token}/{playlist}")
 }
 
-fn timing(state: &AppState) -> Timing {
+pub(crate) fn timing(state: &AppState) -> Timing {
     let c = &state.staff.api.access.config;
     Timing {
         hold_ms: c.device_hold_s as i64 * 1000,
@@ -554,6 +568,7 @@ async fn redeem(
             now_ms: now as i64,
             renew: false,
             timing: timing(&state),
+            fixed_device: false,
         },
     )
     .await;
@@ -691,6 +706,7 @@ async fn renew(
             now_ms: now as i64,
             renew: true,
             timing: timing(&state),
+            fixed_device: false,
         },
     )
     .await;

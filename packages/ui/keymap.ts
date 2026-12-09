@@ -17,10 +17,11 @@
 // Keys are read by their physical position (`KeyboardEvent.code`), as the keymap's rows are
 // the keyboard's rows: `1`–`6` over `Q`–`Y` over `A`–`H` over `Z`–`N`.
 
-export type Tab = 'desk' | 'screener' | 'carts' | 'chat' | 'schedule' | 'keys';
-/** In the order of their keys, `⌃1` to `⌃6`. `keys` is the Keys tab (keyed shows, 1.3.2):
- *  listener keys, a producer's and an admin's. */
-export const TABS: readonly Tab[] = ['desk', 'screener', 'carts', 'chat', 'schedule', 'keys'];
+export type Tab = 'desk' | 'screener' | 'carts' | 'chat' | 'schedule' | 'keys' | 'library';
+/** In the order of their keys, `⌃1` to `⌃7`. `keys` is the Keys tab (keyed shows, 1.3.2):
+ *  listener keys, a producer's and an admin's. `library` is the Library tab (1.5): the
+ *  station's music, for everyone but a screener. */
+export const TABS: readonly Tab[] = ['desk', 'screener', 'carts', 'chat', 'schedule', 'keys', 'library'];
 
 /** The two-press actions (rule 4). `end-pass` is armed by its button on a desk tile only: it
  *  has no key, because a key is a change to the keymap and so a new ADR (keymap.md), and the
@@ -130,6 +131,10 @@ export type Action =
   | { type: 'view'; view: 'week' | 'day' | 'rota' }
   // keys tab (1.3.2): `N` opens Make a key…, `/` puts the focus in the search field
   | { type: 'keys'; what: 'make' | 'search' }
+  // library tab (1.5): `N` opens the file chooser (Add tracks…), `/` puts the focus in the
+  // search field; with the focus on the list `↑` `↓` move a row and `⏎` opens its page; `Space`
+  // listens or pauses, from the list or the track's page. Nothing that deletes or stops has a key.
+  | { type: 'library'; what: 'add' | 'search' | 'up' | 'down' | 'open' | 'listen' }
   // the statement of reasons dialog
   | { type: 'sor-then'; then: SorThen }
   | { type: 'sor-reason'; reason: SorReason }
@@ -276,7 +281,7 @@ export class KeyEngine {
   private resolve(k: KeyInput, ctx: KeyContext, now: number, mod: boolean): Outcome {
     // ---- the global layer: single modifier chords fire everywhere, even in a text field ----
     if (mod && !k.alt) {
-      const digit = /^Digit([1-6])$/.exec(k.code);
+      const digit = /^Digit([1-7])$/.exec(k.code);
       if (digit && !k.shift) return handled({ type: 'tab', tab: TABS[Number(digit[1]) - 1] });
       // ⌃R twice restarts playout, like Del Del dumps: a two-press chord, never from a text
       // field (rule 3). ⌃⇧R (restart the listener process) and ⌃⇧B (a backup stream) are not keys
@@ -333,7 +338,35 @@ export class KeyEngine {
     if (ctx.tab === 'carts') return this.carts(k, now);
     if (ctx.tab === 'schedule') return this.schedule(k);
     if (ctx.tab === 'keys') return this.keysTab(k);
+    if (ctx.tab === 'library') return this.libraryTab(k);
     return NONE;
+  }
+
+  /** The Library tab (1.5; 1-5-library-publishing.md section 8): `N` is Add tracks…, `/` the
+   *  search field, `↑` `↓` a row, `⏎` the row's page, `Space` Listen or Pause. The library is
+   *  never the air, so no key is two-press; and nothing that deletes or stops has a key: Delete
+   *  track…, Stop and Stop all… are buttons. `Del` stays the first half of the global dump. The
+   *  caller decides where the focus must be for the arrows, `⏎` and `Space` (on a button, a tick
+   *  box or a slider they are that control's own). */
+  private libraryTab(k: KeyInput): Outcome {
+    if (k.shift) return NONE;
+    switch (k.code) {
+      case 'KeyN':
+        return handled({ type: 'library', what: 'add' });
+      case 'Slash':
+        return handled({ type: 'library', what: 'search' });
+      case 'ArrowUp':
+        return handled({ type: 'library', what: 'up' });
+      case 'ArrowDown':
+        return handled({ type: 'library', what: 'down' });
+      case 'Enter':
+      case 'NumpadEnter':
+        return handled({ type: 'library', what: 'open' });
+      case 'Space':
+        return handled({ type: 'library', what: 'listen' });
+      default:
+        return NONE;
+    }
   }
 
   /** The Keys tab (keyed shows, 1.3.2): `N` opens Make a key…, `/` puts the focus in the search

@@ -78,6 +78,19 @@ pub struct Claims {
     /// finds its place on the key. Not checked by edges; left out of tokens that have none.
     #[serde(rename = "d", default, skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
+    /// Until when (Unix seconds) the token opens the show's keyed **stream** (1.5), when that is
+    /// sooner than `exp`: the moment the station stops serving that window's keyed listeners.
+    /// `exp` is later by the HLS lag, for the show's HLS. An edge refuses `/listen/k/` from then
+    /// and ends its stream, because a relay beside it carries the next keyed show under the
+    /// same mount once the station lets it. Left out of tokens that have none (older ones).
+    #[serde(rename = "l", default, skip_serializing_if = "Option::is_none")]
+    pub listen_until: Option<i64>,
+    /// From when (Unix seconds) the token opens the show's keyed **stream** (1.5), when that is
+    /// later than `nbf`: the moment a relay may carry this show's sound, after the keyed show
+    /// before it has left the relay's one keyed mount. An edge refuses `/listen/k/` before then,
+    /// so a holder never hears the end of the show before. Left out when it is `nbf`.
+    #[serde(rename = "f", default, skip_serializing_if = "Option::is_none")]
+    pub listen_from: Option<i64>,
 }
 
 /// Why a token was refused. The order of checks is the order here: a bad signature is never
@@ -378,6 +391,8 @@ mod tests {
             nbf: NOW - 10,
             exp: NOW + 120,
             device: None,
+            listen_until: None,
+            listen_from: None,
         }
     }
     fn signer() -> Signer {
@@ -559,6 +574,8 @@ mod tests {
     fn the_device_rides_along_and_a_renewal_reads_without_a_show() {
         let c = Claims {
             device: Some("d-1".into()),
+            listen_until: None,
+            listen_from: None,
             ..claims()
         };
         let t = signer().mint(&c);

@@ -32,7 +32,7 @@ Not drawn on the tab: the app’s top bar, `studio.frame`, is above every tab.
 | **New keyed show** | from 1.3.2, for an admin or a producer on a station with keyed shows: New show with **Keyed show** ticked ([Keep a show for people with a key](/docs/how-to/keep-a-show-for-people-with-a-key/)). In a 1,440 px window the legend gives it the room and is drawn as its glyphs alone, each with its words in a tooltip |
 | **Import a calendar…** | for an admin or a producer: reads an `.ics` file into new shows (`calendar.import`) |
 | **Subscribe…** | the link to the schedule's calendar file (`calendar.subscribe`) |
-| the legend | Live, automation, a date from the show's rule, conflict (its tooltip says how a clash is drawn), aired. It gives way before the toolbar would take a second line: its words in full (*Automation fills the gaps*, *A date from the show's rule*, *Aired, frozen*), then shorter words (*Automation*, *From the rule*, *Aired*) with the full ones as each item's tooltip, then the glyphs alone. In a 1,440 px window at the usual text size it has had the shorter words since **Rota** joined the views in 1.2; the words in full return from about 1,480 px |
+| the legend | Live, automation, a date from the show's rule, conflict (its tooltip says how a clash is drawn), aired. It gives way before the toolbar would take a second line: its words in full (*Automation fills the gaps*, *A date from the show's rule*, *Aired, frozen*), then shorter words (*Automation*, *From the rule*, *Aired*) with the full ones as each item's tooltip, then the glyphs alone, and last (from 1.5) the glyphs with the toolbar's two longest buttons shortened: **Choose the time zone…** says **Time zone…** and **New keyed show** is its key alone, each keeping its words as its tooltip and for a screen reader (a station whose zone nobody has chosen, with keyed shows, in a week across two months). In a 1,440 px window at the usual text size it has had the shorter words since **Rota** joined the views in 1.2; the words in full return from about 1,480 px |
 
 **Import a calendar…** and **Subscribe…** are two buttons where the window has room for their words beside the legend (a toolbar 118 rem wide or more: a 1920 by 1080 window at the usual text size).
 In a narrower window they are the two entries of one menu, on the narrow **⋮** button that stands against **New show**, so the toolbar stays on one line at 1440 by 900.
@@ -257,6 +257,37 @@ Fields: title, number (from the rule, the last plus one), date and time (**Move�
 The foot: **Save episode** (only what changed; never the date and time, which **Move…** has saved already) and **Discard changes**, **Create next episode** (its number and time from the rule, across the clock change) and **Draft the season** (every planned episode not yet drafted).
 **On air now** freezes the episode as broadcast and draws its cards once more. Nothing freezes an episode by itself yet: the desk going on air does not, so someone presses it when the show goes out.
 
+## `calendar.episode-publish`
+
+From 1.5, at the foot of an aired episode: **Podcast**, with the episode's state and what can be done about it ([Publish a podcast episode](/docs/how-to/publish-a-podcast-episode/)).
+The show's own presenter, a producer and an admin publish; another show's presenter reads the state and may listen; the website's sandbox does not draw the panel.
+
+| State | The panel says | Buttons |
+|---|---|---|
+| **Not published** | that the episode is in no feed yet | **Publish as a podcast episode…** |
+| a file on its way | **Sending** with how far, or **Checking**, and *Not public yet* | **Stop** |
+| **Published** | the file (MP3 or M4A, its length and size, with an Opus copy or not), who published it and when; with a caller, the date the station takes it down | **Listen**, **Replace…**, **Unpublish…** |
+| **Comes down** and a date | as Published, within 30 days of coming down | the same |
+| **Taken down** | that the station took it down when the time callers agreed to ended | **Publish as a podcast episode…** |
+| **Held back** | that the show is kept for people with a key, so nothing of it goes in a feed | **Unpublish…** only, where a file was published before |
+| *It cannot be published* | the station's reason: callers were on air, and this station keeps a call only until the show ends | none |
+
+A file that did not arrive is said with its reason, that nothing was published, and **Try again…**.
+The upload goes on while you work on other tabs, and the **Schedule** tab carries the number of files still going.
+A station older than 1.5 is said as that.
+
+### `calendar.episode-publish.file`
+
+The dialog behind **Publish as a podcast episode…** and **Replace…**: which episode, the finished file (**Choose a file…**; in a browser it can be dropped on the dialog), an optional Opus copy, and the question *Is a caller heard in this file?*
+The limits under each chooser are the ones the station states. A file of the wrong kind or over the size is refused in the dialog, before anything is sent.
+Neither answer about a caller is chosen at first. **Yes** says the date the station will take the episode down. Where the station saw a caller on air, the question is not asked and the date is said.
+A show marked as playing commercial music gets a reminder that a podcast can need its own permission; it blocks nothing.
+**Upload and publish** closes the dialog; the panel then shows the file on its way.
+
+### `calendar.episode-publish.unpublish`
+
+*Unpublish this episode?* It leaves the feed and the show's page, and the station deletes the file. Copies people downloaded cannot be called back. **Keep it published** has the focus.
+
 ## `calendar.series-editor`
 
 The series level: the title, the rule (the show's until the series has its own; **Change…** opens the rule dialog, **Reset to show** inherits the show's again), the start date, the planned count, the hosts, the description and the tags, each inherited from the show until set; which episodes have aired, are drafted, or wait; **Save series**, **Discard changes**, **Draft the season** and **Create next episode**.
@@ -306,7 +337,9 @@ An aired episode, frozen: every field as broadcast, with the lock, and the note 
 **Correct the public text…** on the **Corrections** field opens a form with the title, description, hosts, guests and tags as aired and a required **Why**; **Publish correction** sends only what you changed (ADR-0177).
 Under it, the corrections log: when, who, why, and each field as it was and as it became.
 The **Music used** line points at the per-play log for its hours.
-**Open the recording** and **Publish as a podcast episode** are shown but greyed out: both are **[planned](/docs/reference/release-one-status/)**.
+At the foot, from 1.5, the **Podcast** panel publishes the episode as a podcast episode: [`calendar.episode-publish`](#calendarepisode-publish). There is no **Open the recording**: the station keeps no recording of an episode.
+The picture above is from before 1.5 and shows the two grey buttons the panel replaced.
+In a short window the pane scrolls as one, so the panel is always in reach.
 
 ## `calendar.log-editor`
 

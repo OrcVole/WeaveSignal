@@ -33,15 +33,18 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 run="$here/run"
-LISTENERS_PORT=${LISTENERS_PORT:-26812}
-FEED_PORT=${FEED_PORT:-26815}
-SRT_PORT=${SRT_PORT:-26913}
+# shellcheck source=tests/lib/ports.sh
+. "$root/tests/lib/ports.sh"
+LISTENERS_PORT=${LISTENERS_PORT:-$(wsp 26812)}
+FEED_PORT=${FEED_PORT:-$(wsp 26815)}
+SRT_PORT=${SRT_PORT:-$(wsp 26913)}
 LIQ_IMAGE=${LIQ_IMAGE:-localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3}
 NEGATIVE=${NEGATIVE:-0}
 SOURCE_PASSWORD=keyed-test-only
 prefix=${WEAVESIGNAL_TEST_PREFIX:-p132-keyed-spike}-keyed
 base="http://127.0.0.1:$LISTENERS_PORT"
 
+ws_ports_check "$LISTENERS_PORT" "$((LISTENERS_PORT + 1))" "$FEED_PORT" "$SRT_PORT"
 taken() { ss -H -ln "$1" "sport = :$2" | grep -q .; }
 for p in "$LISTENERS_PORT" "$FEED_PORT"; do taken -t "$p" && { echo "port $p/tcp is in use; set another" >&2; exit 1; }; done
 taken -u "$SRT_PORT" && { echo "port $SRT_PORT/udp is in use; set another" >&2; exit 1; }

@@ -43,6 +43,13 @@ fn env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set; run `just test-room`"))
 }
 
+/// No STUN server for a test's own WebRTC element, as the desk has none (ADR-0290): the stack
+/// is on loopback, where its own addresses suffice. GStreamer's default is Google's; when that
+/// name could not be resolved, a publisher never stopped (the room test's hang, 2026-12-06).
+fn no_stun(el: &gst::Element) {
+    el.set_property_from_value("stun-server", &None::<String>.to_value());
+}
+
 struct Room {
     url: String,
     keys: Keys,
@@ -60,6 +67,7 @@ impl Room {
             .keys
             .participant_with(&room, identity, identity, role, 600, false)
             .unwrap();
+        no_stun(el);
         let sig = el.property::<glib::Object>("signaller");
         sig.set_property("ws-url", &self.url);
         sig.set_property("auth-token", &token);
@@ -122,6 +130,7 @@ impl Room {
     }
 
     fn listen(&self, el: &gst::Element, token: &str, producer: &str, room: &str) {
+        no_stun(el);
         let sig = el.property::<glib::Object>("signaller");
         sig.set_property("ws-url", &self.url);
         sig.set_property("auth-token", token);
@@ -292,6 +301,35 @@ fn listener(url: &str) -> (gst::Pipeline, Tap) {
     });
     let tap = Tap::attach(&p, &dec, "listener").unwrap();
     (p, tap)
+}
+
+/// How long a test pipeline may take to stop. Stopping a person takes well under a second; one
+/// that never returns (a publisher whose libnice was still resolving GStreamer's default STUN
+/// server, 2026-12-06) would otherwise hold the stack, and its lock, until the run's own limit.
+const STOP_WITHIN: Duration = Duration::from_secs(15);
+
+/// Set a test pipeline to `Null`, or end the test with a clear message if it does not stop
+/// within [`STOP_WITHIN`]. It ends the process rather than panicking: unwinding would drop the
+/// other pipelines, which can wait on the same stuck element.
+fn stop_within(p: &gst::Pipeline, what: &str) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let el = p.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(el.set_state(gst::State::Null));
+    });
+    match rx.recv_timeout(STOP_WITHIN) {
+        Ok(r) => {
+            r.unwrap_or_else(|e| panic!("{what} would not stop: {e}"));
+        }
+        Err(_) => {
+            eprintln!(
+                "FAIL: {what} did not stop within {} s (set_state(Null) never returned); \
+                 look for libnice warnings above, such as a STUN server that could not be resolved",
+                STOP_WITHIN.as_secs()
+            );
+            std::process::exit(101);
+        }
+    }
 }
 
 fn first_error(p: &gst::Pipeline) -> Option<gst::Message> {
@@ -603,7 +641,7 @@ poll_ms = 300
             );
         }
         if !guest_gone && Instant::now() >= at(GUEST_LEAVES_S) {
-            guest.set_state(gst::State::Null).unwrap();
+            stop_within(&guest, "the dropped guest's publisher");
             people.retain(|p| p != &guest);
             guest_gone = true;
             println!(
@@ -627,7 +665,7 @@ poll_ms = 300
                 t0.elapsed().as_secs_f64(),
                 describe(&msg)
             );
-            p.set_state(gst::State::Null).unwrap();
+            stop_within(p, "the listener");
             lis = None;
             next_try = Instant::now() + Duration::from_secs(3);
         }
@@ -643,11 +681,11 @@ poll_ms = 300
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     watcher.join().unwrap();
     for p in people.iter().chain([&world]) {
-        p.set_state(gst::State::Null).unwrap();
+        stop_within(p, &format!("test pipeline {}", p.name()));
     }
-    desk.pipeline().set_state(gst::State::Null).unwrap();
+    stop_within(desk.pipeline(), "the desk");
     let listener_tap = lis.map(|(p, t)| {
-        p.set_state(gst::State::Null).unwrap();
+        stop_within(&p, "the listener");
         t
     });
 

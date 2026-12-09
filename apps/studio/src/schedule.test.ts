@@ -361,7 +361,10 @@ describe('the editor', () => {
     expect(body).toContain('Sat, 20:00–23:00, Europe/London. A move is saved as you make it.');
     expect(body).toContain('>Move…</button>');
     expect(body).not.toContain('(unsaved)');
-    expect(body).not.toContain('as aired');
+    // The marker of a frozen field, not the caption's words about publishing (1.5).
+    expect(body).not.toContain('as aired</span>');
+    expect(body).toContain('A podcast episode can be published once this episode has aired.');
+    expect(body).not.toContain('data-panel="calendar.episode-publish"');
   });
 
   it('renders the Kind field as a real choice, and the draft keeps it only while it differs', () => {
@@ -413,7 +416,11 @@ describe('the editor', () => {
     // An aired episode is not moved: no Move…, and nothing said of one.
     expect(body).not.toContain('Move…');
     expect(body).not.toContain('A move is saved');
-    expect(body).toContain('Open the recording');
+    // The foot is the Podcast panel (1.5): there are no recordings to open, and the two grey
+    // buttons are gone.
+    expect(body).not.toContain('Open the recording');
+    expect(body).toContain('data-panel="calendar.episode-publish"');
+    expect(body).toContain('A correction edits the episode page and the feed');
   });
 
   it('renders the show editor with the twelve colours, both layouts and when it airs', () => {

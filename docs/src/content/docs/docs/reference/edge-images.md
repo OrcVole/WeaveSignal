@@ -12,8 +12,8 @@ Two images from `deploy/images/edge/`, on Alpine 3.24 (ADR-0051).
 
 | Image | Published | Built locally (`just edge-image`) |
 |---|---|---|
-| `weavesignal-edge` | `forgejo.weavesignal.top/weavesignal/weavesignal-edge:1.4.0` | `localhost/weavesignal-edge:m1` (`WEAVESIGNAL_EDGE_IMAGE` to change) |
-| `weavesignal-relay` | `forgejo.weavesignal.top/weavesignal/weavesignal-relay:1.4.0` | `localhost/weavesignal-relay:m1` (`WEAVESIGNAL_RELAY_IMAGE`) |
+| `weavesignal-edge` | `forgejo.weavesignal.top/weavesignal/weavesignal-edge:1.5.0` | `localhost/weavesignal-edge:m1` (`WEAVESIGNAL_EDGE_IMAGE` to change) |
+| `weavesignal-relay` | `forgejo.weavesignal.top/weavesignal/weavesignal-relay:1.5.0` | `localhost/weavesignal-relay:m1` (`WEAVESIGNAL_RELAY_IMAGE`) |
 
 Each writes its server's configuration from the environment at start and refuses to start on a value it cannot use.
 How to run them is in [Run a self-run edge pool](/docs/how-to/run-edges/).
@@ -73,6 +73,8 @@ Without the hop (`RELAY_ORIGIN_SCHEME=http`) Icecast pulls from the station's pl
 | `RELAY_MAX_LISTENERS` | `5000` | listeners the relay takes |
 | `RELAY_ORIGIN_USER`, `RELAY_ORIGIN_PASSWORD` (or `RELAY_ORIGIN_PASSWORD_FILE`) | none | only for a station whose streams need a listener login: that login (the hop sends it; Icecast sends it itself only with `http`) |
 | `RELAY_ADMIN_PASSWORD` (or `RELAY_ADMIN_PASSWORD_FILE`) | random | Icecast's admin password; unset, a random one, so the admin pages are closed |
+| `RELAY_KEYED_ADDRESS` (or `RELAY_KEYED_ADDRESS_FILE`) | none | from 1.5: a machine key's personal stream address (its 32 hex digits). With it the relay also carries the keyed mounts, pulled from the station's `/members/<address>.opus` (`.mp3`), which play whatever keyed show is on now and are refused the rest of the time. The relay then refuses to start unless `RELAY_BIND` is loopback: the edge beside it checks every listener's token. The address is written only to files of mode 600, and with the hop Icecast never sees it; with `RELAY_ORIGIN_SCHEME=http` it is in Icecast's own configuration and may appear in its log ([Keyed shows](/docs/reference/keyed-shows/#keyed-sound-through-an-edges-relay)) |
+| `RELAY_KEYED_MOUNTS` | `/programme-keyed.opus` | from 1.5, with `RELAY_KEYED_ADDRESS`: the keyed mounts to carry; add `/programme-keyed.mp3` when the station has its MP3 stream on. Each ends in `.opus` or `.mp3`, which picks the address it is pulled from |
 
 ## What neither holds
 

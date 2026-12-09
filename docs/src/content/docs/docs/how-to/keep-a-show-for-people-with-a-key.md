@@ -51,7 +51,10 @@ The rest of the choice is in the show's editor: **Who can listen…** beside the
 
 ![The show editor's Who can listen, under the show's name: the three steps in short, Everyone or People with a key, what the public hears, the announcement's line, when it opens to everyone, and Save who can listen.](../../../../assets/screens/how-to-keys-show.png)
 
-- **The public hears**: what you would like everyone else to hear while the show is on: *an announcement* (with a line of your own), *the fallback music* or *a teaser*. In 1.3.2 and 1.3.3 the station plays the same whichever you choose: its slate file if its playout data names one (`keyed.slate`), else its fallback music, else the loop WeaveSignal ships (a station with nothing in its fallback folder plays the loop). The desk's Playout panel says which it is while the show is on. No package sets `keyed.slate` yet, so to give the public a spoken slate, put it in the fallback folder. Your choice is kept for a later release.
+- **The public hears**: what you would like everyone else to hear while the show is on: *an announcement* (with a line of your own), *the fallback music* or *a teaser*.
+- **Its recording** (from 1.5; for an announcement or a teaser): the show's own slate, a cart from the show's own bank or the station's, played on a loop while the show is on. Record it first as a cart on the Carts tab: for an announcement, say what the show is, when the public programme returns and how to get a key; for a teaser, a short taste of the show. Choose **None** to play the station's own slate. A show that chose *the fallback music* plays the fallback music, never a recording.
+
+  Without a recording of its own the station plays its own slate: its slate file if its playout data names one (`keyed.slate`), else its fallback music, else the loop WeaveSignal ships (a station with nothing in its fallback folder plays the loop). No package sets `keyed.slate`. The desk's Playout panel says which the public hears while the show is on (*the show's own slate*, *the station's slate*, *the station's fallback music*). Before 1.5 every keyed show played the station's slate, whatever was chosen. If the cart is removed, or its recording is, the show goes back to the station's slate.
 - **Opens to everyone**: leave it empty, or give a date and time (the station's) for early access: from that moment the show is public by itself.
 
 Press **Save who can listen**.
@@ -104,6 +107,12 @@ The link opens the player with the key entered; the key is in the part of the ad
 Someone who has the key but not its link (read out, printed, or a link that lost its end on the way) opens the station's `/listen/` page, which has a box to type or paste the key into: it is checked there exactly as on the player, and its show starts ([Listen with a key](/docs/how-to/listen-with-a-key/)).
 A key does not stop a determined person recording what they hear; it limits who may listen.
 
+**For a radio app or a smart speaker** (from 1.5): open the key's page and, beside **Stream address**, press **Make one and copy it**, then send the address it copied (`…/members/<address>.opus`) to the key's holder.
+It plays the key's shows while they are on, stops when the key stops, and counts as one of the key's devices.
+**Copy** gives it again (the station notes who looked); **Make a new one** stops the old one at once (a leak, a lost phone); **Take it away** stops it and leaves the key working.
+Replacing a key leaves the new key with no address: make one again.
+For a partner station's relay, make a **Machine** key and give the relay its address ([Keyed shows](/docs/reference/keyed-shows/#keyed-sound-through-an-edges-relay)).
+
 ## 4. Look after it
 
 Choose a key in the list to open its page.
@@ -148,7 +157,7 @@ curl -X PUT https://station.example/api/v1/shows/friday-supporters/access \
   -d '{"rule": "key", "slate": "announcement", "slate_note": "Supporters hear this show. Join at station.example/join."}'
 ```
 
-This makes the show keyed from its next episode, as in [step 1](#1-make-the-show-keyed); `slate` records what the public is to hear (in 1.3.2 and 1.3.3 the station plays its one slate whichever is named).
+This makes the show keyed from its next episode, as in [step 1](#1-make-the-show-keyed); `slate` is what the public is to hear, and from 1.5 `slate_cart` names a cart whose recording the public hears for an announcement or a teaser (add `"slate_cart": "<cart id>"`; the cart's id is in `GET /api/v1/carts`).
 A station whose playout has keyed shows off is told so (409), and one whose playout does not answer is refused (503).
 To open it to everyone from a time (early access), add `"opens_at_ms"`: the show becomes public by itself at that moment.
 

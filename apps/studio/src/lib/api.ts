@@ -192,7 +192,8 @@ export interface View {
   default_fallback?: boolean;
   /** A keyed show's window is open now (1.3.2): which show, whether playout keeps it from the
    *  public (false is the alarm), and what the public hears meanwhile, as playout says
-   *  (`slate_file`, `fallback`, `default_loop`, `silence`, `listener_fallback`, or null). Absent
+   *  (`show` for the show's own slate from 1.5, `slate_file`, `fallback`, `default_loop`, `silence`,
+   *  `listener_fallback`, or null). Absent
    *  or null while no keyed show's window is open. */
   keyed?: {
     show: string;
@@ -2243,4 +2244,150 @@ export function bookingClash(e: unknown): RehearsalBlock | null {
   if (!(e instanceof FieldError) || e.status !== 409) return null;
   const c = e.data.clash;
   return c && typeof c === 'object' && 'kind' in c ? (c as RehearsalBlock) : null;
+}
+
+// ---- Large files (1.5): a library track or an episode's published file, up to 700 MB ----
+
+/** What a large upload may be: a sound for the library (`audio`), a podcast episode's MP3 or M4A
+ *  (`podcast`), or its Ogg Opus copy (`opus`). */
+export type UploadKind = 'audio' | 'podcast' | 'opus';
+
+/** A file chosen to send. In the packaged app the system's dialog chose it and the page holds a
+ *  ticket, never its path; in a browser it is the `File` an `<input type="file">` or a drop gave. */
+export interface ChosenFile {
+  name: string;
+  size: number;
+  ticket?: string;
+  file?: File;
+}
+
+/** How far an upload has got, in bytes. */
+export interface UploadProgress {
+  sent: number;
+  total: number;
+}
+
+/** Packaged app: open the system's dialog for one file of `kind`; `null` when the person closed
+ *  it. In a browser, give the `File` from an input or a drop to `chosenFromFile` instead. */
+export async function chooseFile(kind: UploadKind): Promise<ChosenFile | null> {
+  const { invoke } = await core();
+  return invoke<ChosenFile | null>('upload_pick', { kind });
+}
+
+/** Packaged app: the system's dialog for several files of `kind` (Add tracks…), in the order it
+ *  gave them; none when the person closed it. */
+export async function chooseFiles(kind: UploadKind): Promise<ChosenFile[]> {
+  const { invoke } = await core();
+  return invoke<ChosenFile[]>('upload_pick_many', { kind });
+}
+
+/** Browser: a `File` from an input or a drop, ready to send. */
+export function chosenFromFile(file: File): ChosenFile {
+  return { name: file.name, size: file.size, file };
+}
+
+/** Packaged app: give chosen files up, once their rows are gone (the Rust side then forgets
+ *  where they are). Nothing to do in a browser. */
+export async function forgetFiles(files: readonly ChosenFile[]): Promise<void> {
+  const tickets = files.map((f) => f.ticket).filter((t): t is string => !!t);
+  if (!packaged() || !tickets.length) return;
+  const { invoke } = await core();
+  await invoke('upload_forget', { tickets }).catch(() => {});
+}
+
+/** An upload that ended without the station's answer: the person stopped it, or the link to the
+ *  station dropped (`sent` is how far it had got). Nothing of the file is kept at the station. */
+export class UploadEnded extends Error {
+  constructor(
+    readonly why: 'stopped' | 'link',
+    message: string,
+    readonly sent = 0,
+  ) {
+    super(message);
+  }
+}
+
+/** Send a chosen file as the body of `method` `path` (a station path with its query), without
+ *  holding it whole: from the disk through Rust in the packaged app, as the browser's own file
+ *  body otherwise. `onProgress` hears how far it has got; aborting `signal` stops it, while the
+ *  file goes or while the station checks it, and the station then keeps nothing. Answers the
+ *  station's JSON. A refusal throws `FieldError` with the station's words and its whole body
+ *  (`data.kind` tells the refusals apart: `too-big`, `too-long`, `not-audio`, `no-room`,
+ *  `needs-details` with `data.tags`, and publishing's own); a stop or a dropped link throws
+ *  `UploadEnded`. A file can be sent again: its ticket lasts until `forgetFiles`. */
+export async function sendFile<T>(
+  chosen: ChosenFile,
+  method: 'PUT' | 'POST',
+  path: string,
+  onProgress?: (p: UploadProgress) => void,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (sealed) throw new Error('This window is changing station.');
+  let status: number;
+  let text: string;
+  let sent = 0;
+  const heard = (p: UploadProgress) => {
+    sent = p.sent;
+    onProgress?.(p);
+  };
+  const stopped = () => new UploadEnded('stopped', 'The upload was stopped.', sent);
+  if (signal?.aborted) throw stopped();
+  if (packaged()) {
+    if (!chosen.ticket) throw new Error('choose the file again');
+    const ticket = chosen.ticket;
+    const { invoke, Channel } = await core();
+    const progress = new Channel<UploadProgress>();
+    progress.onmessage = heard;
+    const stop = () => void invoke('upload_stop', { ticket }).catch(() => {});
+    signal?.addEventListener('abort', stop, { once: true });
+    try {
+      const answer = await invoke<{ status: number; body: string }>('station_upload', {
+        ticket,
+        method,
+        path,
+        contentType: 'application/octet-stream',
+        progress,
+      });
+      status = answer.status;
+      text = answer.body;
+    } catch (e) {
+      const said = typeof e === 'string' ? e : e instanceof Error ? e.message : String(e);
+      // The Rust side's one word for a stop (`upload::STOPPED`); a stop that crossed with a
+      // failure is still a stop.
+      if (said === 'stopped' || signal?.aborted) throw stopped();
+      if (/choose the file again|cannot read the file/.test(said)) throw new Error(said);
+      throw new UploadEnded('link', said || 'The file did not reach the station.', sent);
+    } finally {
+      signal?.removeEventListener('abort', stop);
+    }
+  } else {
+    if (!chosen.file) throw new Error('choose the file again');
+    const file = chosen.file;
+    ({ status, text } = await new Promise<{ status: number; text: string }>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open(method, `${base()}${path}`);
+      const h = headers(false) as Record<string, string>;
+      for (const [k, v] of Object.entries(h)) xhr.setRequestHeader(k, v);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.upload.onprogress = (e) => heard({ sent: e.loaded, total: e.total || file.size });
+      xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText });
+      xhr.onerror = () => reject(new UploadEnded('link', 'The file did not reach the station.', sent));
+      xhr.onabort = () => reject(stopped());
+      signal?.addEventListener('abort', () => xhr.abort(), { once: true });
+      xhr.send(file);
+    }));
+  }
+  let data: Record<string, unknown> = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    /* not JSON: the status says enough */
+  }
+  if (status < 200 || status >= 300) {
+    const words = typeof data.error === 'string' ? data.error : `${status}`;
+    // A sign-in that ended while a file went is the frame's to say, as for any other request.
+    if (status === 401 && onUnauthorized?.(typeof data.error === 'string' ? data.error : 'Your sign-in has ended. Sign in again.')) sessionOver = true;
+    throw new FieldError(status, words, null, data);
+  }
+  return data as T;
 }

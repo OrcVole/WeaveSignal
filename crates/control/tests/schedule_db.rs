@@ -52,6 +52,8 @@ async fn station() -> (sqlx::PgPool, StationId, std::sync::Arc<OnAir>) {
                 loudness_lufs: None,
                 true_peak_dbtp: None,
                 enabled: true,
+                added_ms: None,
+                added_by: None,
             },
         )
         .await
@@ -102,6 +104,8 @@ async fn station() -> (sqlx::PgPool, StationId, std::sync::Arc<OnAir>) {
             listener_delay: Duration::ZERO,
             library_lufs: -16.0,
             library_max_seconds: 600.0,
+            library_min_free_mb: 0,
+            listen_base: String::new(),
         },
         &hub,
     );

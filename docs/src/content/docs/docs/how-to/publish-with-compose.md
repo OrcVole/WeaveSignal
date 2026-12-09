@@ -70,7 +70,7 @@ Running it again keeps the route on; `--public station.example` need only be giv
 | `/api/v1/chat/*` | the chat, its socket included |
 | `/programme.opus` | the listener stream, read only (`GET` and `HEAD`); an `Icy-MetaData` request header is dropped, as ICY blocks would be spliced into the Ogg stream |
 | `/programme.mp3`, `/programme-high.mp3` | the two MP3 streams, by their mounts' settings (`COMPAT_MOUNT`, `COMPAT_HIGH_MOUNT`), the same way; a stream that is off answers 404 |
-| everything else | the control plane: the pages, `/api/`, `/health`, `/hls/`, feeds and cards; an upload may be up to 200 MB (a library track) |
+| everything else | the control plane: the pages, `/api/`, `/health`, `/hls/`, feeds and cards; an upload may be up to 700 MB (a library track or an episode's file; 200 MB before 1.5) |
 
 Never published: LiveKit's server API (`/twirp`), the listener process's `/status.json` and admin pages, the playout feed, the desk's feed, the SRT ingest port and the ports next to them.
 The control plane checks its own bearer tokens, so there is no login in front of it; the studio app connects to `https://station.example` with the admin token or a staff sign-in (ADR-0139).

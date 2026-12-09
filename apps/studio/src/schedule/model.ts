@@ -129,7 +129,7 @@ export function dayRangeWords(ms: number, zone: string): string {
   return `${WEEKDAYS[p.wd]} ${p.d} ${month} ${p.y}`;
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** `Sat 24 Oct 2026 · 20:00–23:00`. */
 export function whenWords(start: number, end: number, zone: string): string {

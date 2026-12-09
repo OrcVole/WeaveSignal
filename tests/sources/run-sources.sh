@@ -30,14 +30,16 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 run="$root/tests/sources/run"
+# shellcheck source=tests/lib/ports.sh
+. "$root/tests/lib/ports.sh"
 prefix=${WEAVESIGNAL_TEST_PREFIX:-weavesignal-m1}-sources
 DESK=${DESK:-real}
-CONTROL_PORT=${CONTROL_PORT:-25310}
-PG_PORT=${PG_PORT:-25432}
-DESK_SOURCES_PORT=${DESK_SOURCES_PORT:-25318}
-DESK_SRT_PORT=${DESK_SRT_PORT:-25313}
-ICE_PORT=${ICE_PORT:-25005}
-SRT_PORT=${SRT_PORT:-25710}
+CONTROL_PORT=${CONTROL_PORT:-$(wsp 25310)}
+PG_PORT=${PG_PORT:-$(wsp 25432)}
+DESK_SOURCES_PORT=${DESK_SOURCES_PORT:-$(wsp 25318)}
+DESK_SRT_PORT=${DESK_SRT_PORT:-$(wsp 25313)}
+ICE_PORT=${ICE_PORT:-$(wsp 25005)}
+SRT_PORT=${SRT_PORT:-$(wsp 25710)}
 PG_IMAGE=${PG_IMAGE:-docker.io/library/postgres:18}
 DESK_IMAGE=${DESK_IMAGE:-${WEAVESIGNAL_DESK_IMAGE:-localhost/weavesignal-desk-dev:current}}
 ADMIN=sources-admin-test-only
@@ -45,6 +47,7 @@ INGEST_TOKEN=sources-ingest-test-only-sources-ingest-0
 DESK_PASSWORD=sources-desk-test-only
 case $DESK in real|stub) ;; *) echo "DESK must be real or stub" >&2; exit 2 ;; esac
 
+ws_ports_check "$CONTROL_PORT" "$PG_PORT" "$DESK_SOURCES_PORT" "$DESK_SRT_PORT" "$ICE_PORT" "$SRT_PORT"
 taken() { ss -H -ln "$1" "sport = :$2" | grep -q .; }
 for p in "$CONTROL_PORT" "$PG_PORT" "$DESK_SOURCES_PORT" "$ICE_PORT"; do taken -t "$p" && { echo "port $p/tcp is in use; set another" >&2; exit 1; }; done
 for p in "$SRT_PORT" "$DESK_SRT_PORT"; do taken -u "$p" && { echo "port $p/udp is in use; set another" >&2; exit 1; }; done

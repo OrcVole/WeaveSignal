@@ -16,7 +16,9 @@
 # is the studio app's own pinned one: pnpm 10 first on PATH.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
-port=${WEAVESIGNAL_FEED_TEST_PORT:-23010}
+# shellcheck source=tests/lib/ports.sh
+. "$root/tests/lib/ports.sh"
+port=${WEAVESIGNAL_FEED_TEST_PORT:-$(wsp 23010)}
 work=$root/target/feed-test
 version=0.2.0
 rm -rf "$work"

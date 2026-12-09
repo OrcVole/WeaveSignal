@@ -308,6 +308,9 @@ impl Person {
             "-e",
             "livekitwebrtcsink",
             "name=s",
+            // No STUN server, as the desk has none (ADR-0290): gst-launch reads NULL as none,
+            // and GStreamer's default is Google's.
+            "stun-server=NULL",
             "video-caps=video/x-vp8",
         ]
         .iter()
@@ -388,6 +391,7 @@ impl Person {
                 "-e",
                 "livekitwebrtcsrc",
                 "name=s",
+                "stun-server=NULL",
                 &format!("signaller::ws-url={}", room.url),
                 &format!("signaller::auth-token={token}"),
                 &format!("signaller::room-name={in_room}"),

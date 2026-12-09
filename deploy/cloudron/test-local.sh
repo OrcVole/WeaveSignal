@@ -678,7 +678,7 @@ PY
         | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
     podman rm -f -t 0 "$p-cam" >/dev/null 2>&1 || true
     podman run -d --name "$p-cam" --network "container:$p-app" "$DESK_IMAGE" gst-launch-1.0 -q \
-        livekitwebrtcsink name=s video-caps=video/x-vp8 signaller::ws-url="ws://127.0.0.1:8002" \
+        livekitwebrtcsink name=s stun-server=NULL video-caps=video/x-vp8 signaller::ws-url="ws://127.0.0.1:8002" \
         signaller::auth-token="$token" signaller::room-name=studio \
         audiotestsrc is-live=true wave=sine freq=700 volume=0.1 samplesperbuffer=480 \
         ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! queue ! s. \
@@ -703,7 +703,7 @@ start_tone() {
     podman rm -f -t 0 "$p-tone" >/dev/null 2>&1 || true
     podman run -d --name "$p-tone" --network "container:$p-app" "$DESK_IMAGE" gst-launch-1.0 -q \
         audiotestsrc is-live=true wave=sine freq=1000 volume=0.3 ! audioconvert ! audioresample \
-        ! livekitwebrtcsink name=s signaller::ws-url="ws://127.0.0.1:8002" \
+        ! livekitwebrtcsink name=s stun-server=NULL signaller::ws-url="ws://127.0.0.1:8002" \
           signaller::auth-token="$token" signaller::room-name=studio >/dev/null
     # Every guest arrives standing by since 1.3, a directly issued token's too: the press that
     # puts the tone guest on air, once the desk has them (the live desk's On key).

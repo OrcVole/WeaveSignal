@@ -16,11 +16,13 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 run="$root/tests/carts/run"
-CONTROL_PORT=${CONTROL_PORT:-31310}
-LISTENERS_PORT=${LISTENERS_PORT:-31812}
-FEED_PORT=${FEED_PORT:-31815}
-SRT_PORT=${SRT_PORT:-31913}
-PG_PORT=${PG_PORT:-31433}
+# shellcheck source=tests/lib/ports.sh
+. "$root/tests/lib/ports.sh"
+CONTROL_PORT=${CONTROL_PORT:-$(wsp 31310)}
+LISTENERS_PORT=${LISTENERS_PORT:-$(wsp 31812)}
+FEED_PORT=${FEED_PORT:-$(wsp 31815)}
+SRT_PORT=${SRT_PORT:-$(wsp 31913)}
+PG_PORT=${PG_PORT:-$(wsp 31433)}
 LIQ_IMAGE=${LIQ_IMAGE:-localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3}
 PG_IMAGE=${PG_IMAGE:-docker.io/library/postgres:18}
 DESK_IMAGE=${DESK_IMAGE:-${WEAVESIGNAL_DESK_IMAGE:-localhost/weavesignal-desk-dev:current}}
@@ -28,6 +30,7 @@ DELAY_MS=${DELAY_MS:-3000}
 SOURCE_PASSWORD=carts-test-only
 prefix=${WEAVESIGNAL_TEST_PREFIX:-weavesignal-m1}-carts
 
+ws_ports_check "$CONTROL_PORT" "$LISTENERS_PORT" "$((LISTENERS_PORT + 1))" "$FEED_PORT" "$SRT_PORT" "$PG_PORT"
 taken() { ss -H -ln "$1" "sport = :$2" | grep -q .; }
 for p in "$CONTROL_PORT" "$LISTENERS_PORT" "$FEED_PORT" "$PG_PORT"; do taken -t "$p" && { echo "port $p/tcp is in use; set another" >&2; exit 1; }; done
 taken -u "$SRT_PORT" && { echo "port $SRT_PORT/udp is in use; set another" >&2; exit 1; }

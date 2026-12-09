@@ -154,6 +154,7 @@ pub fn link(public_url: &str, norm_text: &str) -> String {
 
 const TEXT_AAD: &[u8] = b"weavesignal listener key text ";
 const EMAIL_AAD: &[u8] = b"weavesignal listener key email ";
+const STREAM_AAD: &[u8] = b"weavesignal listener key stream address ";
 
 fn aead(key: &ApiKey) -> LessSafeKey {
     LessSafeKey::new(
@@ -210,6 +211,47 @@ pub fn seal_email(key: &ApiKey, id: Uuid, email: &str) -> ([u8; 12], Vec<u8>) {
 
 pub fn open_email(key: &ApiKey, id: Uuid, nonce: &[u8], sealed: &[u8]) -> Option<String> {
     open(key, EMAIL_AAD, id, nonce, sealed)
+}
+
+pub fn seal_stream_address(key: &ApiKey, id: Uuid, address: &str) -> ([u8; 12], Vec<u8>) {
+    seal(key, STREAM_AAD, id, address)
+}
+
+pub fn open_stream_address(key: &ApiKey, id: Uuid, nonce: &[u8], sealed: &[u8]) -> Option<String> {
+    open(key, STREAM_AAD, id, nonce, sealed)
+}
+
+// ---- a personal stream address (1.5) ----
+
+/// The length of a personal stream address: 32 lowercase hex digits, 128 random bits. Not a
+/// key's text (which a person types) and not a signed token (which would work again once its
+/// key fell off the revoked list): a secret looked up at every connection.
+pub const STREAM_ADDRESS_LEN: usize = 32;
+
+/// A fresh personal stream address.
+pub fn generate_stream_address() -> String {
+    let mut b = [0u8; 16];
+    SystemRandom::new()
+        .fill(&mut b)
+        .expect("the system's random source");
+    crate::apikey::hex(&b)
+}
+
+/// Whether `s` has a personal stream address's shape (checked before any lookup).
+pub fn stream_address_is_wellformed(s: &str) -> bool {
+    s.len() == STREAM_ADDRESS_LEN
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// A key's personal stream addresses: the Opus one, and the MP3 one when the station has its
+/// MP3 stream on. At the station's public address (`join.public_url`), like a key's link.
+pub fn stream_urls(public_url: &str, address: &str, mp3: bool) -> (String, Option<String>) {
+    let base = public_url.trim_end_matches('/');
+    (
+        format!("{base}/members/{address}.opus"),
+        mp3.then(|| format!("{base}/members/{address}.mp3")),
+    )
 }
 
 // ---- making a key ----

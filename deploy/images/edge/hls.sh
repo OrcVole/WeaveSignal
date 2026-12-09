@@ -203,7 +203,9 @@ if [ -n "$keyed_key" ]; then
   if [ -n "$relay" ]; then
     keyed_listen="location ^~ /listen/k/ {
       auth_request /_keyed_check;
-      js_body_filter keyed.cut;
+      # buffer_type=buffer: njs's default hands the filter text, which garbles a binary stream
+      # (the holder's player lost the Ogg pages within a second; 1.5's relay test).
+      js_body_filter keyed.cut buffer_type=buffer;
       rewrite ^ /\$keyed_listen_mount break;
       proxy_pass http://$relay;
       proxy_buffering off;

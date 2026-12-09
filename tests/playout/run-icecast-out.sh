@@ -25,12 +25,14 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 run="$root/tests/playout/run-icecast-out"
-CONTROL_PORT=${CONTROL_PORT:-22310}
-LISTENERS_PORT=${LISTENERS_PORT:-22312}
-FEED_PORT=${FEED_PORT:-22315}
-SRT_PORT=${SRT_PORT:-22313}
-PG_PORT=${PG_PORT:-22333}
-REMOTE_PORT=${REMOTE_PORT:-22300}
+# shellcheck source=tests/lib/ports.sh
+. "$root/tests/lib/ports.sh"
+CONTROL_PORT=${CONTROL_PORT:-$(wsp 22310)}
+LISTENERS_PORT=${LISTENERS_PORT:-$(wsp 22312)}
+FEED_PORT=${FEED_PORT:-$(wsp 22315)}
+SRT_PORT=${SRT_PORT:-$(wsp 22313)}
+PG_PORT=${PG_PORT:-$(wsp 22333)}
+REMOTE_PORT=${REMOTE_PORT:-$(wsp 22300)}
 # The Opus stream's constant rate (ADR-0233); the byte counts below follow it.
 OPUS_RATE=${OPUS_RATE:-96}
 LIQ_IMAGE=${LIQ_IMAGE:-localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3}
@@ -42,6 +44,7 @@ REMOTE_PASSWORD=azura-streamer-test-only
 prefix=${WEAVESIGNAL_TEST_PREFIX:-weavesignal-m1}-icecastout
 station=8d0c2f4e-6a1b-4c3d-9e5f-7a8b9c0d1e2f
 
+ws_ports_check "$CONTROL_PORT" "$LISTENERS_PORT" "$((LISTENERS_PORT + 1))" "$FEED_PORT" "$PG_PORT" "$REMOTE_PORT"
 taken() { ss -H -ln "$1" "sport = :$2" | grep -q .; }
 for p in "$CONTROL_PORT" "$LISTENERS_PORT" "$FEED_PORT" "$PG_PORT" "$REMOTE_PORT"; do taken -t "$p" && { echo "port $p/tcp is in use; set another" >&2; exit 1; }; done
 taken -u "$SRT_PORT" && { echo "port $SRT_PORT/udp is in use; set another" >&2; exit 1; }

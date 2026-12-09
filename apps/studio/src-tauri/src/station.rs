@@ -59,6 +59,12 @@ impl Stations {
 }
 
 impl Stations {
+    /// The client every request to a station goes out on (no overall timeout: a long upload
+    /// takes as long as it takes; connecting has 10 s).
+    pub(crate) fn client(&self) -> &reqwest::Client {
+        &self.client
+    }
+
     pub fn new() -> Self {
         Stations {
             client: reqwest::Client::builder()
@@ -220,7 +226,7 @@ fn with_shelf<T: Send + 'static>(
 }
 
 /// The station the window is on and signed in to, with its key.
-fn here(app: &AppHandle) -> Result<(Station, String), String> {
+pub(crate) fn here(app: &AppHandle) -> Result<(Station, String), String> {
     with_shelf(app, |s| {
         let book = s.load();
         let station = book
@@ -322,7 +328,7 @@ pub struct SignedIn {
 
 /// Whether an answer is a login proxy's redirect to its login page: the station refused the
 /// bearer (401), and the proxy sent the person to sign in there instead.
-fn login_redirect(status: u16, location: Option<&str>) -> bool {
+pub(crate) fn login_redirect(status: u16, location: Option<&str>) -> bool {
     (300..400).contains(&status) && location.is_some_and(|l| l.contains("/login"))
 }
 

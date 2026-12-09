@@ -16,6 +16,8 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 . "$root/tests/lib/sound.sh"
 # shellcheck source=tests/oom-score-adj.sh
 . "$root/tests/oom-score-adj.sh"
+# shellcheck source=tests/lib/ports.sh
+. "$root/tests/lib/ports.sh"
 run="$root/tests/room/run"; mkdir -p "$run"
 env="$run/bundle.env"
 project=${WEAVESIGNAL_TEST_PREFIX:-weavesignal-m1}-bundle
@@ -32,20 +34,26 @@ sed -e 's/^STATION_ID=.*/STATION_ID=3d0b7a52-1f7e-4a8b-9a51-0d2b6a4e9c11/' \
     -e 's/^COMPAT_HIGH_STREAM=.*/COMPAT_HIGH_STREAM=true/' \
     -e 's/^CHAT_HOURS=.*/CHAT_HOURS=shows/' \
     -e "s/^OPUS_BITRATE=.*/OPUS_BITRATE=${OPUS_RATE:=128}/" \
-    -e "s/^CONTROL_PORT=.*/CONTROL_PORT=${CONTROL_PORT:-17310}/" \
-    -e "s/^CHAT_PORT=.*/CHAT_PORT=${CHAT_PORT:-17311}/" \
-    -e "s/^LISTENERS_PORT=.*/LISTENERS_PORT=${LISTENERS_PORT:-17312}/" \
-    -e "s/^PLAYOUT_FEED_PORT=.*/PLAYOUT_FEED_PORT=${FEED_PORT:-17315}/" \
-    -e "s/^SRT_INGEST_PORT=.*/SRT_INGEST_PORT=${SRT_PORT:-17313}/" \
-    -e "s/^DESK_SOURCES_PORT=.*/DESK_SOURCES_PORT=${DESK_SOURCES_PORT:-17318}/" \
-    -e "s/^LIVEKIT_HTTP_PORT=.*/LIVEKIT_HTTP_PORT=${LK_PORT:-17880}/" \
-    -e "s/^LIVEKIT_MEDIA_PORT=.*/LIVEKIT_MEDIA_PORT=${LK_UDP_PORT:-17882}/" \
+    -e "s/^CONTROL_PORT=.*/CONTROL_PORT=${CONTROL_PORT:-$(wsp 17310)}/" \
+    -e "s/^CHAT_PORT=.*/CHAT_PORT=${CHAT_PORT:-$(wsp 17311)}/" \
+    -e "s/^LISTENERS_PORT=.*/LISTENERS_PORT=${LISTENERS_PORT:-$(wsp 17312)}/" \
+    -e "s/^PLAYOUT_FEED_PORT=.*/PLAYOUT_FEED_PORT=${FEED_PORT:-$(wsp 17315)}/" \
+    -e "s/^SRT_INGEST_PORT=.*/SRT_INGEST_PORT=${SRT_PORT:-$(wsp 17313)}/" \
+    -e "s/^DESK_SOURCES_PORT=.*/DESK_SOURCES_PORT=${DESK_SOURCES_PORT:-$(wsp 17318)}/" \
+    -e "s/^LIVEKIT_HTTP_PORT=.*/LIVEKIT_HTTP_PORT=${LK_PORT:-$(wsp 17880)}/" \
+    -e "s/^LIVEKIT_MEDIA_PORT=.*/LIVEKIT_MEDIA_PORT=${LK_UDP_PORT:-$(wsp 17882)}/" \
+    -e "s/^DESK_FEED_PORT=.*/DESK_FEED_PORT=${DESK_FEED_PORT:-$(wsp 17317)}/" \
+    -e "s/^INGEST_WHIP_PORT=.*/INGEST_WHIP_PORT=${INGEST_WHIP_PORT:-$(wsp 17319)}/" \
     "$root/deploy/compose/.env.example" > "$env"
 # The Liquidsoap the tests run (LIQUIDSOAP_IMAGE, else the justfile's LIQ_IMAGE), not the published
 # default in compose.yaml: this machine's own build of deploy/images/liquidsoap.
 liq=${LIQUIDSOAP_IMAGE:-${LIQ_IMAGE:-}}
 [ -z "$liq" ] || echo "LIQUIDSOAP_IMAGE=$liq" >> "$env"
+# The hosts' bridge (commented out in the example, so 7320 unless set): its own port too (1.5).
+echo "SOURCE_BRIDGE_PORT=${SOURCE_BRIDGE_PORT:-$(wsp 17320)}" >> "$env"
 . <(grep -E '^[A-Z_]+_PORT=' "$env")
+ws_ports_check "$CONTROL_PORT" "$CHAT_PORT" "$LISTENERS_PORT" "$((LISTENERS_PORT + 1))" "$PLAYOUT_FEED_PORT" "$DESK_FEED_PORT" \
+  "$DESK_SOURCES_PORT" "$INGEST_WHIP_PORT" "$SOURCE_BRIDGE_PORT" "$LIVEKIT_HTTP_PORT" "$LIVEKIT_MEDIA_PORT"
 compose() { (cd "$root/deploy/compose" && podman compose --env-file "$env" -p "$project" "$@"); }
 down() { compose down -v >/dev/null 2>&1 || true; rm -f "$env"; }
 trap down EXIT

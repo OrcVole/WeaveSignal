@@ -693,10 +693,10 @@
     </span>
     <span class="tz">{sched.zone}{dst ? ` · ${dst}` : ''}</span>
     {#if sched.zoneSet === false && canChooseZone}
-      <button type="button" class="btn" title="Nobody has chosen the station's time zone yet" onclick={() => (studio.settings = true)}>Choose the time zone…</button>
+      <button type="button" class="btn zone-choose" title="Nobody has chosen the station's time zone yet" onclick={() => (studio.settings = true)}><span class="tl-full">Choose the time zone…</span><span class="tl-short" aria-hidden="true">Time zone…</span></button>
     {/if}
     <button type="button" class="btn primary" onclick={() => openNewShow()}>New show</button>
-    {#if canKey}<button type="button" class="btn newkeyed" aria-haspopup="dialog" title="A new show kept for people with a key: New show, with Keyed show ticked" onclick={() => openNewShow(true)}><svg aria-hidden="true"><use href="#g-key" /></svg>{KEEP.fresh}</button>{/if}
+    {#if canKey}<button type="button" class="btn newkeyed" aria-haspopup="dialog" title="A new show kept for people with a key: New show, with Keyed show ticked" onclick={() => openNewShow(true)}><svg aria-hidden="true"><use href="#g-key" /></svg><span class="tl-full">{KEEP.fresh}</span></button>{/if}
     {#if calendarFiles}
       <!-- Calendar files: two buttons where the window has the room, one menu of the same two where it has not. -->
       {#if canImport}<button type="button" class="btn files-wide" aria-haspopup="dialog" title="Read a calendar file (.ics) into new shows" onclick={() => (importing = true)}>Import a calendar…</button>{/if}

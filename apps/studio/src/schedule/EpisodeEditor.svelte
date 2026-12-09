@@ -40,6 +40,7 @@
   import { tick } from 'svelte';
   import { noteUnsaved, sched } from '../lib/schedule.svelte.ts';
   import type { Block } from './model.ts';
+  import PublishPanel from './PublishPanel.svelte';
 
   let {
     item,
@@ -547,7 +548,7 @@
 
   <div class="foot">
     {#if frozen}
-      <div class="r"><button type="button" class="btn" aria-disabled="true" title="Episode recordings are not built yet">Open the recording</button><button type="button" class="btn quiet" aria-disabled="true">Publish as a podcast episode</button></div>
+      <PublishPanel {item} {zone} {now} />
       <p class="caption">A correction edits the episode page and the feed, not the aired record, and is logged.</p>
     {:else}
       <div class="r">
@@ -559,7 +560,7 @@
         <button type="button" class="btn" onclick={() => draft1(1)} disabled={!hasRule}>Create next episode {#if hasRule}<small>· Ep {(lastNumber ?? ep.number) + 1}, the rule’s next date</small>{/if}</button>
         <button type="button" class="btn" onclick={() => remaining && draft1(remaining)} disabled={!remaining}>Draft the season {#if remaining}<small>· {remaining} more, to Ep {planned}</small>{:else}<small>· {planned === null ? 'no plan on the series' : 'all drafted'}</small>{/if}</button>
       </div>
-      <p class="caption">Inherited until set, frozen when aired (ADR-0055).</p>
+      <p class="caption">Inherited until set, frozen when aired (ADR-0055). A podcast episode can be published once this episode has aired.</p>
     {/if}
   </div>
 {/if}

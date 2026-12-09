@@ -210,6 +210,7 @@ async fn show(pool: &sqlx::PgPool, station: &Station, slug: &str) -> Uuid {
             opens_at_ms: None,
             slate: "announcement".into(),
             slate_note: String::new(),
+            slate_cart: None,
             updated_ms: 0,
             updated_by: String::new(),
         },
@@ -1937,6 +1938,134 @@ async fn a_shows_rule_opens_to_everyone_at_its_time_and_the_public_list_says_so(
         let (code, _) = send(&p.app, "PUT", "/api/v1/shows/early/access", Some(KEY), body).await;
         assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
     }
+    // A slate of its own (1.5): a cart of the station's with a recording; the driver tells
+    // playout the cart's file and gain for `announcement` and `teaser`, the fallback music for
+    // `fallback`, and the station's slate without a cart.
+    let early_id: uuid::Uuid =
+        sqlx::query_scalar("SELECT id FROM show WHERE slug = 'early' AND station_id = $1")
+            .bind(station.id.as_uuid())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let bank: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO cart_bank (id, station_id, number, name, colour_slot, show_id)
+         VALUES (gen_random_uuid(), $1, 1, 'Early', 1, $2) RETURNING id",
+    )
+    .bind(station.id.as_uuid())
+    .bind(early_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let (recorded, empty) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    for (id, slot, file) in [
+        (
+            recorded,
+            1,
+            Some("0b0e5a5e-6a8f-4a39-9f37-2f0c1d9b7c11.flac"),
+        ),
+        (empty, 2, None),
+    ] {
+        sqlx::query(
+            "INSERT INTO cart (id, station_id, bank, slot, label, mode, file, gain_db, bank_id)
+             VALUES ($1, $2, 1, $3, 'Announcement', 'one_shot', $4, -3.5, $5)",
+        )
+        .bind(id)
+        .bind(station.id.as_uuid())
+        .bind(slot as i16)
+        .bind(file)
+        .bind(bank)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let slate_of = async || {
+        weavesignal_model::listener_keys_db::show_slate(&pool, station.id, early_id)
+            .await
+            .unwrap()
+    };
+    let a = ok(send(
+        &p.app,
+        "PUT",
+        "/api/v1/shows/early/access",
+        Some(KEY),
+        json!({"rule": "key", "slate": "announcement", "slate_cart": recorded}),
+    )
+    .await);
+    assert_eq!(a["slate_cart"], json!(recorded));
+    assert_eq!(
+        slate_of().await,
+        Some(weavesignal_model::listener_keys_db::Slate::Cart {
+            file: "0b0e5a5e-6a8f-4a39-9f37-2f0c1d9b7c11.flac".into(),
+            gain_db: -3.5
+        })
+    );
+    let (_, a) = send(
+        &p.app,
+        "GET",
+        "/api/v1/shows/early/access",
+        Some(KEY),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(a["slate_cart"], json!(recorded));
+    // The fallback music never plays the cart.
+    ok(send(
+        &p.app,
+        "PUT",
+        "/api/v1/shows/early/access",
+        Some(KEY),
+        json!({"rule": "key", "slate": "fallback", "slate_cart": recorded}),
+    )
+    .await);
+    assert_eq!(
+        slate_of().await,
+        Some(weavesignal_model::listener_keys_db::Slate::Fallback)
+    );
+    // A cart with no recording, or none at all, is refused, and the rule stays as it was.
+    for cart in [empty, uuid::Uuid::new_v4()] {
+        let (code, body) = send(
+            &p.app,
+            "PUT",
+            "/api/v1/shows/early/access",
+            Some(KEY),
+            json!({"rule": "key", "slate": "teaser", "slate_cart": cart}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    assert_eq!(
+        slate_of().await,
+        Some(weavesignal_model::listener_keys_db::Slate::Fallback)
+    );
+    // A teaser with the cart; then the cart removed: the station's own slate.
+    ok(send(
+        &p.app,
+        "PUT",
+        "/api/v1/shows/early/access",
+        Some(KEY),
+        json!({"rule": "key", "slate": "teaser", "slate_cart": recorded}),
+    )
+    .await);
+    assert!(matches!(
+        slate_of().await,
+        Some(weavesignal_model::listener_keys_db::Slate::Cart { .. })
+    ));
+    sqlx::query("DELETE FROM cart WHERE id = $1")
+        .bind(recorded)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(slate_of().await, None);
+    let (_, a) = send(
+        &p.app,
+        "GET",
+        "/api/v1/shows/early/access",
+        Some(KEY),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(a["slate_cart"], Value::Null);
+
     let (code, _) = send(
         &p.app,
         "PUT",
@@ -2191,6 +2320,7 @@ async fn a_token_for_a_named_show_names_only_that_show_and_follows_the_key_at_re
             opens_at_ms: None,
             slate: "announcement".into(),
             slate_note: String::new(),
+            slate_cart: None,
             updated_ms: 0,
             updated_by: String::new(),
         },

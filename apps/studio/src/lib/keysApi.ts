@@ -17,6 +17,8 @@ export const ROUTES = {
   keys: '/api/v1/listener-keys',
   key: (k: string) => `/api/v1/listener-keys/${id(k)}`,
   text: (k: string) => `/api/v1/listener-keys/${id(k)}/text`,
+  address: (k: string) => `/api/v1/listener-keys/${id(k)}/address`,
+  addressShow: (k: string) => `/api/v1/listener-keys/${id(k)}/address/show`,
   extend: (k: string) => `/api/v1/listener-keys/${id(k)}/extend`,
   pause: (k: string) => `/api/v1/listener-keys/${id(k)}/pause`,
   resume: (k: string) => `/api/v1/listener-keys/${id(k)}/resume`,
@@ -48,6 +50,8 @@ export interface ListenerKey {
   note: string;
   /** Whether an email address is kept; the address itself comes only with the key's text. */
   has_email: boolean;
+  /** Whether it has a personal stream address (1.5); the address comes only by asking. */
+  has_address?: boolean;
   media: KeyMedia;
   /** Opens every keyed show. */
   all_shows: boolean;
@@ -205,6 +209,10 @@ export interface ShowAccess {
   /** What the public hears while the show is keyed. */
   slate: Slate;
   slate_note: string;
+  /** The show's own slate (1.5): the cart whose recording the public hears, for an
+   *  announcement or a teaser; null: the station's own slate. Absent from an older station,
+   *  which plays its one slate for every show. */
+  slate_cart?: string | null;
   updated_by: string;
   updated_ms: number;
 }
@@ -214,6 +222,8 @@ export interface ShowAccessSet {
   opens_at_ms?: number | null;
   slate?: Slate;
   slate_note?: string;
+  /** Sent only to a station that has it (its rule carries `slate_cart`). */
+  slate_cart?: string | null;
 }
 
 /** A keyed show as the public route lists it. */
@@ -290,6 +300,17 @@ export const revokeKey = (k: string, reason = '') => call<ListenerKey>('POST', R
 export const replaceKey = (k: string) => call<{ old: ListenerKey; new: ListenerKey; text: string; link: string }>('POST', ROUTES.replace(k), {});
 /** The key's text, link and email again. The station logs who asked. */
 export const keyText = (k: string) => call<KeyText>('POST', ROUTES.text(k), {});
+/** A key's personal stream address (1.5), for a radio app or a relay: `…/members/<address>.opus`. */
+export interface StreamAddress {
+  opus: string;
+  mp3?: string | null;
+}
+/** Make the key's personal stream address; a key that had one gets a new one and the old one stops. */
+export const makeAddress = (k: string) => call<StreamAddress>('POST', ROUTES.address(k));
+/** The address again, to copy it. The station logs who asked. */
+export const showAddress = (k: string) => call<StreamAddress>('POST', ROUTES.addressShow(k), {});
+/** Take the address away; the key goes on working. */
+export const removeAddress = (k: string) => call<void>('DELETE', ROUTES.address(k));
 export const keyLog = (k: string) => call<{ entries: KeyLogEntry[] }>('GET', ROUTES.log(k)).then((r) => r.entries);
 export const keyDevices = (k: string) => call<{ devices: KeyDevice[] }>('GET', ROUTES.devices(k)).then((r) => r.devices);
 export const endDevice = (k: string, device: string) => call<void>('DELETE', ROUTES.device(k, device));

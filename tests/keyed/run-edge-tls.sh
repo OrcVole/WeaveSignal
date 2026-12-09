@@ -17,9 +17,12 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 run="$here/run-edge-tls"
+# shellcheck source=tests/lib/ports.sh
+. "$root/tests/lib/ports.sh"
 prefix=${WEAVESIGNAL_TEST_PREFIX:-ws}-edge-tls
 image=${EDGE_IMAGE:-localhost/weavesignal-edge:test-edge-tls}
-EDGE_PORT=${EDGE_PORT:-26512}
+EDGE_PORT=${EDGE_PORT:-$(wsp 26512)}
+ws_ports_check "$EDGE_PORT"
 edge="http://127.0.0.1:$EDGE_PORT"
 
 if ss -H -ln -t "sport = :$EDGE_PORT" | grep -q .; then echo "port $EDGE_PORT/tcp is in use; set EDGE_PORT" >&2; exit 1; fi

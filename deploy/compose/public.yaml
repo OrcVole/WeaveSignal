@@ -144,10 +144,10 @@ configs:
       	}
 
       	# The control plane: pages, API (its event streams are server-sent events, unbuffered),
-      	# health, HLS, feeds and cards. Uploads: carts to 64 MB, library tracks to 200 MB.
+      	# health, HLS, feeds and cards. Uploads: carts to 64 MB, library tracks and episode files to 700 MB (1.5).
       	handle {
       		request_body {
-      			max_size 200MB
+      			max_size 700MB
       		}
       		reverse_proxy 127.0.0.1:${CONTROL_PORT:-7310} {
       			header_up X-Forwarded-For {remote_host}

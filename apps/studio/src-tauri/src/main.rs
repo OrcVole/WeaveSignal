@@ -18,6 +18,7 @@ mod sound;
 mod station;
 mod stations;
 mod update;
+mod upload;
 
 use tauri::Manager;
 
@@ -43,6 +44,8 @@ fn main() {
         // answers a browser's CORS preflight with a redirect: requests go out from Rust, which
         // also keeps the station's key out of the page (ADR-0121).
         .manage(station::Stations::new())
+        .manage(upload::Picked::default())
+        .manage(upload::Going::default())
         // The update screen's commands (ADR-0140); the page is not granted the plugin's own.
         .manage(update::Updates::default())
         // The bridge (Phase 17g): the host's own software on loopback, carried to the station
@@ -59,6 +62,11 @@ fn main() {
         // `save_file` writes a list of keys (CSV) or a key's QR code (SVG) where the person says
         // in the system's save dialog (keyed shows, 1.3.2). The page gives a plain file name and
         // the text, never a path: the only path written is the one the dialog answers with.
+        // `upload_pick` and `station_upload` send a large file (a library track, an episode's
+        // published file; 1.5) from the disk to the station without the page holding it: the
+        // person chooses it in the system's dialog, the page gets a ticket, never a path.
+        // `upload_pick_many` chooses several (the Library tab's Add tracks…), `upload_stop` drops
+        // an upload that is going, and `upload_forget` gives tickets up.
         // `open_link` hands the Solo DJ's own microphone link to the person's browser (ADR-0274):
         // a web address only, never through a shell.
         .invoke_handler(tauri::generate_handler![
@@ -88,6 +96,11 @@ fn main() {
             calendar::calendar_read,
             sound::sound_read,
             save::save_file,
+            upload::upload_pick,
+            upload::upload_pick_many,
+            upload::upload_stop,
+            upload::upload_forget,
+            upload::station_upload,
             bridge::bridge_view,
             bridge::bridge_save,
             bridge::bridge_start,

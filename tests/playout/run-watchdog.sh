@@ -39,17 +39,20 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 . "$root/tests/lib/sound.sh"
 run="$here/run-watchdog"
+# shellcheck source=tests/lib/ports.sh
+. "$root/tests/lib/ports.sh"
 PLAYOUT_DIR=${PLAYOUT_DIR:-$root/playout}
-LISTENERS_PORT=${LISTENERS_PORT:-25612}
-FEED_PORT=${FEED_PORT:-25615}
-CLASH_PORT=${CLASH_PORT:-25622}
-CLASH_FEED_PORT=${CLASH_FEED_PORT:-25625}
+LISTENERS_PORT=${LISTENERS_PORT:-$(wsp 25612)}
+FEED_PORT=${FEED_PORT:-$(wsp 25615)}
+CLASH_PORT=${CLASH_PORT:-$(wsp 25622)}
+CLASH_FEED_PORT=${CLASH_FEED_PORT:-$(wsp 25625)}
 LIQ_IMAGE=${LIQ_IMAGE:-localhost/weavesignal-liquidsoap:2.5.0-rc2-ws3}
 SOURCE_PASSWORD=watchdog-test-only
 prefix=${WEAVESIGNAL_TEST_PREFIX:-p134}-watchdog
 base="http://127.0.0.1:$LISTENERS_PORT"
 MOUNTS="programme.opus programme.mp3 programme-high.mp3 programme-keyed.opus programme-keyed.mp3"
 
+ws_ports_check "$LISTENERS_PORT" "$((LISTENERS_PORT + 1))" "$FEED_PORT" "$CLASH_PORT" "$((CLASH_PORT + 1))" "$CLASH_FEED_PORT"
 taken() { ss -H -ln "$1" "sport = :$2" | grep -q .; }
 for p in "$LISTENERS_PORT" $((LISTENERS_PORT + 1)) "$FEED_PORT" "$CLASH_PORT" $((CLASH_PORT + 1)) "$CLASH_FEED_PORT"; do
   taken -t "$p" && { echo "port $p/tcp is in use; set another" >&2; exit 1; }

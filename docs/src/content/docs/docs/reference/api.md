@@ -1289,7 +1289,7 @@ Request body: [CorrectionInput](#schema-correctioninput).
 
 Needs: staff: any staff session, or the station key; or an API token with `shows:write`.
 
-The files are in `publishing.episodes_dir`: their tags and the card are written into them, last.
+The files are in `publishing.episodes_dir`: their tags and the card are written into them, last. Since 1.5 held to publishing's roles and caller rule: the show's presenter, a producer, an admin or a token with `shows:write` (403 otherwise), and refused when the station saw callers and keeps nothing after the show (409 `callers-not-kept`); a file published this way has a caller when the station saw one, and comes down with the programme-recordings period. Uploading the file is `PUT …/podcast`.
 
 | Parameter | In | Type | Needed | Meaning |
 |---|---|---|---|---|
@@ -1310,6 +1310,156 @@ Request body: [FilesInput](#schema-filesinput).
 | 429 | Too many requests just now: per address on the open routes, per API token elsewhere. `Retry-After` says how many seconds to wait. | [Problem](#schema-problem) |
 | 500 | The database or the card renderer failed. | [Problem](#schema-problem) |
 | 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
+
+### GET /api/v1/shows/{show}/series/{series}/episodes/{episode}/podcast
+
+**An episode's podcast**
+
+Needs: staff: any staff session, or the station key.
+
+Whether the episode is published as a podcast episode, its files, who published it, whether a caller is heard and when it comes down, whether the show is keyed, the limits, and why a publish would be refused now. Admins, producers and presenters; never an API token (1.5).
+
+| Parameter | In | Type | Needed | Meaning |
+|---|---|---|---|---|
+| `show` | path | string | yes | The show's slug |
+| `series` | path | integer (int32) | yes | The series' number in the show |
+| `episode` | path | integer (int32) | yes | The episode's number in the series |
+
+| Status | Meaning | Body |
+|---|---|---|
+| 200 | The state. | [PodcastView](#schema-podcastview) |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is a staff session whose role may not do this: the route is admin only. | [Problem](#schema-problem) |
+| 404 | There is no such thing. | [Problem](#schema-problem) |
+| 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
+
+### PUT /api/v1/shows/{show}/series/{series}/episodes/{episode}/podcast
+
+**Publish an episode as a podcast, or replace its file**
+
+Needs: staff: any staff session, or the station key.
+
+The finished MP3 or M4A as the body (at most 3 hours; 700 MB for an MP3, 200 MB for an M4A): the station checks what it is, writes in the title, the card and the tags, and publishes it in the show's feed and on its page. It does not cut, convert or change its loudness. A published file is replaced, and the old one (and its Opus copy) deleted, only once the new one is in. `caller` (`yes` or `no`) must be sent unless the station saw a caller on air in the episode, when the file counts as having one. An episode with a caller comes down, and its file is deleted, when the programme-recordings period ends; where that period is nothing it is refused (409, `callers-not-kept`). Refused before the body is read: not aired (409 `not-aired`), a keyed show (409 `keyed`), no caller answer (422 `caller-answer`), the cards not drawn (409), no public address (503). The show's presenter, a producer or an admin; never an API token (1.5).
+
+| Parameter | In | Type | Needed | Meaning |
+|---|---|---|---|---|
+| `show` | path | string | yes | The show's slug |
+| `series` | path | integer (int32) | yes | The series' number in the show |
+| `episode` | path | integer (int32) | yes | The episode's number in the series |
+| `caller` | query | string | no | `yes` or `no`. Needed unless the station saw a caller on air in the episode (then the file counts as having one, whatever is sent). |
+
+Request body (`application/octet-stream`): [File](#schema-file). The MP3 or M4A.
+
+| Status | Meaning | Body |
+|---|---|---|
+| 200 | The episode's podcast state, published. | [PodcastView](#schema-podcastview) |
+| 400 | The upload did not arrive whole (`broken`). | [Problem](#schema-problem) |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is a staff session whose role may not do this: the route is admin only. | [Problem](#schema-problem) |
+| 404 | There is no such thing. | [Problem](#schema-problem) |
+| 409 | It does not fit the current state (or the desk refused it). | [Problem](#schema-problem) |
+| 413 | Larger than the station takes (`too-big`). | [Problem](#schema-problem) |
+| 422 | The request is well formed but not acceptable; the sentence names the problem, and `field` the field. | [Problem](#schema-problem) |
+| 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
+| 507 | Too little free disk space (`no-room`). | [Problem](#schema-problem) |
+
+### DELETE /api/v1/shows/{show}/series/{series}/episodes/{episode}/podcast
+
+**Unpublish an episode**
+
+Needs: staff: any staff session, or the station key.
+
+It leaves the show's podcast feed and its page, and the station deletes its files. Copies already downloaded cannot be called back. Allowed for a keyed show's file published before. As publishing (1.5).
+
+| Parameter | In | Type | Needed | Meaning |
+|---|---|---|---|---|
+| `show` | path | string | yes | The show's slug |
+| `series` | path | integer (int32) | yes | The series' number in the show |
+| `episode` | path | integer (int32) | yes | The episode's number in the series |
+
+| Status | Meaning | Body |
+|---|---|---|
+| 200 | The episode's podcast state, not published. | [PodcastView](#schema-podcastview) |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is a staff session whose role may not do this: the route is admin only. | [Problem](#schema-problem) |
+| 404 | There is no such thing. | [Problem](#schema-problem) |
+| 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
+
+### GET /api/v1/shows/{show}/series/{series}/episodes/{episode}/podcast/audio
+
+**Listen to a published episode**
+
+Needs: staff: any staff session, or the station key.
+
+The published file, with ranges, for staff: with a staff bearer, or a ticket from `listen`. Served for a keyed show's file published before too (never to the public). Admins, producers and presenters; never an API token. Where the station sets `publishing.listen_public` (Cloudron), its public address passes this route with a ticket only, the ticket being the credential (1.5).
+
+| Parameter | In | Type | Needed | Meaning |
+|---|---|---|---|---|
+| `show` | path | string | yes | The show's slug |
+| `series` | path | integer (int32) | yes | The series' number in the show |
+| `episode` | path | integer (int32) | yes | The episode's number in the series |
+| `file` | query | string | no | `enclosure` (the MP3 or M4A, the default) or `opus`. |
+| `ticket` | query | string | no | A ticket from the `listen` route, for an audio element. |
+
+| Status | Meaning | Body |
+|---|---|---|
+| 200 | The file. |  |
+| 206 | The range asked for. |  |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is a staff session whose role may not do this: the route is admin only. | [Problem](#schema-problem) |
+| 404 | There is no such thing. | [Problem](#schema-problem) |
+
+### POST /api/v1/shows/{show}/series/{series}/episodes/{episode}/podcast/listen
+
+**A ticket to listen to a published episode**
+
+Needs: staff: any staff session, or the station key.
+
+For a plain audio element: the `audio` route's path with a ticket that opens that one file, with ranges, for 15 minutes; with `publishing.listen_public` set, the whole address on the station's public address. Works for a keyed show's file published before (staff only). Admins, producers and presenters (1.5).
+
+| Parameter | In | Type | Needed | Meaning |
+|---|---|---|---|---|
+| `show` | path | string | yes | The show's slug |
+| `series` | path | integer (int32) | yes | The series' number in the show |
+| `episode` | path | integer (int32) | yes | The episode's number in the series |
+| `file` | query | string | no | `enclosure` (the MP3 or M4A, the default) or `opus`. |
+| `ticket` | query | string | no | A ticket from the `listen` route, for an audio element. |
+
+| Status | Meaning | Body |
+|---|---|---|
+| 200 | The ticket. | [ListenTicket](#schema-listenticket) |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is a staff session whose role may not do this: the route is admin only. | [Problem](#schema-problem) |
+| 404 | There is no such thing. | [Problem](#schema-problem) |
+
+### PUT /api/v1/shows/{show}/series/{series}/episodes/{episode}/podcast/opus
+
+**Add an Opus copy to a published episode**
+
+Needs: staff: any staff session, or the station key.
+
+An Ogg Opus file of the same episode as the body (at most 3 hours and 200 MB): apps that play Opus get it. It replaces an earlier copy. The episode must be published (409 otherwise) and the show open to everyone (409 `keyed`). As publishing (1.5).
+
+| Parameter | In | Type | Needed | Meaning |
+|---|---|---|---|---|
+| `show` | path | string | yes | The show's slug |
+| `series` | path | integer (int32) | yes | The series' number in the show |
+| `episode` | path | integer (int32) | yes | The episode's number in the series |
+
+Request body (`application/octet-stream`): [File](#schema-file). The Ogg Opus file.
+
+| Status | Meaning | Body |
+|---|---|---|
+| 200 | The episode's podcast state. | [PodcastView](#schema-podcastview) |
+| 400 | The upload did not arrive whole. | [Problem](#schema-problem) |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is a staff session whose role may not do this: the route is admin only. | [Problem](#schema-problem) |
+| 404 | There is no such thing. | [Problem](#schema-problem) |
+| 409 | It does not fit the current state (or the desk refused it). | [Problem](#schema-problem) |
+| 413 | Larger than the station takes. | [Problem](#schema-problem) |
+| 422 | The request is well formed but not acceptable; the sentence names the problem, and `field` the field. | [Problem](#schema-problem) |
+| 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
+| 507 | Too little free disk space. | [Problem](#schema-problem) |
 
 ### PUT /api/v1/shows/{show}/series/{series}/rule
 
@@ -1946,17 +2096,82 @@ The station's zone and whether anyone has chosen it (ADR-0189), and the settings
 
 The music library.
 
+### GET /api/v1/library/between-shows
+
+**Play between shows**
+
+Needs: staff: any staff session, or the station key; or an API token with `playout:read`.
+
+The library's categories, which are ticked for automation to play between shows, and whether the station's default clock was set another way (1.5).
+
+| Status | Meaning | Body |
+|---|---|---|
+| 200 | Play between shows. | [BetweenBody](#schema-betweenbody) |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is an API token without the scope this route needs ("This API token does not hold the `…` scope."); or a staff session whose role may not do this. | [Problem](#schema-problem) |
+| 429 | Too many requests just now: per address on the open routes, per API token elsewhere. `Retry-After` says how many seconds to wait. | [Problem](#schema-problem) |
+| 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
+
+### PUT /api/v1/library/between-shows
+
+**Change Play between shows**
+
+Needs: an admin: a staff session with the `admin` role, or the station key.
+
+The station writes one clock, `Between shows`, that plays the ticked categories in turn, makes it the default clock (the hours the week gives no other clock) and makes the plan again from the next whole hour, a week ahead. A default clock set another way is never replaced without `replace: true` (409 otherwise, and nothing changes). An empty list removes the clock and, when it was the default, the default (1.5).
+
+Request body: [BetweenInput](#schema-betweeninput).
+
+| Status | Meaning | Body |
+|---|---|---|
+| 200 | Play between shows as saved, and the new plan's gaps. | [BetweenSaved](#schema-betweensaved) |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is a staff session whose role may not do this: the route is admin only. | [Problem](#schema-problem) |
+| 409 | It does not fit the current state (or the desk refused it). | [Problem](#schema-problem) |
+| 422 | The request is well formed but not acceptable; the sentence names the problem, and `field` the field. | [Problem](#schema-problem) |
+| 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
+
+### GET /api/v1/library/space
+
+**The library's space**
+
+Needs: staff: any staff session, or the station key; or an API token with `playout:read`.
+
+What the library's files take, what the disk has free, what an upload must leave free, and the upload limits (1.5).
+
+| Status | Meaning | Body |
+|---|---|---|
+| 200 | The space. | [SpaceBody](#schema-spacebody) |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is an API token without the scope this route needs ("This API token does not hold the `…` scope."); or a staff session whose role may not do this. | [Problem](#schema-problem) |
+| 429 | Too many requests just now: per address on the open routes, per API token elsewhere. `Retry-After` says how many seconds to wait. | [Problem](#schema-problem) |
+| 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
+
 ### GET /api/v1/library/tracks
 
 **The music library**
 
 Needs: staff: any staff session, or the station key; or an API token with `playout:read`.
 
+The tracks that match the search and filters, sorted, a page at a time, each with `planned_uses` (how many items of the planned log name it in the next 24 hours), with the totals for the whole library. Everything left out: every track by title. Admins, producers and presenters (1.5: screeners no longer); token `playout:read`.
+
+| Parameter | In | Type | Needed | Meaning |
+|---|---|---|---|---|
+| `q` | query | string | no | Words found in the title, the artist or the album, any case. |
+| `category` | query | string | no | One category. |
+| `length` | query | string | no | `short` (under 1 minute), `mid` (1 to 10 minutes) or `long` (over 10 minutes). |
+| `loudness` | query | string | no | `near` (within 3 LU of the library's level as it came in), `quieter`, `louder` or `unmeasured`. |
+| `playing` | query | string | no | `on` or `off`. |
+| `sort` | query | string | no | `title` (the default), `artist`, `category`, `length` (short first), `loudness` (quiet first) or `added` (newest first). |
+| `offset` | query | integer | no | The first track to give, counted from 0. |
+| `limit` | query | integer | no | How many to give, at most 1000; left out, every one from `offset`. |
+
 | Status | Meaning | Body |
 |---|---|---|
 | 200 | The tracks. | [TracksBody](#schema-tracksbody) |
 | 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
 | 403 | The bearer is an API token without the scope this route needs ("This API token does not hold the `…` scope."); or a staff session whose role may not do this. | [Problem](#schema-problem) |
+| 422 | The request is well formed but not acceptable; the sentence names the problem, and `field` the field. | [Problem](#schema-problem) |
 | 429 | Too many requests just now: per address on the open routes, per API token elsewhere. `Retry-After` says how many seconds to wait. | [Problem](#schema-problem) |
 | 500 | The database refused. | [Problem](#schema-problem) |
 | 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
@@ -1971,24 +2186,50 @@ An audio file as the body, the track's words in the query: the media worker norm
 
 | Parameter | In | Type | Needed | Meaning |
 |---|---|---|---|---|
-| `title` | query | string | yes |  |
-| `artist` | query | string | yes |  |
+| `title` | query | string | no | Left out or empty: the file's own tags give it (1.5); with neither, 422 `needs-details`. |
+| `artist` | query | string | no | As `title`. |
 | `category` | query | string | yes |  |
 | `album` | query | string | no |  |
 | `label` | query | string | no |  |
 | `isrc` | query | string | no |  |
 
-Request body (`application/octet-stream`): [File](#schema-file). The audio file, at most `playout.library_max_upload_mb`.
+Request body (`application/octet-stream`): [File](#schema-file). The audio file, at most `playout.library_max_upload_mb` (700 MB by default) and `playout.library_max_seconds` long (3 hours by default). It is received into a temporary file and never held whole in memory.
 
 | Status | Meaning | Body |
 |---|---|---|
 | 201 | The track. | [Track](#schema-track) |
+| 400 | The upload did not arrive whole. | [Problem](#schema-problem) |
 | 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
 | 403 | The bearer is an API token without the scope this route needs ("This API token does not hold the `…` scope."); or a staff session whose role may not do this. | [Problem](#schema-problem) |
 | 413 | The file is larger than `playout.library_max_upload_mb`. | [Problem](#schema-problem) |
 | 422 | The request is well formed but not acceptable; the sentence names the problem, and `field` the field. | [Problem](#schema-problem) |
 | 429 | Too many requests just now: per address on the open routes, per API token elsewhere. `Retry-After` says how many seconds to wait. | [Problem](#schema-problem) |
 | 500 | The media worker or the library failed. | [Problem](#schema-problem) |
+| 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
+| 507 | The file, or the FLAC it becomes, would leave less than `playout.library_min_free_mb` free on the station's disk. | [Problem](#schema-problem) |
+
+### PATCH /api/v1/library/tracks/{id}
+
+**Change a track**
+
+Needs: staff: any staff session, or the station key; or an API token with `library:write`.
+
+Its words, its category, or its switch (`enabled: false` switches it off: automation stops choosing it). A field left out stays. Changing the category or the switch makes the plan again from the next whole hour, a week ahead. An admin or a producer (1.5).
+
+| Parameter | In | Type | Needed | Meaning |
+|---|---|---|---|---|
+| `id` | path | string (uuid) | yes | The track |
+
+Request body: [TrackPatch](#schema-trackpatch).
+
+| Status | Meaning | Body |
+|---|---|---|
+| 200 | The track as saved. | [PatchedBody](#schema-patchedbody) |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is an API token without the scope this route needs ("This API token does not hold the `…` scope."); or a staff session whose role may not do this. | [Problem](#schema-problem) |
+| 404 | There is no such thing. | [Problem](#schema-problem) |
+| 422 | The request is well formed but not acceptable; the sentence names the problem, and `field` the field. | [Problem](#schema-problem) |
+| 429 | Too many requests just now: per address on the open routes, per API token elsewhere. `Retry-After` says how many seconds to wait. | [Problem](#schema-problem) |
 | 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
 
 ### DELETE /api/v1/library/tracks/{id}
@@ -2009,6 +2250,48 @@ Needs: staff: any staff session, or the station key; or an API token with `libra
 | 404 | There is no such thing. | [Problem](#schema-problem) |
 | 429 | Too many requests just now: per address on the open routes, per API token elsewhere. `Retry-After` says how many seconds to wait. | [Problem](#schema-problem) |
 | 500 | The database refused. | [Problem](#schema-problem) |
+| 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
+
+### GET /api/v1/library/tracks/{id}/audio
+
+**Listen to a track**
+
+Needs: staff: any staff session, or the station key.
+
+The track's FLAC as the library keeps it (at its own level: playout applies `gain_db`), with ranges, for staff to listen to: with a staff bearer, or with a ticket from `POST .../listen` for an audio element. Admins, producers and presenters; never an API token. Where the station sets `publishing.listen_public` (Cloudron), its public address passes this route with a ticket only, the ticket being the credential (1.5).
+
+| Parameter | In | Type | Needed | Meaning |
+|---|---|---|---|---|
+| `id` | path | string (uuid) | yes | The track |
+| `ticket` | query | string | no | A ticket from the `listen` route; without one, the request needs a staff bearer. |
+
+| Status | Meaning | Body |
+|---|---|---|
+| 200 | The FLAC. | any (`audio/flac`) |
+| 206 | The range asked for. |  |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is a staff session whose role may not do this: the route is admin only. | [Problem](#schema-problem) |
+| 404 | There is no such thing. | [Problem](#schema-problem) |
+| 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
+
+### POST /api/v1/library/tracks/{id}/listen
+
+**A ticket to listen to a track**
+
+Needs: staff: any staff session, or the station key.
+
+For a plain audio element, which cannot send the window's bearer: the track's audio path with a ticket that opens that one file, with ranges, for 15 minutes; with `publishing.listen_public` set, the whole address on the station's public address. Admins, producers and presenters; never an API token (1.5).
+
+| Parameter | In | Type | Needed | Meaning |
+|---|---|---|---|---|
+| `id` | path | string (uuid) | yes | The track |
+
+| Status | Meaning | Body |
+|---|---|---|
+| 200 | The ticket. | [ListenTicket](#schema-listenticket) |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is a staff session whose role may not do this: the route is admin only. | [Problem](#schema-problem) |
+| 404 | There is no such thing. | [Problem](#schema-problem) |
 | 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
 
 ## Routes: reports
@@ -4364,6 +4647,71 @@ Removes the key and everything kept about it: its log, devices and use records (
 | 404 | There is no such thing. | [Problem](#schema-problem) |
 | 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
 
+### POST /api/v1/listener-keys/{id}/address
+
+**Give a listener key a personal stream address**
+
+Needs: staff: any staff session, or the station key; or an API token with `keys:manage`.
+
+A producer, an admin, or an API token with `keys:manage`. Makes the key's personal stream address (`/members/<address>.opus`, and `.mp3` when the station has its MP3 stream on), for a radio app, a smart speaker or a relay that cannot enter a key. A key that had one gets a new one: the old address stops at once, and a stream open on it ends within seconds. The address plays only the keyed show on now that the key opens, and only while the key works: revoking, pausing or ending the key stops it, its devices count against the key's device limit, and its listens against its listens. Logged (`address_made`). 409 for a key that was revoked.
+
+| Parameter | In | Type | Needed | Meaning |
+|---|---|---|---|---|
+| `id` | path | string (uuid) | yes | The key's id. |
+
+| Status | Meaning | Body |
+|---|---|---|
+| 200 | The addresses. | [ListenerKeyStreamAddress](#schema-listenerkeystreamaddress) |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is an API token without the scope this route needs ("This API token does not hold the `…` scope."); or a staff session whose role may not do this. | [Problem](#schema-problem) |
+| 404 | There is no such thing. | [Problem](#schema-problem) |
+| 409 | It does not fit the current state (or the desk refused it). | [Problem](#schema-problem) |
+| 429 | Too many requests just now: per address on the open routes, per API token elsewhere. `Retry-After` says how many seconds to wait. | [Problem](#schema-problem) |
+| 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
+
+### DELETE /api/v1/listener-keys/{id}/address
+
+**Take a listener key's personal stream address away**
+
+Needs: staff: any staff session, or the station key; or an API token with `keys:manage`.
+
+A producer, an admin, or an API token with `keys:manage`. The address stops at once (a stream open on it ends within seconds); the key itself goes on working. Logged (`address_removed`). 404 when the key has none.
+
+| Parameter | In | Type | Needed | Meaning |
+|---|---|---|---|---|
+| `id` | path | string (uuid) | yes | The key's id. |
+
+| Status | Meaning | Body |
+|---|---|---|
+| 204 | Taken away. |  |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is an API token without the scope this route needs ("This API token does not hold the `…` scope."); or a staff session whose role may not do this. | [Problem](#schema-problem) |
+| 404 | There is no such thing. | [Problem](#schema-problem) |
+| 429 | Too many requests just now: per address on the open routes, per API token elsewhere. `Retry-After` says how many seconds to wait. | [Problem](#schema-problem) |
+| 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
+
+### POST /api/v1/listener-keys/{id}/address/show
+
+**Show a listener key's personal stream address again**
+
+Needs: staff: any staff session, or the station key; or an API token with `keys:manage`.
+
+A producer, an admin, or an API token with `keys:manage`. The key's personal stream address, to copy it again. A POST, logged (`address_shown`, by whom). 404 when the key has none; 409 when the station's token key changed since it was made (make a new one).
+
+| Parameter | In | Type | Needed | Meaning |
+|---|---|---|---|---|
+| `id` | path | string (uuid) | yes | The key's id. |
+
+| Status | Meaning | Body |
+|---|---|---|
+| 200 | The addresses. | [ListenerKeyStreamAddress](#schema-listenerkeystreamaddress) |
+| 401 | No bearer, a wrong one, or a staff session that has ended ("Your sign-in has ended. Sign in again."). | [Problem](#schema-problem) |
+| 403 | The bearer is an API token without the scope this route needs ("This API token does not hold the `…` scope."); or a staff session whose role may not do this. | [Problem](#schema-problem) |
+| 404 | There is no such thing. | [Problem](#schema-problem) |
+| 409 | It does not fit the current state (or the desk refused it). | [Problem](#schema-problem) |
+| 429 | Too many requests just now: per address on the open routes, per API token elsewhere. `Retry-After` says how many seconds to wait. | [Problem](#schema-problem) |
+| 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
+
 ### GET /api/v1/listener-keys/{id}/devices
 
 **The devices that hold a listener key**
@@ -4598,7 +4946,7 @@ A producer, an admin, or an API token with `keys:manage`. Whether the show is `p
 
 Needs: staff: any staff session, or the station key.
 
-A producer or an admin (a staff session; never an API token: which shows are keyed is a person's decision). `rule` is `public` or `key`; `opens_at_ms` makes the show public from then on; `slate` is what the public hears meanwhile. Changing the rule changes who may hear the show at once for new listeners.
+A producer or an admin (a staff session; never an API token: which shows are keyed is a person's decision). `rule` is `public` or `key`; `opens_at_ms` makes the show public from then on; `slate` is what the public hears meanwhile, and `slate_cart` (1.5) the cart whose recording it hears for an `announcement` or a `teaser` (a cart of this station with a recording, else 422; `null`: the station's own slate). Changing the rule changes who may hear the show at once for new listeners.
 
 | Parameter | In | Type | Needed | Meaning |
 |---|---|---|---|---|
@@ -4759,6 +5107,25 @@ No bearer: the token in the path is the credential, and it must open sound. `mou
 |---|---|---|
 | 200 | The stream, until it is ended. | any (`audio/ogg`) |
 | 403 | The token does not open this stream now (`code` says why). |  |
+| 404 | There is no such thing. | [Problem](#schema-problem) |
+| 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
+
+### GET /members/{file}
+
+**A key's personal stream address**
+
+Needs: nobody (no bearer).
+
+No bearer: the address is the credential (staff make it: `POST /api/v1/listener-keys/{id}/address`). `file` is `<address>.opus`, or `<address>.mp3` when the station has its MP3 stream on. Plays the keyed show on now that the key opens, from the station's keyed stream, while the key works; it is a device of the key (the same app on the same network is the same device) and its connection begins a listen, as entering the key does. Refused (403 with a `code`) when nothing the key opens is on now (`not_on_now`), while one keyed show hands over to another (`changing_show`), for a key paused, revoked, ended or not yet started, at a limit of the key (`too_many_devices`, `people_limit`, `listens_used_up`), or for an address that is not one (`not_recognised`, counted as a wrong key). A refused connection uses no device and no listen. An open stream ends within seconds when the key is revoked or paused, at the key's end and the show's, and within 15 s when the address is taken away or replaced, its device signed out or the key narrowed. Wrong addresses are limited per address as keys are (429-like refusals carry `too_many_tries`).
+
+| Parameter | In | Type | Needed | Meaning |
+|---|---|---|---|---|
+| `file` | path | string | yes | `<address>.opus` or `<address>.mp3` |
+
+| Status | Meaning | Body |
+|---|---|---|
+| 200 | The stream, until it is ended. | any (`audio/ogg`) |
+| 403 | Not now, or not at all (`code` says why). |  |
 | 404 | There is no such thing. | [Problem](#schema-problem) |
 | 503 | The part of the station that answers is not configured or does not answer (the desk, the database, LiveKit, mail). | [Problem](#schema-problem) |
 
@@ -5088,6 +5455,42 @@ A ban: of a phone caller in the queue (the screener's), or of a number typed (an
 | `colour_slot` | integer (int32) | yes |  |
 | `name` | string | yes |  |
 
+### Schema: BetweenBody
+
+Play between shows as it stands.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `categories` | array of [CategoryView](#schema-categoryview) | yes | Every category in the library, with what is ticked. |
+| `clock` | string (uuid), or null | no | The clock Play between shows wrote, if any. |
+| `clock_count` | integer | yes | How many clocks the station has. |
+| `default_clock` | string (uuid), or null | no | The station's default clock, which plays every hour the week names no other. |
+| `default_clock_name` | string, or null | no | That clock's name, to say what would be replaced. |
+| `default_set_elsewhere` | boolean | yes | `true` when a default clock was set another way (the API, or the week's own settings): changing Play between shows then needs `replace: true`. |
+
+### Schema: BetweenInput
+
+The categories to play between shows.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `categories` | array of string | yes | The ticked categories, in the order the clock plays them; empty stops Play between shows (its clock is removed, and with it the default when it was that clock). |
+| `replace` | boolean | no | Replace a default clock that was set another way. Without it, that case is refused (409) and nothing changes. |
+
+### Schema: BetweenSaved
+
+What a change to Play between shows did.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `categories` | array of [CategoryView](#schema-categoryview) | yes | Every category in the library, with what is ticked. |
+| `clock` | string (uuid), or null | no | The clock Play between shows wrote, if any. |
+| `clock_count` | integer | yes | How many clocks the station has. |
+| `default_clock` | string (uuid), or null | no | The station's default clock, which plays every hour the week names no other. |
+| `default_clock_name` | string, or null | no | That clock's name, to say what would be replaced. |
+| `default_set_elsewhere` | boolean | yes | `true` when a default clock was set another way (the API, or the week's own settings): changing Play between shows then needs `replace: true`. |
+| `gaps` | array of string | yes | The plan, made again from the next whole hour a week ahead: what it could not fill. |
+
 ### Schema: BookingClash
 
 A booking refused because it would share time with another: the sentence, and the booking in the way.
@@ -5374,6 +5777,19 @@ The cart wall in the studio's view (every change is an event); the banks and car
 | `true_peak_dbtp` | number (float), or null | no |  |
 | `missing` | boolean | yes |  |
 | `playlists` | integer | yes | How many playlists hold it, the station's and every show's (1.4): removing it leaves a REMOVED row in each, so the removal says so first. |
+
+### Schema: CategoryView
+
+A category of the library, as Play between shows offers it.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `clocks` | array of string | yes | The clocks that play it (by name); empty: no clock does, so automation never plays it. |
+| `duration_ms_on` | integer (int64) | yes | The length of its tracks switched on, together. |
+| `name` | string | yes |  |
+| `ticked` | boolean | yes |  |
+| `tracks` | integer | yes |  |
+| `tracks_on` | integer | yes | Tracks switched on, and all tracks, in it. |
 
 ### Schema: Challenge
 
@@ -6229,6 +6645,17 @@ A file as the whole body: audio to normalise, a picture.
 
 string (binary)
 
+### Schema: FileView
+
+A published file as the episode records it.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `duration_ms` | integer (int64) | yes |  |
+| `file` | string | yes | Its name, served at `/media/episodes/{file}` while the show is open to everyone. |
+| `length` | integer (int64) | yes | Its size in bytes, and its length. |
+| `mime` | string | yes |  |
+
 ### Schema: FilesInput
 
 | Field | Type | Needed | Meaning |
@@ -6692,7 +7119,7 @@ A keyed show's window, as the desk's Playout panel tells it (1.3.2).
 | `confirmed` | boolean | yes | Playout itself answered at the last look (1.3.2). False while playout does not answer: then `kept` and `public_hears` are what the listener process's fallback does by design, not something playout said, and the studio words them as "not confirmed". True whenever playout answered, whatever it said. |
 | `end_ms` | integer (int64), or null | no | The scheduled end of that window, in milliseconds since the Unix epoch: what the desk sends after it is public. `null` when there is nothing to warn of: the window ends because the show opens to everyone then, or another keyed window keeps the public gate shut straight after it. |
 | `kept` | boolean | yes | Playout's public gate is shut, as playout itself answered at the last look (every two seconds), or playout is away and the listener process plays its own fallback: either way the public stream does not carry the show. False is the studio's alarm: playout refused, has keyed shows off, or does not know them. |
-| `public_hears` | string, or null | no | What the public stream plays meanwhile, as playout says: `slate_file` (the station's `keyed.slate`), `fallback` (its fallback files), `default_loop` (the loop WeaveSignal ships) or `silence`; `listener_fallback` while playout is away; `null` when it does not say (an older playout script) or the gate is not shut. |
+| `public_hears` | string, or null | no | What the public stream plays meanwhile, as playout says: `show` (the show's own slate, a cart's recording; 1.5), `slate_file` (the station's `keyed.slate`), `fallback` (its fallback files), `default_loop` (the loop WeaveSignal ships) or `silence`; `listener_fallback` while playout is away; `null` when it does not say (an older playout script) or the gate is not shut. |
 | `show` | string (uuid) | yes | The keyed show whose window is open (with its margins). |
 
 ### Schema: KeyedShowList
@@ -6787,6 +7214,17 @@ The last sweep, as logged.
 ### Schema: Level
 
 one of `warning`, `serious`
+
+### Schema: Limits
+
+What publishing takes, for the studio to say before sending.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `max_m4a_bytes` | integer (int64) | yes |  |
+| `max_mp3_bytes` | integer (int64) | yes |  |
+| `max_opus_bytes` | integer (int64) | yes |  |
+| `max_seconds` | number (double) | yes |  |
 
 ### Schema: Link
 
@@ -6928,6 +7366,15 @@ A show a key opens.
 | `name` | string | yes |  |
 | `slug` | string | yes |  |
 
+### Schema: ListenTicket
+
+A ticket to listen with.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `expires_ms` | integer (int64) | yes | When the ticket ends, in Unix milliseconds; a request after it is refused (401). |
+| `path` | string | yes | What to give an audio element, with the ticket: a path on the station's own address, or, where the station sets `publishing.listen_public` (its own address is behind a login an audio element cannot pass, as on Cloudron), the whole address on its public address (`https://…`), to be used as it is. |
+
 ### Schema: ListenToken
 
 | Field | Type | Needed | Meaning |
@@ -6990,6 +7437,7 @@ A key as staff see it: everything but its text, its sealed email and their hashe
 | `created_ms` | integer (int64) | yes |  |
 | `family_id` | string (uuid), or null | no |  |
 | `first_used_ms` | integer (int64), or null | no |  |
+| `has_address` | boolean | yes | Whether it has a personal stream address (1.5); the address itself is shown only by a deliberate call. |
 | `has_email` | boolean | yes | Whether an email address is kept (for the lost-key request and sending the key); the address itself is shown only by a deliberate call. |
 | `id` | string (uuid) | yes |  |
 | `kind` | [ListenerKeyKind](#schema-listenerkeykind) | yes |  |
@@ -7225,6 +7673,13 @@ One recipient of a family: a name, and optionally an email and a note.
 Where a key is in its life. A key that has expired is still `active`: the window decides.
 
 one of `active`, `paused`, `revoked`
+
+### Schema: ListenerKeyStreamAddress
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `mp3` | string, or null | no | The same as MP3, when the station has its MP3 stream on. |
+| `opus` | string | yes | The Opus stream at the key's personal address, `…/members/<address>.opus`: paste it into a radio app, a smart speaker's stream player or a relay. It plays the keyed show on now that the key opens, while the key works; at other times it is refused (403). |
 
 ### Schema: ListenerKeyTemplate
 
@@ -7776,6 +8231,16 @@ How the pass was issued.
 
 one of `call`, `invite`
 
+### Schema: PatchedBody
+
+What a change to a track did.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `gaps` | array of string | yes | What the new plan could not fill, in words. |
+| `replanned` | boolean | yes | Whether the plan from the next hour on was made again (a switch or a category changed). |
+| `track` | [TrackView](#schema-trackview) | yes |  |
+
 ### Schema: Period
 
 How long one kind of record is kept.
@@ -8038,6 +8503,38 @@ The station's playout settings (`playout_settings`).
 | `plays` | array of [Play](#schema-play) | yes |  |
 | `to_ms` | integer (int64) | yes |  |
 
+### Schema: PodcastRefusal
+
+Why a publish would be refused now, with its kind.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `error` | string | yes |  |
+| `kind` | string | yes | `not-aired`, `keyed` or `callers-not-kept`. |
+
+### Schema: PodcastView
+
+An episode's publishing state.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `caller_days` | integer (int32), or null | no | The programme-recordings period in days, which an episode with a caller follows: `null` when it has no end, 0 when nothing is kept after the show (an episode with a caller is then refused). |
+| `caller_heard` | boolean, or null | no | Whether a caller is heard in the published file. |
+| `callers_seen` | integer (int32) | yes | How many callers the station saw on air in this episode. More than 0: any file published counts as having a caller, whatever is answered. |
+| `comes_down_ms` | integer (int64), or null | no | When an episode with a caller comes down (Unix milliseconds): the published one's date when it has a caller, else the date a file with a caller would come down. `null`: never. |
+| `commercial_music` | boolean | yes | Whether the show is marked as playing commercial music (ADR-0219): the stronger reminder. |
+| `enclosure` | [FileView](#schema-fileview), or null | no |  |
+| `keyed` | boolean | yes | Whether the show is kept for people with a key now. |
+| `limits` | [Limits](#schema-limits) | yes |  |
+| `may_change` | boolean | yes | Whether the person asking may publish, replace and unpublish here. |
+| `opus` | [FileView](#schema-fileview), or null | no |  |
+| `published_by` | string, or null | no | Who published the file now public, and when (Unix milliseconds). |
+| `published_ms` | integer (int64), or null | no |  |
+| `refusal` | [PodcastRefusal](#schema-podcastrefusal), or null | no |  |
+| `state` | string | yes | `not-aired`, `not-published`, `published`, `held-back` (the show is kept for people with a key), `taken-down` (by the station, when the time callers agreed to ended) or `cannot-publish` (callers were on air and the station keeps nothing after the show). |
+| `taken_down_ms` | integer (int64), or null | no | When the station took it down and why. |
+| `taken_down_reason` | string, or null | no |  |
+
 ### Schema: Pool
 
 Which of the desk's cart players a cart sounds in.
@@ -8200,6 +8697,7 @@ A refusal or a failure: one plain sentence, and for a refused field its name.
 |---|---|---|---|
 | `error` | string | yes | What went wrong, in a sentence for a person. |
 | `field` | string, or null | no | The field that was refused, where the route names one (`422`). |
+| `kind` | string, or null | no | What kind of refusal it is, where a route tells them apart for the studio (1.5, uploads): `too-big`, `too-long`, `not-audio`, `no-room`, `broken`, `needs-details`, `not-aired`, `keyed`, `callers-not-kept`, `caller-answer`, `not-podcast`. |
 
 ### Schema: ProgrammeStatus
 
@@ -9214,6 +9712,7 @@ A show's access rule, as kept. A show with no row is public.
 | `rule` | string | yes | `public` or `key`. |
 | `show_id` | string (uuid) | yes |  |
 | `slate` | string | yes | What the public hears while the show is keyed: `announcement`, `fallback` or `teaser`. |
+| `slate_cart` | string (uuid), or null | no | The show's own slate (1.5): the cart whose recording the public hears, on a loop, while the show is on and `slate` is `announcement` or `teaser`; `null`, or a cart with no file: the station's slate. |
 | `slate_note` | string | yes | A line the announcement slate shows (a sign-up address, when the public programme returns); empty: the station's default. |
 | `updated_by` | string | yes |  |
 | `updated_ms` | integer (int64) | yes |  |
@@ -9225,6 +9724,7 @@ A show's access rule, as kept. A show with no row is public.
 | `opens_at_ms` | integer (int64), or null | no | From this moment the show is public whatever the rule says: early access, or the free part of a show (Unix milliseconds); `null` for never. |
 | `rule` | string | yes | `public` or `key`. |
 | `slate` | string | no | What the public hears while the show is keyed: `announcement` (default), `fallback` or `teaser`. |
+| `slate_cart` | string (uuid), or null | no | The show's own slate (1.5): one of the station's carts (the show's own bank's or the station's) whose recording the public hears on a loop while the show is on, for an `announcement` or a `teaser`; `null` or left out: the station's own slate. |
 | `slate_note` | string | no | A line for the announcement slate: where to get a key, when the public programme returns (at most 500 characters). |
 
 ### Schema: ShowDeleted
@@ -9491,6 +9991,22 @@ A source connected or due, as the studio sees it.
 | `listening` | boolean | yes | Whether the ingest is running and reporting. |
 | `post` | [PostView](#schema-postview), or null | no |  |
 | `sources` | array of [SourceView](#schema-sourceview) | yes |  |
+
+### Schema: SpaceBody
+
+The library's space.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `disk_bytes` | integer (int64) | yes |  |
+| `free_bytes` | integer (int64) | yes | The bytes free on the disk that holds the library, and its size. |
+| `max_seconds` | number (double) | yes |  |
+| `max_upload_bytes` | integer (int64) | yes | The largest upload (`playout.library_max_upload_mb`) and the longest track (`playout.library_max_seconds`), for the studio to say before sending. |
+| `min_free_bytes` | integer (int64) | yes | What an upload must leave free (`playout.library_min_free_mb`); an upload that would leave less is refused. |
+| `other_bytes` | integer (int64) | yes | What else the disk holds: its size, less what is free and what the library takes (the station's other files and anything else on the same disk). |
+| `tracks` | integer | yes |  |
+| `used_bytes` | integer (int64) | yes | The bytes the library's files take. |
+| `warn_free_bytes` | integer (int64) | yes | Under this much free, the studio warns (`SPACE LOW`): four times the reserve. |
 
 ### Schema: SrtDetails
 
@@ -9837,6 +10353,8 @@ A track in the library.
 
 | Field | Type | Needed | Meaning |
 |---|---|---|---|
+| `added_by` | string, or null | no | Who added it: a member of staff's name, `station key`, or an API token's name (1.5; tracks added before 1.5 have none). |
+| `added_ms` | integer (int64), or null | no | When it was added, in Unix milliseconds (1.5; read from the library, ignored on a write). |
 | `album` | string | yes |  |
 | `artist` | string | yes |  |
 | `category` | string | yes |  |
@@ -9851,11 +10369,56 @@ A track in the library.
 | `title` | string | yes |  |
 | `true_peak_dbtp` | number (float), or null | no |  |
 
-### Schema: TracksBody
+### Schema: TrackPatch
+
+A track's changes: a field left out stays as it is.
 
 | Field | Type | Needed | Meaning |
 |---|---|---|---|
-| `tracks` | array of [Track](#schema-track) | yes |  |
+| `album` | string, or null | no |  |
+| `artist` | string, or null | no |  |
+| `category` | string, or null | no |  |
+| `enabled` | boolean, or null | no | `false` switches the track off: automation stops choosing it. |
+| `isrc` | string, or null | no | `null` or an empty string clears it. |
+| `label` | string, or null | no |  |
+| `title` | string, or null | no |  |
+
+### Schema: TrackView
+
+A track with how many items of the planned log still name it.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `added_by` | string, or null | no | Who added it: a member of staff's name, `station key`, or an API token's name (1.5; tracks added before 1.5 have none). |
+| `added_ms` | integer (int64), or null | no | When it was added, in Unix milliseconds (1.5; read from the library, ignored on a write). |
+| `album` | string | yes |  |
+| `artist` | string | yes |  |
+| `category` | string | yes |  |
+| `duration_ms` | integer (int32) | yes |  |
+| `enabled` | boolean | yes |  |
+| `file` | string | yes | The media worker's FLAC, `<uuid>.flac`, in the library directory. |
+| `gain_db` | number (float) | yes |  |
+| `id` | string (uuid) | yes |  |
+| `isrc` | string, or null | no |  |
+| `label` | string | yes |  |
+| `loudness_lufs` | number (float), or null | no |  |
+| `title` | string | yes |  |
+| `true_peak_dbtp` | number (float), or null | no |  |
+| `planned_uses` | integer (int32) | yes | Items still to play in the planned log that name this track (the log already made; a replan may choose it again unless it is switched off or deleted). |
+
+### Schema: TracksBody
+
+The tracks, and the totals the list's count line needs.
+
+| Field | Type | Needed | Meaning |
+|---|---|---|---|
+| `all` | integer | yes | The whole library: how many, their length together, and how many are switched off. |
+| `all_ms` | integer (int64) | yes |  |
+| `library_lufs` | number (double) | yes | The library's level (LUFS), against which `near`, `quieter` and `louder` are read. |
+| `matching` | integer | yes | How many match, and their length together. |
+| `matching_ms` | integer (int64) | yes |  |
+| `switched_off` | integer | yes |  |
+| `tracks` | array of [TrackView](#schema-trackview) | yes | The page of tracks that match, in order, each with its planned uses. |
 
 ### Schema: TrunkStatus
 

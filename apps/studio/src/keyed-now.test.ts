@@ -86,6 +86,11 @@ describe('the desk’s What the public hears now', () => {
     expect(text(p)).not.toContain('not confirmed');
   });
 
+  it('kept with the show’s own slate (1.5): says so', () => {
+    const p = panel({ show: SHOW, kept: true, confirmed: true, public_hears: 'show' });
+    expect(text(p)).toContain('they hear the show’s own slate until it ends');
+  });
+
   it('not kept: the alarm, as playout said', () => {
     const p = panel({ show: SHOW, kept: false, confirmed: true, public_hears: null });
     expect(p).toMatch(/data-standing="not-kept"/);

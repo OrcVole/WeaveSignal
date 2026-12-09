@@ -156,6 +156,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::video::routes(&state))
         // Playout, the schedule, the logs and now playing (M4).
         .merge(crate::onair_api::routes(&state))
+        .merge(crate::library::routes())
         // Retention: the Jurisdiction setting, holds, the sweeper (ADRs 0113-0116).
         .merge(crate::retention::routes())
         // Staff accounts and sign-in (ADR-0127).
@@ -190,8 +191,23 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::access_keys::routes())
         .merge(crate::access_listen::routes())
         .merge(crate::access_serve::routes())
-        .layer(TraceLayer::new_for_http())
+        // A key's personal stream address (1.5).
+        .merge(crate::access_address::routes())
+        .layer(TraceLayer::new_for_http().make_span_with(request_span))
         .with_state(state)
+}
+
+/// The span of a request, as tower-http's default (debug), but with the path only (never the
+/// query, which may hold a listening ticket) and a personal stream address
+/// (`/members/<address>.opus`, a long-lived secret) left out of the path it records.
+pub(crate) fn request_span(req: &axum::http::Request<axum::body::Body>) -> tracing::Span {
+    let path = req.uri().path();
+    let shown = if path.starts_with("/members/") {
+        "/members/…"
+    } else {
+        path
+    };
+    tracing::debug_span!("request", method = %req.method(), path = %shown, version = ?req.version())
 }
 
 /// A problem, as JSON with a plain sentence.
@@ -207,6 +223,32 @@ pub(crate) fn problem(code: StatusCode, detail: impl Into<String>) -> Response {
         }),
     )
         .into_response()
+}
+
+/// A refusal with its kind beside the sentence (1.5): the studio tells refusals of an upload
+/// apart by `kind`, never by the words.
+pub(crate) fn problem_kind(
+    code: StatusCode,
+    kind: &'static str,
+    detail: impl Into<String>,
+) -> Response {
+    problem_with(code, kind, detail, serde_json::Value::Null)
+}
+
+/// [`problem_kind`] with more fields (an object's members are added to the answer).
+pub(crate) fn problem_with(
+    code: StatusCode,
+    kind: &'static str,
+    detail: impl Into<String>,
+    more: serde_json::Value,
+) -> Response {
+    let mut body = serde_json::json!({ "error": detail.into(), "kind": kind });
+    if let (Some(b), serde_json::Value::Object(m)) = (body.as_object_mut(), more) {
+        for (k, v) in m {
+            b.entry(k).or_insert(v);
+        }
+    }
+    (code, Json(body)).into_response()
 }
 
 /// Compare in time that does not depend on where the inputs differ.
@@ -3278,6 +3320,8 @@ mod tests {
                 nbf: now / 1000 - 20,
                 exp: now / 1000 + 600,
                 device: None,
+                listen_until: None,
+                listen_from: None,
             })
         };
         let get = |uri: String| {
@@ -3358,6 +3402,8 @@ mod tests {
                 nbf: now / 1000 - 20,
                 exp: now / 1000 + 600,
                 device: None,
+                listen_until: None,
+                listen_from: None,
             },
         );
         for t in ["nonsense", foreign.as_str()] {
@@ -3548,6 +3594,8 @@ mod tests {
             nbf: now / 1000 - 20,
             exp: now / 1000 + 600,
             device: None,
+            listen_until: None,
+            listen_from: None,
         });
         let get = |uri: String| {
             let app = app.clone();
@@ -3669,6 +3717,8 @@ mod tests {
                 nbf: now / 1000 - 20,
                 exp: now / 1000 + 600,
                 device: None,
+                listen_until: None,
+                listen_from: None,
             })
         };
         // The status and, when refused, the refusal's code.

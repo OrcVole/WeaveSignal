@@ -394,6 +394,11 @@ pub struct Links {
     /// The library's loudness target (LUFS) and longest track (seconds), for imports.
     pub library_lufs: f64,
     pub library_max_seconds: f64,
+    /// What an upload must leave free on the library's disk, in megabytes (1.5).
+    pub library_min_free_mb: u64,
+    /// What a track's `listen` ticket path is put after: empty, the path alone (the studio adds
+    /// the station's address); else the public address (`publishing.listen_public`, 1.5).
+    pub listen_base: String,
 }
 
 /// Held while the log is generated (see `OnAir::generation_lock`); dropping it releases both locks.

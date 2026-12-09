@@ -59,6 +59,38 @@
     }
   }
 
+  // ---- the personal stream address (1.5) ----
+  // For a radio app, a smart speaker or a relay: an address that plays the keyed show on now while
+  // the key works. Copy asks the station for it (logged); Make gives a new one in place of any old.
+  let addressSaid = $state('');
+  async function addressDo(name: string, run: () => Promise<string>) {
+    if (working) return;
+    working = name;
+    problem = '';
+    addressSaid = '';
+    try {
+      addressSaid = await run();
+      void openKey(key.id, false);
+    } catch (e) {
+      problem = actionProblem(e);
+    } finally {
+      working = '';
+    }
+  }
+  const copyAddress = (fresh: boolean) =>
+    addressDo(fresh ? 'address-make' : 'address-copy', async () => {
+      const a = fresh ? await api.makeAddress(key.id) : await api.showAddress(key.id);
+      await navigator.clipboard.writeText(a.opus);
+      return fresh && key.has_address
+        ? 'A new stream address is copied. The old one has stopped working.'
+        : 'The stream address is copied. Paste it into the radio app.';
+    });
+  const dropAddress = () =>
+    addressDo('address-remove', async () => {
+      await api.removeAddress(key.id);
+      return 'The stream address is taken away. The key itself still works.';
+    });
+
   // ---- extend ----
   let extendOpen = $state(false);
   let untilEl = $state<HTMLDialogElement | null>(null);
@@ -310,6 +342,20 @@
     <dd>{limitsWords(key)}</dd>
     <dt>Email</dt>
     <dd>{emailFact(key.has_email, mail)}</dd>
+    <dt>Stream address</dt>
+    <dd data-testid="key-address">
+      {key.has_address ? 'Made, for a radio app or a smart speaker.' : 'None.'}
+      {#if live}
+        {#if key.has_address}
+          <button type="button" class="linkish" disabled={!!working} onclick={() => copyAddress(false)}>Copy</button>
+          · <button type="button" class="linkish" disabled={!!working} onclick={() => copyAddress(true)}>Make a new one</button>
+          · <button type="button" class="linkish" disabled={!!working} onclick={dropAddress}>Take it away</button>
+        {:else}
+          <button type="button" class="linkish" disabled={!!working} onclick={() => copyAddress(true)}>Make one and copy it</button>
+        {/if}
+      {/if}
+      {#if addressSaid}<span class="small block" role="status">{addressSaid}</span>{/if}
+    </dd>
     {#if key.note}
       <dt>Note</dt>
       <dd>{key.note}</dd>

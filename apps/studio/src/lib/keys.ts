@@ -106,6 +106,8 @@ export const MEDIA_WORD: Record<KeyMedia, string> = { both: 'Sound and picture',
  *  view's `keyed.public_hears`). */
 export function publicHearsWords(kind: string | null | undefined): string {
   switch (kind) {
+    case 'show':
+      return 'the show’s own slate';
     case 'slate_file':
       return 'the station’s slate';
     case 'fallback':
@@ -333,6 +335,13 @@ export function logWords(e: KeyLogEntry, zone = ''): string {
       return `Its holder asked for it again (Lost your key?)${d.sent === true ? ': the station emailed it' : d.sent === false ? ': nothing was sent' : ''}`;
     case 'device_ended':
       return 'A device was signed out';
+    // Its personal stream address (1.5).
+    case 'address_made':
+      return d.replaced === true ? 'Given a new stream address (the old one stopped)' : 'Given a stream address';
+    case 'address_shown':
+      return 'Its stream address was shown';
+    case 'address_removed':
+      return 'Its stream address was taken away';
     default:
       return e.action.replaceAll('_', ' ');
   }

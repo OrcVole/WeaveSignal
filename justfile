@@ -33,9 +33,11 @@ export LIQ_IMAGE := env("LIQ_IMAGE", liquidsoap_image)
 export LIQUIDSOAP_IMAGE := env("LIQUIDSOAP_IMAGE", liquidsoap_image)
 livekit_image := "docker.io/livekit/livekit-server:v1.13.10"
 # Test containers' names and the throwaway database's port: settable, so two worktrees can run
-# their gates at once (`WEAVESIGNAL_TEST_PREFIX=weavesignal-carts WEAVESIGNAL_TEST_PG_PORT=31432`).
+# their gates at once. The prefix also moves every stack test's ports into a band of its own
+# (tests/lib/ports.sh, 1.5): `WEAVESIGNAL_TEST_PREFIX=ws-a just test-onair` beside
+# `WEAVESIGNAL_TEST_PREFIX=ws-b just test-carts`; unset, the ports are the ones written in the tests.
 test_prefix := env("WEAVESIGNAL_TEST_PREFIX", "weavesignal-m1")
-test_pg_port := env("WEAVESIGNAL_TEST_PG_PORT", "17432")
+test_pg_port := env("WEAVESIGNAL_TEST_PG_PORT", `tests/lib/ports.sh port 17432`)
 # The server image's tag; the Compose bundle runs SERVER_IMAGE (deploy/compose/.env.example).
 server_image := env("WEAVESIGNAL_SERVER_IMAGE", "localhost/weavesignal-server:m1")
 # The edge images (M7): the HLS edge and the audio relay.
@@ -232,7 +234,7 @@ test-onair:
 # And the edge in front of an HTTPS station reached by host name (run-edge-tls.sh, 26512).
 test-keyed: edge-image
     EDGE_IMAGE={{edge_image}} SKIP_BUILD=1 {{root}}/tests/keyed/run-edge-tls.sh
-    EDGE_IMAGE={{edge_image}} {{root}}/tests/keyed/run-stack.sh
+    EDGE_IMAGE={{edge_image}} RELAY_IMAGE={{relay_image}} {{root}}/tests/keyed/run-stack.sh
     {{root}}/tests/keyed/run-slate.sh
 
 # Playout's public gate and the keyed mounts alone (the 1.3.2 spike's test): keyed automation items
@@ -255,7 +257,7 @@ test-icecast-out: relay-image
 test-watchdog:
     {{root}}/tests/playout/run-watchdog.sh
 
-# A busy host stalls playout for a moment: the desk stays on the air (1.4)
+# A busy host stalls playout for a moment, up to 10 s: the desk stays on the air (1.4; 5 and 10 s from 1.5)
 test-stall:
     {{root}}/tests/playout/run-stall.sh
 
@@ -378,6 +380,18 @@ test-playlist-screens:
     node {{root}}/tests/playlist/shapes.mjs
     cd {{root}}/apps/studio && pnpm install --frozen-lockfile && pnpm build
     node {{root}}/tests/playlist/shoot.mjs
+
+# The Library tab and "Publish as a podcast" in the studio app (1.5) in a real browser against a
+# stand-in station: the frame with seven tabs in one row at 1,440 px, the list, a track's page,
+# adding files with their progress and Stop, listening through a ticket, Play between shows, the
+# space, and the episode editor's Podcast panel with its dialogs, in Dark, Light and Night at 100
+# and 120 % text. The stand-in's answers are first checked against the station's own description
+# (shapes.mjs). About ten minutes. Needs Playwright (set PLAYWRIGHT_CORE). Screenshots into OUT
+# (target/shots-library unless told). Not in `ci`.
+test-library-screens:
+    node {{root}}/tests/library/shapes.mjs
+    cd {{root}}/apps/studio && pnpm install --frozen-lockfile && pnpm build
+    node {{root}}/tests/library/shoot.mjs
 
 # Calendar files in the studio app in a real browser against a stand-in station (ADR-0281):
 # Subscribe…, Import a calendar…, and the Schedule toolbar held to one line with the legend
@@ -639,7 +653,7 @@ test-db:
     podman rm -f {{test_prefix}}-pg >/dev/null 2>&1 || true
     podman run -d --rm --name {{test_prefix}}-pg -p 127.0.0.1:{{test_pg_port}}:5432 -e POSTGRES_PASSWORD=test-only -e POSTGRES_DB=weavesignal docker.io/library/postgres:18 >/dev/null
     for i in $(seq 1 60); do podman exec {{test_prefix}}-pg pg_isready -h 127.0.0.1 -U postgres -d weavesignal >/dev/null 2>&1 && break; sleep 0.5; done
-    status=0; WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-model -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test carts_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test playlists_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test retention_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test shows_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test consent_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test rtmp_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test schedule_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test staff_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test tokens_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test setup_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test steps_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test sources_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test monitor_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test monitor_api_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test rehearsal_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test rehearsal_columns_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test keys_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-chat --test chat_db -- --ignored || status=$?; podman rm -f {{test_prefix}}-pg >/dev/null; exit $status
+    status=0; WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-model -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test carts_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test playlists_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test retention_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test shows_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test consent_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test rtmp_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test schedule_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test staff_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test tokens_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test setup_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test steps_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test sources_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test monitor_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test monitor_api_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test rehearsal_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test rehearsal_columns_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test keys_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-control --test library_db -- --ignored && WEAVESIGNAL_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:{{test_pg_port}}/weavesignal cargo test -p weavesignal-chat --test chat_db -- --ignored || status=$?; podman rm -f {{test_prefix}}-pg >/dev/null; exit $status
 
 # Every gate, in order, on this machine (there is no hosted CI): host crates, licences, the
 # desk in its image, the Liquidsoap scripts, the migrations, the documentation, the stack

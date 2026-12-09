@@ -17,6 +17,8 @@
 //! | `m` | `a` sound, `v` video, `av` both |
 //! | `nbf`, `exp` | from the show's window's lead to its tail and the HLS lag, in Unix seconds; never past the key's end |
 //! | `d` | the device's id, for the renewal (edges ignore it) |
+//! | `f` | from when it opens the show's keyed stream, when later than `nbf` (1.5): once the keyed show before it has left a relay's keyed mount; an edge refuses `/listen/k/` before then |
+//! | `l` | until when it opens the show's keyed stream, when sooner than `exp` (1.5): when the station stops serving the window's keyed listeners; an edge refuses and ends `/listen/k/` then |
 //!
 //! The token goes in the path (`/hls/k/<show>/<token>/live.m3u8`, `/listen/k/<show>/<token>/
 //! programme-keyed.opus`), never the query, so a playlist's relative addresses carry it to every
@@ -127,6 +129,8 @@ mod tests {
             nbf: now,
             exp: now + 120,
             device: Some("00000000-0000-0000-0000-000000000002".into()),
+            listen_until: None,
+            listen_from: None,
         }
     }
 

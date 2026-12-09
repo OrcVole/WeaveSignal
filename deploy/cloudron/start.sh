@@ -353,6 +353,15 @@ else
     public_url=$CLOUDRON_APP_ORIGIN
     log "PUBLIC_DOMAIN is not set: cards and feeds print $public_url, which may be behind Cloudron's login"
 fi
+# Listen in the studio (1.5): an audio element cannot pass Cloudron's login, so the station gives
+# its listening tickets as whole addresses on the public domain, which passes those two routes
+# with a ticket only (nginx below). Only when the public address is this app's public domain.
+listen_public=false
+if [[ -n $PUBLIC_DOMAIN && ${public_url%/} == "https://$PUBLIC_DOMAIN" ]]; then
+    listen_public=true
+else
+    log "Listen in the studio uses the app's own domain: an audio element cannot pass Cloudron's login there (set the public domain, and leave PUBLISHING_URL empty or at it)"
+fi
 
 # --- Public ports: present only when the administrator enabled them --------------------------
 LIVEKIT_MEDIA_PORT=${LIVEKIT_MEDIA_PORT:-}
@@ -650,6 +659,10 @@ socket = "$run/desk.sock"
 socket = "$run/playout.sock"
 listeners_socket = "$run/listeners.sock"
 library_dir = "$data/library"
+# Cloudron's own proxy refuses any upload over 100 MiB (413, before the app's login) and gives up
+# on one the station has not answered within about a minute (1.5 candidate on the test station,
+# 2026-12-06, tools/1.5/logs-T). 99 MB keeps the station's own refusal, in its own words, ahead of it.
+library_max_upload_mb = 99
 
 [carts]
 media_dir = "$data/carts"
@@ -691,6 +704,7 @@ forwarded_for = true
 
 [publishing]
 public_url = "$public_url"
+listen_public = $listen_public
 place = "${PUBLISHING_PLACE:-}"
 zone = "${PUBLISHING_ZONE:-Europe/London}"
 cards_dir = "$data/show-cards"
@@ -827,6 +841,11 @@ monitor_public='^/api/v1/monitor(/(token|events|go|not-yet|cue|handover|end-show
 # Calendar files (ADR-0281): the schedule and each show's, for a person's own calendar; and the
 # read-only JSON for a station's own website (ADR-0282, crates/control/src/open.rs). GET only.
 calendar_public='^/api/v1/public/(station|schedule|episodes|keyed-shows|schedule\.ics|shows/[a-z0-9-]+\.ics)$'
+# Listen in the studio (1.5): a library track's and a published episode's audio, with a ticket
+# from the station's `listen` routes (crates/control/src/library.rs, podcast.rs) as the only
+# credential: one file, 15 minutes, in the control plane's memory. GET only, and only with a
+# ticket; quoted in nginx (it has braces).
+library_listen_public='^/api/v1/(library/tracks/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/audio|shows/[a-z0-9]+(-[a-z0-9]+)*/series/[0-9]+/episodes/[0-9]+/podcast/audio)$'
 # The listener stream's mounts: the Opus one, and each MP3 one the station turns on
 # (ADR-0002, ADR-0232). Each read only, behind the stream's password when it has one, without ICY.
 stream_location() {
@@ -931,7 +950,7 @@ http {
         # server's (X-Forwarded-For included): the routes are closed here instead.
         location /api/v1/internal/ { return 404; }
         # The control plane. Its event streams are server-sent events: no buffering. Uploads:
-        # carts to 64 MB, library tracks to 200 MB.
+        # carts to 64 MB, library tracks and episode files to 700 MB (1.5).
         location /api/ {
             proxy_pass http://127.0.0.1:$CONTROL_PORT;
             # nginx passes none of the server's proxy headers to a location that sets its own:
@@ -941,7 +960,7 @@ http {
             proxy_set_header Connection "";
             proxy_buffering off;
             proxy_request_buffering off;
-            client_max_body_size 200m;
+            client_max_body_size 700m;
             proxy_read_timeout 1d;
         }
         location ~ ^/(feeds|cards|media/episodes)/ {
@@ -1091,6 +1110,22 @@ $stream_locations
             limit_except GET { deny all; }
             proxy_pass http://127.0.0.1:$CONTROL_PORT;
         }
+        # Listen in the studio (1.5): the two ticket audio routes, outside Cloudron's login (the
+        # studio's own domain keeps it). Without a ticket, 404 here; with a wrong or ended one,
+        # the control plane's 401. A bearer is never passed on: the ticket is the credential.
+        # Ranges pass; the station's Cache-Control (private, no-store) is kept.
+        location ~ "$library_listen_public" {
+            $pub_never
+            limit_except GET { deny all; }
+            if (\$arg_ticket = "") { return 404; }
+            proxy_pass http://127.0.0.1:$CONTROL_PORT;
+            proxy_set_header X-Forwarded-For \$remote_addr;
+            proxy_set_header Host \$host;
+            proxy_set_header Connection "";
+            proxy_set_header Authorization "";
+            proxy_buffering off;
+            proxy_read_timeout 1h;
+        }
         # The setup page is the admin's, on the app's own domain only (ADR-0237).
         location ~ ^/setup(/|\$) { return 404; }
         # So is the not-set-up page, which is the app's own domain's front page (1.1).
@@ -1111,6 +1146,21 @@ $stream_locations
         # carries the stream, so it can end it when the key is revoked or the show ends.
         location ^~ /listen/k/ {
             $pub_never
+            limit_except GET { deny all; }
+            proxy_pass http://127.0.0.1:$CONTROL_PORT;
+            proxy_set_header X-Forwarded-For \$remote_addr;
+            proxy_set_header Host \$host;
+            proxy_set_header Connection "";
+            proxy_set_header Icy-MetaData "";
+            proxy_buffering off;
+            proxy_read_timeout 1d;
+        }
+        # A key's personal stream address (1.5): /members/<address>.opus for a radio app. The
+        # control plane looks the address up and carries the keyed stream as above. Never logged
+        # here: the address is a long-lived secret.
+        location ^~ /members/ {
+            $pub_never
+            access_log off;
             limit_except GET { deny all; }
             proxy_pass http://127.0.0.1:$CONTROL_PORT;
             proxy_set_header X-Forwarded-For \$remote_addr;

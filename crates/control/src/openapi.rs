@@ -33,6 +33,11 @@ pub struct Problem {
     /// The field that was refused, where the route names one (`422`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    /// What kind of refusal it is, where a route tells them apart for the studio (1.5, uploads):
+    /// `too-big`, `too-long`, `not-audio`, `no-room`, `broken`, `needs-details`, `not-aired`,
+    /// `keyed`, `callers-not-kept`, `caller-answer`, `not-podcast`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 /// A file as the whole body: audio to normalise, a picture.
@@ -225,6 +230,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
         crate::app::Api::openapi(),
         crate::playlists::Api::openapi(),
         crate::onair_api::Api::openapi(),
+        crate::library::Api::openapi(),
+        crate::podcast::Api::openapi(),
         crate::retention::Api::openapi(),
         crate::staff::Api::openapi(),
         crate::shows::Api::openapi(),
@@ -251,6 +258,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
         crate::access_keys::Api::openapi(),
         crate::access_listen::Api::openapi(),
         crate::access_serve::Api::openapi(),
+        crate::access_address::Api::openapi(),
     ] {
         doc.merge(part);
     }
@@ -407,7 +415,9 @@ mod tests {
                         '(' => {
                             if depth == 0 {
                                 let w = word.rsplit("::").next().unwrap_or("").to_owned();
-                                if ["get", "post", "put", "delete", "patch"].contains(&w.as_str()) {
+                                if ["get", "head", "post", "put", "delete", "patch"]
+                                    .contains(&w.as_str())
+                                {
                                     out.insert((w.to_uppercase(), path.replace("{*", "{")));
                                 }
                             }

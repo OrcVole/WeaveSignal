@@ -39,6 +39,10 @@ pub struct Access {
     /// A line the announcement slate shows (a sign-up address, when the public programme
     /// returns); empty: the station's default.
     pub slate_note: String,
+    /// The show's own slate (1.5): the cart whose recording the public hears, on a loop, while
+    /// the show is on and `slate` is `announcement` or `teaser`; `null`, or a cart with no
+    /// file: the station's slate.
+    pub slate_cart: Option<Uuid>,
     pub updated_ms: i64,
     pub updated_by: String,
 }
@@ -48,7 +52,7 @@ const ACCESS_COLUMNS: &str = concat!(
     ms!("opens_at"),
     ", slate, slate_note, ",
     ms!("updated_at"),
-    ", updated_by"
+    ", updated_by, slate_cart"
 );
 
 fn access_of(r: &sqlx::postgres::PgRow) -> Result<Access, sqlx::Error> {
@@ -60,6 +64,7 @@ fn access_of(r: &sqlx::postgres::PgRow) -> Result<Access, sqlx::Error> {
         slate_note: r.try_get(4)?,
         updated_ms: r.try_get(5)?,
         updated_by: r.try_get(6)?,
+        slate_cart: r.try_get(7)?,
     })
 }
 
@@ -100,11 +105,12 @@ pub async fn set_access(
     by: &str,
 ) -> Result<Access, sqlx::Error> {
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO show_access (station_id, show_id, rule, opens_at, slate, slate_note, updated_by)
-         VALUES ($1, $2, $3, CASE WHEN $4::float8 IS NULL THEN NULL ELSE to_timestamp($4::float8 / 1000) END, $5, $6, $7)
+        "INSERT INTO show_access (station_id, show_id, rule, opens_at, slate, slate_note, updated_by, slate_cart)
+         VALUES ($1, $2, $3, CASE WHEN $4::float8 IS NULL THEN NULL ELSE to_timestamp($4::float8 / 1000) END, $5, $6, $7, $8)
          ON CONFLICT (station_id, show_id) DO UPDATE
            SET rule = EXCLUDED.rule, opens_at = EXCLUDED.opens_at, slate = EXCLUDED.slate,
-               slate_note = EXCLUDED.slate_note, updated_at = now(), updated_by = EXCLUDED.updated_by
+               slate_note = EXCLUDED.slate_note, slate_cart = EXCLUDED.slate_cart,
+               updated_at = now(), updated_by = EXCLUDED.updated_by
          RETURNING {ACCESS_COLUMNS}"
     )))
     .bind(station.as_uuid())
@@ -114,9 +120,64 @@ pub async fn set_access(
     .bind(&a.slate)
     .bind(&a.slate_note)
     .bind(by)
+    .bind(a.slate_cart)
     .fetch_one(pool)
     .await?;
     access_of(&row)
+}
+
+/// What playout is to play as `show`'s slate (1.5), from its rule: `None` for the station's
+/// own slate (no rule, or `announcement`/`teaser` without a cart that has a file),
+/// `Some(Slate::Fallback)` for the fallback music, `Some(Slate::Cart { file, gain_db })` for the
+/// show's own recording.
+pub async fn show_slate(
+    pool: &sqlx::PgPool,
+    station: StationId,
+    show: Uuid,
+) -> Result<Option<Slate>, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT a.slate, c.file, c.gain_db
+         FROM show_access a
+         LEFT JOIN cart c ON c.id = a.slate_cart AND c.station_id = a.station_id
+         WHERE a.station_id = $1 AND a.show_id = $2",
+    )
+    .bind(station.as_uuid())
+    .bind(show)
+    .fetch_optional(pool)
+    .await?;
+    let Some(r) = row else { return Ok(None) };
+    let slate: String = r.try_get(0)?;
+    let file: Option<String> = r.try_get(1)?;
+    let gain: Option<f32> = r.try_get(2)?;
+    Ok(match (slate.as_str(), file) {
+        ("fallback", _) => Some(Slate::Fallback),
+        (_, Some(file)) => Some(Slate::Cart {
+            file,
+            gain_db: gain.unwrap_or(0.0),
+        }),
+        _ => None,
+    })
+}
+
+/// A show's own slate, as playout is told it ([`show_slate`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Slate {
+    Fallback,
+    Cart { file: String, gain_db: f32 },
+}
+
+/// Whether `cart` is one of the station's carts with a file (a show's slate must be).
+pub async fn cart_has_file(
+    pool: &sqlx::PgPool,
+    station: StationId,
+    cart: Uuid,
+) -> Result<Option<bool>, sqlx::Error> {
+    let row = sqlx::query("SELECT file IS NOT NULL FROM cart WHERE station_id = $1 AND id = $2")
+        .bind(station.as_uuid())
+        .bind(cart)
+        .fetch_optional(pool)
+        .await?;
+    row.map(|r| r.try_get(0)).transpose()
 }
 
 /// A keyed show as the public page lists it.
@@ -134,7 +195,7 @@ pub async fn list_keyed(
 ) -> Result<Vec<KeyedShow>, sqlx::Error> {
     let rows = sqlx::query(
         "SELECT a.show_id, a.rule, (extract(epoch FROM a.opens_at) * 1000)::bigint, a.slate, a.slate_note,
-                (extract(epoch FROM a.updated_at) * 1000)::bigint, a.updated_by, s.slug, s.name
+                (extract(epoch FROM a.updated_at) * 1000)::bigint, a.updated_by, a.slate_cart, s.slug, s.name
          FROM show_access a JOIN show s ON s.station_id = a.station_id AND s.id = a.show_id
          WHERE a.station_id = $1 AND a.rule = 'key' ORDER BY s.name, s.id",
     )
@@ -145,8 +206,8 @@ pub async fn list_keyed(
         .map(|r| {
             Ok(KeyedShow {
                 access: access_of(r)?,
-                slug: r.try_get(7)?,
-                name: r.try_get(8)?,
+                slug: r.try_get(8)?,
+                name: r.try_get(9)?,
             })
         })
         .collect()
@@ -292,6 +353,7 @@ const KEY_SELECT: &str = concat!(
     ms!("k.created_at"),
     ", k.created_by, ",
     ms!("k.updated_at"),
+    ", (k.address_hash IS NOT NULL)",
     " FROM listener_key k"
 );
 
@@ -327,6 +389,7 @@ fn key_of(r: &sqlx::postgres::PgRow) -> Result<Key, sqlx::Error> {
         created_ms: r.try_get(21)?,
         created_by: r.try_get(22)?,
         updated_ms: r.try_get(23)?,
+        has_address: r.try_get(24)?,
     })
 }
 
@@ -523,6 +586,84 @@ pub async fn sealed_text(
     .bind(id)
     .fetch_optional(pool)
     .await
+}
+
+/// A key found by the keyed hash of its personal stream address (1.5).
+pub async fn find_by_address(
+    pool: &sqlx::PgPool,
+    station: StationId,
+    address_hash: &[u8; 32],
+) -> Result<Option<Key>, sqlx::Error> {
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "{KEY_SELECT} WHERE k.station_id = $1 AND k.address_hash = $2"
+    )))
+    .bind(station.as_uuid())
+    .bind(address_hash.to_vec())
+    .fetch_optional(pool)
+    .await?;
+    row.as_ref().map(key_of).transpose()
+}
+
+/// Give a key a personal stream address, or a new one in place of the one it had (which then
+/// finds nothing). False when there is no such key.
+pub async fn set_address(
+    conn: &mut sqlx::PgConnection,
+    station: StationId,
+    id: Uuid,
+    hash: &[u8; 32],
+    nonce: &[u8],
+    sealed: &[u8],
+) -> Result<bool, sqlx::Error> {
+    let n = sqlx::query(
+        "UPDATE listener_key SET address_hash = $3, address_nonce = $4, address_sealed = $5,
+           address_at = now(), updated_at = now()
+         WHERE station_id = $1 AND id = $2",
+    )
+    .bind(station.as_uuid())
+    .bind(id)
+    .bind(hash.to_vec())
+    .bind(nonce)
+    .bind(sealed)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    Ok(n == 1)
+}
+
+/// Take a key's personal stream address away. True when it had one.
+pub async fn clear_address(
+    conn: &mut sqlx::PgConnection,
+    station: StationId,
+    id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let n = sqlx::query(
+        "UPDATE listener_key SET address_hash = NULL, address_nonce = NULL, address_sealed = NULL,
+           address_at = NULL, updated_at = now()
+         WHERE station_id = $1 AND id = $2 AND address_hash IS NOT NULL",
+    )
+    .bind(station.as_uuid())
+    .bind(id)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    Ok(n == 1)
+}
+
+/// The sealed personal stream address of a key, if it has one: nonce and sealed form.
+pub async fn sealed_address(
+    pool: &sqlx::PgPool,
+    station: StationId,
+    id: Uuid,
+) -> Result<Option<(Vec<u8>, Vec<u8>)>, sqlx::Error> {
+    #[allow(clippy::type_complexity)]
+    let row: Option<(Option<Vec<u8>>, Option<Vec<u8>>)> = sqlx::query_as(
+        "SELECT address_nonce, address_sealed FROM listener_key WHERE station_id = $1 AND id = $2",
+    )
+    .bind(station.as_uuid())
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.and_then(|(n, s)| Some((n?, s?))))
 }
 
 /// The sealed email of a key: nonce and sealed form.
@@ -958,6 +1099,10 @@ pub struct Listen<'a> {
     pub now_ms: i64,
     pub renew: bool,
     pub timing: Timing,
+    /// `device` is the caller's own id and a new device takes it (1.5: a personal stream
+    /// address names its device from the app and the network it listens from, so an app that
+    /// reconnects is the same device). False: a new device gets a fresh id, as a browser does.
+    pub fixed_device: bool,
 }
 
 pub enum Lookup {
@@ -1126,7 +1271,11 @@ async fn begin_listen_locked(pool: &sqlx::PgPool, l: &Listen<'_>) -> Result<Verd
                     }
                 }
             }
-            (Uuid::new_v4(), 0, true)
+            let id = match l.device {
+                Some(d) if l.fixed_device => d,
+                _ => Uuid::new_v4(),
+            };
+            (id, 0, true)
         }
     };
 
